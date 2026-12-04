@@ -15,6 +15,7 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Pente du parcours envoyée au home trainer, avec un réglage de difficulté
 - Vitesse virtuelle calculée à partir de ta puissance, ton poids et la pente
 - Mini-carte OpenStreetMap, profil d'altitude, et Street View si tu fournis une clé Google Maps
+- Cycliste animé vu de dos par-dessus Street View (pédale à ta cadence), avec les autres joueurs devant toi
 
 ### Obtenir une clé Google Maps (pour Street View)
 1. Va sur https://console.cloud.google.com/ et crée un projet.

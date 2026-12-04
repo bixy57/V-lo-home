@@ -45,7 +45,9 @@ input[type=number] { width: 90px; }
 .route-live { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 6px 0; }
 .route-live span { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .route-live small { color: var(--muted); }
-.streetview { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #000; margin-bottom: 8px; }
+.scene { position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 70vh; border-radius: 10px; overflow: hidden; background: #000; margin-bottom: 8px; }
+.streetview { position: absolute; inset: 0; }
+.overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .minimap { width: 100%; height: 160px; border-radius: 10px; overflow: hidden; }
 .profile { width: 100%; height: 70px; display: block; margin-top: 8px; }
 details { margin-top: 10px; color: var(--muted); }

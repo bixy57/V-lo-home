@@ -31,7 +31,7 @@ let routeD = 0; // distance parcourue sur le parcours (m)
 let virtSpeed = 0; // vitesse virtuelle (m/s)
 let massKg = Number(localStorage.getItem('massKg') ?? 80);
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
-const scenery = new Scenery($('streetview'), $('minimap'), $<HTMLCanvasElement>('profile'));
+const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'));
 
 // ---- Appareils ----
 function setStatus() {
@@ -246,6 +246,8 @@ function render() {
   $('m-power').textContent = live.powerW?.toString() ?? '--';
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
+  scenery.overlay.cadence = running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0;
+  scenery.overlay.speedKmh = running ? speed ?? 0 : 0;
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
   if (mode === 'route' && route) {
     const p = positionAt(route, routeD);

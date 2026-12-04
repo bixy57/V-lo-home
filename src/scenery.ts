@@ -2,6 +2,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Route, positionAt } from './route';
+import { RiderOverlay } from './avatar';
 
 let mapsPromise: Promise<void> | undefined;
 
@@ -27,7 +28,13 @@ export class Scenery {
   private others = new Map<string, L.CircleMarker>();
   private otherDs: { name: string; d: number }[] = [];
 
-  constructor(private svEl: HTMLElement, private mapEl: HTMLElement, private profileEl: HTMLCanvasElement) {}
+  private myD = 0;
+  readonly overlay: RiderOverlay;
+
+  constructor(private sceneEl: HTMLElement, private svEl: HTMLElement, overlayEl: HTMLCanvasElement,
+    private mapEl: HTMLElement, private profileEl: HTMLCanvasElement) {
+    this.overlay = new RiderOverlay(overlayEl);
+  }
 
   async setRoute(route: Route, googleKey: string) {
     this.route = route;
@@ -50,7 +57,9 @@ export class Scenery {
     setTimeout(() => this.map?.invalidateSize(), 50);
 
     // Street View
+    this.sceneEl.classList.remove('hidden');
     this.svEl.classList.toggle('hidden', !googleKey);
+    this.overlay.drawRoad = !googleKey;
     if (googleKey) {
       try {
         await loadGoogleMaps(googleKey);
@@ -61,6 +70,7 @@ export class Scenery {
         });
       } catch (e) {
         this.svEl.textContent = (e as Error).message;
+        this.overlay.drawRoad = true;
       }
     }
     this.update(0);
@@ -68,6 +78,7 @@ export class Scenery {
 
   update(d: number) {
     if (!this.route) return;
+    this.myD = d;
     const p = positionAt(this.route, d);
     this.marker?.setLatLng([p.lat, p.lon]);
     if (this.map && !this.map.getBounds().pad(-0.1).contains([p.lat, p.lon])) this.map.panTo([p.lat, p.lon]);
@@ -99,6 +110,7 @@ export class Scenery {
     }
     for (const [id, m] of this.others) if (!seen.has(id)) { m.remove(); this.others.delete(id); }
     this.otherDs = list;
+    this.overlay.others = list.map((o) => ({ name: o.name, gapM: o.d - this.myD }));
   }
 
   private drawProfile(d: number) {
