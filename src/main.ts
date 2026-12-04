@@ -1,12 +1,13 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, BikeData } from './ftms';
-import { WORKOUTS, Workout, stepAt, totalDuration } from './workout';
+import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { saveRide, listRides, deleteRide, Sample } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { LIBRARY, fetchLibraryGpx } from './library';
 
-type Mode = 'erg' | 'slope' | 'workout' | 'route';
+type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan';
 type AnyTrainer = Trainer | SimulatedTrainer;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -26,6 +27,7 @@ let distance = 0;
 let samples: Sample[] = [];
 let startedAt = '';
 let wakeLock: WakeLockSentinel | null = null;
+let planSessionKey: string | null = null; // séance du plan en cours
 let route: Route | undefined;
 let routeD = 0; // distance parcourue sur le parcours (m)
 let virtSpeed = 0; // vitesse virtuelle (m/s)
@@ -190,6 +192,12 @@ $('btn-stop').onclick = async () => {
       samples,
     });
   }
+  if (planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8) {
+    const prog = loadPlanProgress();
+    if (prog && !prog.done.includes(planSessionKey)) { prog.done.push(planSessionKey); savePlanProgress(prog); }
+    planSessionKey = null;
+    renderPlan();
+  }
   startedAt = '';
   $('btn-start').textContent = 'Démarrer';
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -328,11 +336,10 @@ const keyInput = $<HTMLInputElement>('gkey');
 keyInput.value = localStorage.getItem('gkey') ?? '';
 keyInput.onchange = () => { localStorage.setItem('gkey', keyInput.value.trim()); if (route) scenery.setRoute(route, keyInput.value.trim()); };
 
-$<HTMLInputElement>('gpx').onchange = async (e) => {
-  const file = (e.target as HTMLInputElement).files?.[0];
-  if (!file) return;
+async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
+  $('route-info').textContent = 'Chargement du parcours…';
   try {
-    route = parseGpx(await file.text(), file.name.replace(/\.gpx$/i, ''));
+    route = parseGpx(await getGpx(), fallbackName);
     routeD = 0;
     virtSpeed = 0;
     $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
@@ -343,6 +350,29 @@ $<HTMLInputElement>('gpx').onchange = async (e) => {
   } catch (err) {
     $('route-info').textContent = `Erreur : ${(err as Error).message}`;
   }
+}
+
+$<HTMLInputElement>('gpx').onchange = (e) => {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (file) loadRoute(() => file.text(), file.name.replace(/\.gpx$/i, ''));
+};
+
+const libSelect = $<HTMLSelectElement>('lib-select');
+for (const region of [...new Set(LIBRARY.map((r) => r.region))]) {
+  const g = document.createElement('optgroup');
+  g.label = region;
+  for (const r of LIBRARY.filter((x) => x.region === region)) {
+    const o = document.createElement('option');
+    o.value = r.id;
+    o.textContent = r.name;
+    g.append(o);
+  }
+  libSelect.append(g);
+}
+libSelect.onchange = () => {
+  const r = LIBRARY.find((x) => x.id === libSelect.value);
+  $('lib-desc').textContent = r?.description ?? '';
+  if (r) loadRoute(() => fetchLibraryGpx(r), r.name);
 };
 
 // ---- Multijoueur ----
@@ -397,6 +427,99 @@ function renderRiders() {
   }
 }
 setInterval(renderRiders, 2000);
+
+// ---- Plans d'entraînement ----
+const planSelect = $<HTMLSelectElement>('plan-select');
+for (const p of PLANS) {
+  const o = document.createElement('option');
+  o.value = p.id;
+  o.textContent = `${p.name} (${p.weeks.length} sem.)`;
+  planSelect.append(o);
+}
+planSelect.value = loadPlanProgress()?.planId ?? PLANS[0].id;
+planSelect.onchange = () => renderPlan();
+
+$('plan-start').onclick = () => {
+  const cur = loadPlanProgress();
+  if (cur && cur.planId === planSelect.value) {
+    if (!confirm('Arrêter ce plan ? Ta progression sera effacée.')) return;
+    savePlanProgress(null);
+  } else {
+    if (cur && !confirm('Remplacer ton plan en cours ?')) return;
+    savePlanProgress({ planId: planSelect.value, startedAt: new Date().toISOString(), done: [] });
+  }
+  renderPlan();
+};
+
+function startPlanSession(key: string, workoutId: string) {
+  const w = workoutById(workoutId);
+  if (!w) return;
+  workout = w;
+  select.value = w.id;
+  planSessionKey = key;
+  (document.querySelector('.tab[data-mode="workout"]') as HTMLButtonElement).click();
+  drawWorkout();
+}
+
+function renderPlan() {
+  const plan = PLANS.find((p) => p.id === planSelect.value)!;
+  const prog = loadPlanProgress();
+  const active = prog?.planId === plan.id ? prog : null;
+  $('plan-desc').textContent = plan.description;
+  $('plan-start').textContent = active ? 'Arrêter ce plan' : 'Commencer ce plan';
+  const next = $('plan-next');
+  next.innerHTML = '';
+  if (active) {
+    const n = nextSession(plan, active);
+    const total = plan.weeks.flat().length;
+    if (n) {
+      const w = workoutById(n.workoutId)!;
+      next.textContent = `Prochaine séance (sem. ${n.week + 1}) : ${w.name} · ${active.done.length}/${total} faites`;
+      const go = document.createElement('button');
+      go.textContent = 'Go';
+      go.onclick = () => startPlanSession(`${n.week}-${n.index}`, n.workoutId);
+      next.append(go);
+    } else next.textContent = `Plan terminé, bravo ! 🎉 (${total} séances)`;
+  }
+  const weeks = $('plan-weeks');
+  weeks.innerHTML = '';
+  plan.weeks.forEach((ids, wi) => {
+    const div = document.createElement('div');
+    div.className = 'plan-week';
+    const h = document.createElement('h3');
+    h.textContent = `Semaine ${wi + 1}`;
+    const ul = document.createElement('ul');
+    ids.forEach((id, i) => {
+      const w = workoutById(id)!;
+      const key = `${wi}-${i}`;
+      const li = document.createElement('li');
+      const isDone = !!active?.done.includes(key);
+      if (isDone) li.className = 'done';
+      const name = document.createElement('span');
+      name.textContent = `${w.name} · ${fmtTime(totalDuration(w))}`;
+      li.append(name);
+      if (active) {
+        const mark = document.createElement('button');
+        mark.className = 'ghost';
+        mark.textContent = isDone ? '↺' : '✓';
+        mark.title = isDone ? 'Marquer à faire' : 'Marquer comme faite';
+        mark.onclick = () => {
+          active.done = isDone ? active.done.filter((k) => k !== key) : [...active.done, key];
+          savePlanProgress(active);
+          renderPlan();
+        };
+        const go = document.createElement('button');
+        go.textContent = 'Faire';
+        go.onclick = () => startPlanSession(key, id);
+        li.append(mark, go);
+      }
+      ul.append(li);
+    });
+    div.append(h, ul);
+    weeks.append(div);
+  });
+}
+renderPlan();
 
 drawWorkout();
 render();

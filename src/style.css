@@ -21,7 +21,7 @@ button:disabled { opacity: .4; }
 .metric.big span { font-size: 4rem; color: var(--accent); }
 .panel { background: var(--card); border-radius: 12px; padding: 12px; margin-top: 12px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-.tab { flex: 1; background: #252d36; color: var(--text); }
+.tab { flex: 1; background: #252d36; color: var(--text); padding: 10px 4px; font-size: .85rem; }
 .tab.active { background: var(--accent); color: #111; }
 .hidden { display: none !important; }
 .stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -58,3 +58,12 @@ details label { margin-top: 8px; flex-wrap: wrap; }
 .mp-list li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #252d36; }
 .mp-list li.me { color: var(--accent); font-weight: 700; }
 .hint { font-size: .8rem; margin: 4px 0 0; }
+.plan-next { margin: 10px 0; font-size: 1.05rem; }
+.plan-next button { margin-left: 8px; padding: 6px 12px; }
+.plan-week { margin-top: 10px; }
+.plan-week h3 { font-size: .9rem; color: var(--muted); margin: 0 0 4px; }
+.plan-week ul { list-style: none; padding: 0; margin: 0; }
+.plan-week li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #252d36; }
+.plan-week li.done span { color: var(--ok); text-decoration: line-through; }
+.plan-week li span { flex: 1; }
+.plan-week li button { padding: 4px 10px; font-size: .85rem; }

@@ -29,6 +29,11 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Sur Android, le bouton ouvre le menu de partage : choisis Garmin Connect, sinon le fichier est téléchargé
   et s'importe sur https://connect.garmin.com/modern/import-data
 
+## Bibliothèque et plans
+- Parcours tout prêts en Lorraine et dans les Vosges (Ballon d'Alsace, Schlucht, Donon, Planche des Belles Filles, Nancy–Toul, Metz–Pont-à-Mousson, Côtes de Meuse…), calculés à la demande par BRouter puis gardés en cache
+- 16 séances (récup, endurance, tempo, sweet spot, seuil, over-under, VO2max, sprints, force/vélocité, test de rampe)
+- 4 plans sur plusieurs semaines avec suivi de progression ; une séance du plan est cochée automatiquement quand tu la termines à 80 % ou plus
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.
