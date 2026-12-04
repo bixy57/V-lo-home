@@ -35,6 +35,7 @@
           <button data-mode="erg" class="tab active">ERG</button>
           <button data-mode="slope" class="tab">Pente</button>
           <button data-mode="workout" class="tab">Séance</button>
+          <button data-mode="route" class="tab">Parcours</button>
         </div>
 
         <div id="mode-erg" class="mode">
@@ -61,6 +62,25 @@
             <div><span id="wk-target">--</span> W · reste <span id="wk-remaining">--</span></div>
           </div>
           <canvas id="wk-chart" height="80"></canvas>
+        </div>
+        <div id="mode-route" class="mode hidden">
+          <label class="file">Charger une trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
+          <div id="route-info" class="route-info">Aucun parcours chargé.</div>
+          <div id="route-live" class="route-live hidden">
+            <div><span id="rt-grade">0.0</span><small> %</small></div>
+            <div><span id="rt-left">--</span><small> km restants</small></div>
+            <div><span id="rt-ele">--</span><small> m alt.</small></div>
+          </div>
+          <div id="streetview" class="streetview hidden"></div>
+          <div id="minimap" class="minimap"></div>
+          <canvas id="profile" class="profile"></canvas>
+          <details>
+            <summary>Réglages du parcours</summary>
+            <label>Poids cycliste + vélo <input id="mass" type="number" min="40" max="150" step="1" /> kg</label>
+            <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
+            <label>Clé Google Maps (Street View) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
+            <p class="hint">Sans clé, tu as la carte et le profil. La clé reste sur ce téléphone.</p>
+          </details>
         </div>
       </section>
 

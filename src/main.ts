@@ -1,8 +1,11 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, BikeData } from './ftms';
 import { WORKOUTS, Workout, stepAt, totalDuration } from './workout';
 import { saveRide, listRides, deleteRide, Sample } from './storage';
+import { Route, parseGpx, positionAt } from './route';
+import { stepSpeed } from './physics';
+import { Scenery } from './scenery';
 
-type Mode = 'erg' | 'slope' | 'workout';
+type Mode = 'erg' | 'slope' | 'workout' | 'route';
 type AnyTrainer = Trainer | SimulatedTrainer;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,6 +25,12 @@ let distance = 0;
 let samples: Sample[] = [];
 let startedAt = '';
 let wakeLock: WakeLockSentinel | null = null;
+let route: Route | undefined;
+let routeD = 0; // distance parcourue sur le parcours (m)
+let virtSpeed = 0; // vitesse virtuelle (m/s)
+let massKg = Number(localStorage.getItem('massKg') ?? 80);
+let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
+const scenery = new Scenery($('streetview'), $('minimap'), $<HTMLCanvasElement>('profile'));
 
 // ---- Appareils ----
 function setStatus() {
@@ -87,11 +96,19 @@ let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected) return;
   const target = currentErgTarget();
-  const key = target !== undefined ? `p${target}` : `g${slope}`;
+  const grade = mode === 'route' ? routeGrade() : slope;
+  const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}`;
   if (key === lastSent) return;
   lastSent = key;
-  const p = target !== undefined ? trainer.setTargetPower(target) : trainer.setSimulation(slope);
+  const p = target !== undefined ? trainer.setTargetPower(target) : trainer.setSimulation(grade);
   p?.catch((e: Error) => console.warn('Commande refusée', e));
+}
+
+/** Pente envoyée au home trainer, atténuée selon la difficulté choisie (descentes écrêtées). */
+function routeGrade() {
+  if (!route) return 0;
+  const g = positionAt(route, routeD).grade * (difficulty / 100);
+  return Math.round(Math.max(-5, g) * 10) / 10;
 }
 
 // ---- Onglets et réglages ----
@@ -148,6 +165,8 @@ $('btn-start').onclick = async () => {
     samples = [];
     elapsed = 0;
     distance = 0;
+    routeD = 0;
+    virtSpeed = 0;
   }
   running = !running;
   $('btn-start').textContent = running ? 'Pause' : 'Reprendre';
@@ -163,7 +182,7 @@ $('btn-stop').onclick = async () => {
     const powers = samples.map((s) => s.power ?? 0);
     await saveRide({
       startedAt,
-      name: mode === 'workout' ? workout.name : 'Sortie libre',
+      name: mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -179,12 +198,32 @@ $('btn-stop').onclick = async () => {
 setInterval(() => {
   if (!running) return;
   elapsed += 1;
-  distance += (live.speedKmh ?? 0) / 3.6;
+  let pos: ReturnType<typeof positionAt> | undefined;
+  if (mode === 'route' && route) {
+    // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
+    const realGrade = positionAt(route, routeD).grade;
+    for (let i = 0; i < 4; i++) {
+      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg, cda: 0.32, crr: 0.004 }, 0.25);
+      routeD = Math.min(route.lengthM, routeD + virtSpeed * 0.25);
+    }
+    distance = routeD;
+    pos = positionAt(route, routeD);
+    scenery.update(routeD);
+    if (routeD >= route.lengthM) {
+      $('route-info').textContent = `Arrivée ! ${route.name} terminé 🎉`;
+      $('btn-start').click();
+    }
+  } else {
+    distance += (live.speedKmh ?? 0) / 3.6;
+  }
   samples.push({
+    lat: pos?.lat,
+    lon: pos?.lon,
+    ele: pos?.ele,
     t: elapsed,
     power: live.powerW,
     cadence: live.cadenceRpm,
-    speed: live.speedKmh,
+    speed: mode === 'route' ? virtSpeed * 3.6 : live.speedKmh,
     hr: live.heartRate,
     distance: Math.round(distance),
   });
@@ -204,7 +243,14 @@ function fmtTime(s: number) {
 function render() {
   $('m-power').textContent = live.powerW?.toString() ?? '--';
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
-  $('m-speed').textContent = live.speedKmh !== undefined ? live.speedKmh.toFixed(1) : '--';
+  const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
+  $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
+  if (mode === 'route' && route) {
+    const p = positionAt(route, routeD);
+    $('rt-grade').textContent = p.grade.toFixed(1);
+    $('rt-left').textContent = ((route.lengthM - routeD) / 1000).toFixed(2);
+    $('rt-ele').textContent = Math.round(p.ele).toString();
+  }
   $('m-hr').textContent = live.heartRate?.toString() ?? '--';
   $('m-time').textContent = fmtTime(elapsed);
   $('m-dist').textContent = (distance / 1000).toFixed(2);
@@ -261,6 +307,34 @@ async function renderHistory() {
     ul.append(li);
   }
 }
+
+// ---- Parcours ----
+const massInput = $<HTMLInputElement>('mass');
+massInput.value = String(massKg);
+massInput.onchange = () => { massKg = Math.max(40, Math.min(150, Number(massInput.value) || 80)); localStorage.setItem('massKg', String(massKg)); };
+const diffInput = $<HTMLInputElement>('difficulty');
+diffInput.value = String(difficulty);
+diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
+const keyInput = $<HTMLInputElement>('gkey');
+keyInput.value = localStorage.getItem('gkey') ?? '';
+keyInput.onchange = () => { localStorage.setItem('gkey', keyInput.value.trim()); if (route) scenery.setRoute(route, keyInput.value.trim()); };
+
+$<HTMLInputElement>('gpx').onchange = async (e) => {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try {
+    route = parseGpx(await file.text(), file.name.replace(/\.gpx$/i, ''));
+    routeD = 0;
+    virtSpeed = 0;
+    $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
+    $('route-live').classList.remove('hidden');
+    await scenery.setRoute(route, keyInput.value.trim());
+    applyResistance();
+    render();
+  } catch (err) {
+    $('route-info').textContent = `Erreur : ${(err as Error).message}`;
+  }
+};
 
 drawWorkout();
 render();

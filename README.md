@@ -10,6 +10,19 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Historique des sorties stocké sur le téléphone
 - Simulateur pour tester sans matériel
 
+## Fonctions (étape 2)
+- Import d'une trace GPX (Strava, Komoot, Garmin Connect…)
+- Pente du parcours envoyée au home trainer, avec un réglage de difficulté
+- Vitesse virtuelle calculée à partir de ta puissance, ton poids et la pente
+- Mini-carte OpenStreetMap, profil d'altitude, et Street View si tu fournis une clé Google Maps
+
+### Obtenir une clé Google Maps (pour Street View)
+1. Va sur https://console.cloud.google.com/ et crée un projet.
+2. Active « Maps JavaScript API » (APIs & Services > Library).
+3. Crée une clé (APIs & Services > Credentials > Create credentials > API key).
+4. Restreins-la : « Websites » avec `https://bixy57.github.io/*`, et « Maps JavaScript API » uniquement.
+5. Colle-la dans l'appli : onglet Parcours > Réglages du parcours.
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.

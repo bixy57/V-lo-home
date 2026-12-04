@@ -7,6 +7,9 @@ export interface Sample {
   speed?: number; // km/h
   hr?: number;
   distance: number; // m
+  lat?: number;
+  lon?: number;
+  ele?: number;
 }
 
 export interface Ride {

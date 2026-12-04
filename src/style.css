@@ -37,3 +37,16 @@ input[type=number] { width: 90px; }
 .controls button { flex: 1; padding: 16px; font-size: 1.1rem; }
 #history { list-style: none; padding: 0; margin: 0; font-size: .9rem; }
 #history li { padding: 6px 0; border-bottom: 1px solid #252d36; display: flex; justify-content: space-between; }
+.file { display: block; }
+.file input { display: block; margin-top: 6px; color: var(--muted); }
+.route-info { color: var(--muted); font-size: .9rem; margin: 6px 0; }
+.route-live { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 6px 0; }
+.route-live span { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.route-live small { color: var(--muted); }
+.streetview { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #000; margin-bottom: 8px; }
+.minimap { width: 100%; height: 160px; border-radius: 10px; overflow: hidden; }
+.profile { width: 100%; height: 70px; display: block; margin-top: 8px; }
+details { margin-top: 10px; color: var(--muted); }
+details label { margin-top: 8px; flex-wrap: wrap; }
+#gkey { width: 100%; }
+.hint { font-size: .8rem; margin: 4px 0 0; }
