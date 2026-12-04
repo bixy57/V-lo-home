@@ -211,6 +211,18 @@
           <span class="tile-sub">Tester l'appli sans pédaler</span>
           <span class="tile-state">Lancer</span>
         </button>
+        <button id="btn-calib" class="tile ghosttile" disabled>
+          <span class="tile-title">Étalonnage</span>
+          <span class="tile-icon">🎯</span>
+          <span class="tile-sub">Spin down : à faire après 10 min d'échauffement</span>
+          <span class="tile-state">Étalonner</span>
+        </button>
+        <div id="calib-panel" class="calib hidden">
+          <div id="calib-step" class="calib-step">Préparation…</div>
+          <div class="calib-speed"><b id="calib-speed">--</b> <i>km/h</i></div>
+          <div id="calib-hint" class="hint center"></div>
+          <button id="calib-cancel" class="ghost">Annuler</button>
+        </div>
         <p id="status" class="hint center">Non connecté</p>
         <button id="close-devices" class="big">OK</button>
       </div>

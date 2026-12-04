@@ -154,3 +154,10 @@ input[type=number] { width: 84px; }
 .form-grid label span { display: flex; align-items: center; gap: 6px; color: var(--muted); text-transform: none; font-size: .9rem; }
 .form-grid input, .form-grid select { width: 100%; min-width: 0; font-size: 1.05rem; }
 .power-row .main i { font-size: .68rem; }
+
+.calib { background: var(--card2); border: 1px solid var(--accent); border-radius: 18px; padding: 16px; margin-bottom: 10px; text-align: center; }
+.calib-step { font-size: 1.15rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+.calib-speed b { font-size: 3rem; font-weight: 800; }
+.calib.ok { border-color: var(--ok); } .calib.ok .calib-step { color: var(--ok); }
+.calib.err { border-color: var(--bad); } .calib.err .calib-step { color: var(--bad); }
+.calib button { margin-top: 8px; }

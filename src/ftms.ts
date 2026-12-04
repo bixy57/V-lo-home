@@ -4,6 +4,8 @@
 const FTMS_SERVICE = 0x1826;
 const INDOOR_BIKE_DATA = 0x2ad2;
 const CONTROL_POINT = 0x2ad9;
+const FEATURE = 0x2acc;
+const MACHINE_STATUS = 0x2ada;
 const HR_SERVICE = 0x180d;
 const HR_MEASUREMENT = 0x2a37;
 
@@ -16,6 +18,12 @@ export interface BikeData {
 }
 
 export type DataListener = (d: BikeData) => void;
+
+export type CalibrationEvent =
+  | { kind: 'speedUp'; lowKmh?: number; highKmh?: number } // accélère jusqu'à la plage cible
+  | { kind: 'stopPedaling' } // arrête de pédaler, la roue ralentit seule
+  | { kind: 'success' }
+  | { kind: 'error'; message: string };
 
 /** Décode la caractéristique Indoor Bike Data (0x2AD2). */
 export function parseIndoorBikeData(v: DataView): BikeData {
@@ -46,7 +54,10 @@ export class Trainer {
   private cp?: BluetoothRemoteGATTCharacteristic;
   private device?: BluetoothDevice;
   private queue: Promise<unknown> = Promise.resolve();
+  private calib?: (e: CalibrationEvent) => void;
   name = '';
+  /** null = inconnu (caractéristique illisible) */
+  spinDownSupported: boolean | null = null;
 
   constructor(private onData: DataListener, private onDisconnect: () => void) {}
 
@@ -68,14 +79,62 @@ export class Trainer {
     });
     await data.startNotifications();
 
+    try {
+      const f = await (await svc.getCharacteristic(FEATURE)).readValue();
+      // 2e mot de 32 bits = fonctions de consigne ; bit 11 = étalonnage (spin down)
+      this.spinDownSupported = f.byteLength >= 8 ? !!(f.getUint32(4, true) & (1 << 11)) : null;
+    } catch { this.spinDownSupported = null; }
+
+    try {
+      const st = await svc.getCharacteristic(MACHINE_STATUS);
+      st.addEventListener('characteristicvaluechanged', (e) => this.onStatus((e.target as BluetoothRemoteGATTCharacteristic).value!));
+      await st.startNotifications();
+    } catch { /* statut facultatif */ }
+
     this.cp = await svc.getCharacteristic(CONTROL_POINT);
-    // Les réponses arrivent en indication ; on les active sans les exploiter.
+    this.cp.addEventListener('characteristicvaluechanged', (e) => this.onResponse((e.target as BluetoothRemoteGATTCharacteristic).value!));
     await this.cp.startNotifications();
     await this.write([0x00]); // Request Control
     await this.write([0x07]); // Start / Resume
   }
 
   disconnect() { this.device?.gatt?.disconnect(); }
+
+  /** Étalonnage FTMS (« spin down ») : la machine indique les étapes via Fitness Machine Status. */
+  async calibrate(onEvent: (e: CalibrationEvent) => void) {
+    this.calib = onEvent;
+    await this.write([0x13, 0x01]);
+  }
+
+  cancelCalibration() {
+    this.calib = undefined;
+    return this.write([0x13, 0x02]).then(() => this.write([0x07]));
+  }
+
+  private onResponse(v: DataView) {
+    if (v.getUint8(0) !== 0x80) return;
+    const op = v.getUint8(1), result = v.getUint8(2);
+    if (op !== 0x13 || !this.calib) return;
+    if (result !== 0x01) {
+      const msg = result === 0x02 ? 'non pris en charge par ce home trainer' : result === 0x05 ? 'refusé (commande non autorisée)' : `refusé (code ${result})`;
+      this.calib({ kind: 'error', message: `Étalonnage ${msg}` });
+      this.calib = undefined;
+      return;
+    }
+    // Réponse positive : plage de vitesse à atteindre (0,01 km/h)
+    const low = v.byteLength >= 7 ? v.getUint16(3, true) / 100 : undefined;
+    const high = v.byteLength >= 7 ? v.getUint16(5, true) / 100 : undefined;
+    this.calib({ kind: 'speedUp', lowKmh: low, highKmh: high });
+  }
+
+  private onStatus(v: DataView) {
+    if (v.getUint8(0) !== 0x14 || !this.calib) return; // 0x14 = Spin Down Status
+    const st = v.getUint8(1);
+    if (st === 0x01) this.calib({ kind: 'speedUp' });
+    else if (st === 0x04) this.calib({ kind: 'stopPedaling' });
+    else if (st === 0x02) { this.calib({ kind: 'success' }); this.calib = undefined; this.write([0x07]); }
+    else if (st === 0x03) { this.calib({ kind: 'error', message: 'Étalonnage échoué, recommence en accélérant un peu plus.' }); this.calib = undefined; }
+  }
 
   /** Mode ERG : puissance cible en watts. */
   setTargetPower(watts: number) {
@@ -139,5 +198,12 @@ export class SimulatedTrainer {
   }
   disconnect() { clearInterval(this.timer); this.connected = false; }
   async setTargetPower(w: number) { this.target = w; }
+  spinDownSupported = true;
+  async calibrate(onEvent: (e: CalibrationEvent) => void) {
+    setTimeout(() => onEvent({ kind: 'speedUp', lowKmh: 32, highKmh: 36 }), 500);
+    setTimeout(() => onEvent({ kind: 'stopPedaling' }), 5000);
+    setTimeout(() => onEvent({ kind: 'success' }), 9000);
+  }
+  async cancelCalibration() {}
   async setSimulation(grade: number) { this.target = 150 + grade * 25; }
 }

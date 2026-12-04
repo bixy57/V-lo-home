@@ -1,4 +1,4 @@
-import { Trainer, HeartRateStrap, SimulatedTrainer, BikeData } from './ftms';
+import { Trainer, HeartRateStrap, SimulatedTrainer, BikeData, CalibrationEvent } from './ftms';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { saveRide, listRides, deleteRide, Sample } from './storage';
 import { Route, parseGpx, positionAt } from './route';
@@ -54,8 +54,46 @@ function setStatus() {
   $('tile-trainer').textContent = t ? `Connecté · ${trainer!.name}` : 'Rechercher';
   $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
   $('tile-hr').textContent = hrStrap?.connected ? `Connecté · ${hrStrap.name}` : 'Rechercher';
+  $<HTMLButtonElement>('btn-calib').disabled = !t;
   void h;
 }
+
+// ---- Étalonnage ----
+let calibrating = false;
+function calibUi(step: string, hint: string, cls = '') {
+  const p = $('calib-panel');
+  p.classList.remove('hidden', 'ok', 'err');
+  if (cls) p.classList.add(cls);
+  $('calib-step').textContent = step;
+  $('calib-hint').textContent = hint;
+  $('calib-cancel').textContent = cls ? 'Fermer' : 'Annuler';
+}
+$('btn-calib').onclick = async () => {
+  if (!trainer?.connected || calibrating) return;
+  if (running) { alert('Mets d’abord ta sortie en pause.'); return; }
+  if (trainer.spinDownSupported === false) {
+    calibUi('Pas nécessaire', 'Ton home trainer n’annonce pas d’étalonnage en Bluetooth : il se calibre tout seul. Si besoin, fais-le depuis l’appli du fabricant.', 'ok');
+    return;
+  }
+  calibrating = true;
+  calibUi('Préparation…', 'Reste sur le vélo, sans pédaler pour l’instant.');
+  const onEvent = (e: CalibrationEvent) => {
+    if (e.kind === 'speedUp') calibUi('Accélère !', e.lowKmh ? `Monte entre ${Math.round(e.lowKmh)} et ${Math.round(e.highKmh ?? e.lowKmh + 5)} km/h et tiens la vitesse.` : 'Pédale fort jusqu’à ce que l’appli te dise d’arrêter.');
+    else if (e.kind === 'stopPedaling') calibUi('Arrête de pédaler', 'Laisse la roue ralentir toute seule, sans toucher aux pédales.');
+    else if (e.kind === 'success') { calibrating = false; lastSent = ''; calibUi('Étalonnage réussi ✓', 'Ton home trainer est prêt.', 'ok'); applyResistance(); }
+    else { calibrating = false; calibUi('Échec', e.message, 'err'); }
+  };
+  try {
+    await trainer.calibrate(onEvent);
+  } catch (e) {
+    calibrating = false;
+    calibUi('Échec', `Le home trainer a refusé l’étalonnage (${(e as Error).message}).`, 'err');
+  }
+};
+$('calib-cancel').onclick = async () => {
+  if (calibrating) { await trainer?.cancelCalibration().catch(() => {}); calibrating = false; lastSent = ''; applyResistance(); }
+  $('calib-panel').classList.add('hidden');
+};
 
 // ---- Navigation ----
 type Page = 'ride' | 'workouts' | 'route' | 'plan' | 'history';
@@ -73,6 +111,7 @@ const selectMode = (m: Mode) => (document.querySelector(`.tab[data-mode="${m}"]`
 
 function onData(d: BikeData) {
   Object.assign(live, d);
+  if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1) : '--';
   if (d.heartRate && !hrStrap?.connected) live.heartRate = d.heartRate;
   render();
 }
@@ -125,7 +164,7 @@ function currentErgTarget(): number | undefined {
 
 let lastSent = '';
 function applyResistance() {
-  if (!trainer?.connected) return;
+  if (!trainer?.connected || calibrating) return;
   const target = currentErgTarget();
   const grade = mode === 'route' ? routeGrade() : slope;
   const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}`;
