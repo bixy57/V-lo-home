@@ -1,0 +1,10 @@
+{
+  "name": "Vélo Maison",
+  "short_name": "Vélo Maison",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101418",
+  "theme_color": "#101418",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
