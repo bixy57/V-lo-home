@@ -5,11 +5,12 @@ import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
 import { LIBRARY, fetchLibraryGpx } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
-type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan';
+type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -159,14 +160,121 @@ function currentErgTarget(): number | undefined {
     const at = stepAt(workout, elapsed);
     return at ? Math.round((at.pct / 100) * ftp) : undefined;
   }
+  if (mode === 'ftp' && ftpTest && !ftpTest.done) {
+    const ph = phaseAt(ftpTest.type, elapsed - ftpTest.start);
+    if (!ph) return undefined;
+    if (ftpTest.type === 'ramp' && ph.phase.measured) return rampWatts(ftpTest.baseFtp, ph.t);
+    if (ph.phase.ergPct) {
+      const [a, b] = ph.phase.ergPct;
+      const k = ph.t / ph.phase.durationS;
+      return Math.round(((a + (b - a) * k) / 100) * ftpTest.baseFtp);
+    }
+  }
   return undefined;
+}
+
+// ---- Test FTP ----
+interface FtpTestState { type: TestType; start: number; baseFtp: number; measured: Record<number, number[]>; done: boolean; result: number | null }
+let ftpTest: FtpTestState | null = null;
+let ftpSlope = 2;
+let lowCadenceS = 0;
+
+const ftType = $<HTMLSelectElement>('ft-type');
+for (const [id, t] of Object.entries(TESTS)) {
+  const o = document.createElement('option');
+  o.value = id;
+  o.textContent = t.name;
+  ftType.append(o);
+}
+const ftDesc = () => { $('ft-desc').textContent = TESTS[ftType.value as TestType].description; };
+ftType.onchange = ftDesc;
+ftDesc();
+
+function ftView(v: 'setup' | 'live' | 'result') {
+  for (const k of ['setup', 'live', 'result']) $(`ft-${k}`).classList.toggle('hidden', k !== v);
+}
+$('ft-go').onclick = () => {
+  if (!trainer?.connected) { $('devices').classList.remove('hidden'); return; }
+  if (!running) $('btn-start').click();
+  ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, done: false, result: null };
+  lowCadenceS = 0;
+  ftView('live');
+  applyResistance();
+  renderFtpTest();
+};
+function finishFtpTest() {
+  if (!ftpTest || ftpTest.done) return;
+  ftpTest.done = true;
+  const order = Object.keys(ftpTest.measured).map(Number).sort((a, b) => a - b).map((k) => ftpTest!.measured[k]);
+  ftpTest.result = computeFtp(ftpTest.type, order);
+  lastSent = '';
+  ergTarget = Math.round(ftpTest.baseFtp * 0.5);
+  if (trainer?.connected) trainer.setTargetPower(ergTarget).catch(() => {});
+  const r = ftpTest.result;
+  $('ft-result-text').innerHTML = r
+    ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2)} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).`
+    : 'Test trop court pour calculer une FTP fiable. Réessaie en allant au bout de l’effort.';
+  $<HTMLButtonElement>('ft-apply').classList.toggle('hidden', !r);
+  ftView('result');
+}
+$('ft-stop').onclick = () => {
+  if (ftpTest?.type === 'ramp' || confirm('Arrêter le test maintenant ?')) finishFtpTest();
+};
+$('ft-apply').onclick = () => {
+  if (ftpTest?.result) { setFtp(ftpTest.result); profileSummary(); }
+  $<HTMLButtonElement>('ft-apply').classList.add('hidden');
+  $('ft-result-text').innerHTML += '<br>✓ FTP mise à jour : zones, séances et plans en tiennent compte.';
+};
+$('ft-close').onclick = () => { ftpTest = null; ftView('setup'); render(); };
+$('ft-slope-down').onclick = () => { ftpSlope = Math.max(-2, ftpSlope - 0.5); applyResistance(); renderFtpTest(); };
+$('ft-slope-up').onclick = () => { ftpSlope = Math.min(15, ftpSlope + 0.5); applyResistance(); renderFtpTest(); };
+
+/** Appelé chaque seconde pendant la sortie. */
+function tickFtpTest() {
+  if (mode !== 'ftp' || !ftpTest || ftpTest.done) return;
+  const ph = phaseAt(ftpTest.type, elapsed - ftpTest.start);
+  if (!ph) { finishFtpTest(); return; }
+  if (ph.phase.measured) {
+    (ftpTest.measured[ph.index] ??= []).push(live.powerW ?? 0);
+    // Rampe : fin automatique si la cadence s'effondre pendant 8 s
+    if (ftpTest.type === 'ramp' && ph.t > 60) {
+      lowCadenceS = (live.cadenceRpm ?? 0) < 45 ? lowCadenceS + 1 : 0;
+      if (lowCadenceS >= 8) finishFtpTest();
+    }
+  }
+}
+
+function renderFtpTest() {
+  $('ft-current').textContent = String(ftp);
+  if (!ftpTest || ftpTest.done) return;
+  const t = elapsed - ftpTest.start;
+  const ph = phaseAt(ftpTest.type, t);
+  if (!ph) return;
+  const name = TESTS[ftpTest.type].phases.length;
+  $('ft-phase').textContent = `${ph.phase.label} (${ph.index + 1}/${name})`;
+  const total = totalTestS(ftpTest.type);
+  $('ft-rem').textContent = Number.isFinite(ph.remainingS)
+    ? `${fmtTime(Math.ceil(ph.remainingS))} · total ${fmtTime(Math.max(0, total - t))}`
+    : `palier ${Math.floor(ph.t / 60) + 1} · ${60 - (ph.t % 60)} s`;
+  const target = currentErgTarget();
+  $('ft-target').textContent = target !== undefined ? `${target} W` : 'libre';
+  const cur = ftpTest.measured[ph.index];
+  const avg = cur?.length ? Math.round(cur.reduce((a, b) => a + b, 0) / cur.length) : undefined;
+  $('ft-avg').textContent = ph.phase.measured && avg !== undefined ? `${avg} W` : '--';
+  const order = Object.keys(ftpTest.measured).map(Number).sort((a, b) => a - b).map((k) => ftpTest!.measured[k]);
+  const est = ftpTest.type === 'ramp' ? computeFtp('ramp', order)
+    : avg !== undefined && ph.phase.measured ? Math.round(avg * (ftpTest.type === 'twenty' ? 0.95 : 0.9)) : null;
+  $('ft-est').textContent = est ? `${est} W` : '--';
+  $('ft-free').classList.toggle('hidden', !!ph.phase.ergPct || ftpTest.type === 'ramp');
+  $('ft-slope').textContent = ftpSlope.toFixed(1);
+  $('ft-stop').textContent = ftpTest.type === 'ramp' ? 'Je m’arrête (fin du test)' : 'Arrêter le test';
 }
 
 let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected || calibrating) return;
   const target = currentErgTarget();
-  const grade = mode === 'route' ? routeGrade() : slope;
+  const grade = mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope;
   const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}`;
   if (key === lastSent) return;
   lastSent = key;
@@ -187,7 +295,7 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
     mode = b.dataset.mode as Mode;
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
-    scenery.overlay.groundFrac = mode === 'workout' || mode === 'route' ? 0.8 : 0.97;
+    scenery.overlay.groundFrac = mode === 'ftp' ? 0.72 : mode === 'workout' || mode === 'route' ? 0.8 : 0.97;
     requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
     applyResistance();
     render();
@@ -257,7 +365,7 @@ $('btn-stop').onclick = async () => {
     const powers = samples.map((s) => s.power ?? 0);
     await saveRide({
       startedAt,
-      name: mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -281,6 +389,7 @@ setInterval(() => {
   if (!running) return;
   elapsed += 1;
   energyKj += (live.powerW ?? 0) / 1000;
+  tickFtpTest();
   let pos: ReturnType<typeof positionAt> | undefined;
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
@@ -331,7 +440,8 @@ function render() {
   const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#e6c229', '#ff7a1a', '#ff4d55'];
   document.querySelectorAll('#zones span').forEach((el, i) => el.classList.toggle('on', i === zone));
   $('m-power').style.color = zone >= 0 ? ZC[zone] : '';
-  const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope : 0;
+  const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
+    : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
   $('hud-grade').textContent = g.toFixed(1);
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
@@ -347,6 +457,7 @@ function render() {
   }
   $('m-hr').textContent = live.heartRate?.toString() ?? '--';
   $('m-time').textContent = fmtTime(elapsed);
+  if (mode === 'ftp') renderFtpTest();
   $('m-kcal').textContent = String(Math.round(energyKj));
   $('m-wkg').textContent = live.powerW !== undefined ? (live.powerW / profile.weightKg).toFixed(1) : '--';
   $('m-dist').textContent = (distance / 1000).toFixed(2);

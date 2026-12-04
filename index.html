@@ -28,6 +28,7 @@
         <button data-mode="slope" class="tab">Pente</button>
         <button data-mode="workout" class="tab">Séance</button>
         <button data-mode="route" class="tab">Parcours</button>
+        <button data-mode="ftp" class="tab">Test FTP</button>
       </div>
 
       <section id="scene" class="scene">
@@ -76,6 +77,33 @@
             <span><b id="wk-target">--</b> W · <b id="wk-remaining">--</b></span>
           </div>
           <canvas id="wk-chart"></canvas>
+        </div>
+        <div id="mode-ftp" class="mode banner hidden">
+          <div id="ft-setup">
+            <div class="banner-top"><span>Test FTP</span><span>FTP actuelle <b id="ft-current">--</b> W</span></div>
+            <select id="ft-type"></select>
+            <p id="ft-desc" class="hint"></p>
+            <button id="ft-go" class="big">Lancer le test</button>
+          </div>
+          <div id="ft-live" class="hidden">
+            <div class="banner-top"><span id="ft-phase">—</span><span><b id="ft-rem">--</b></span></div>
+            <div class="ft-row">
+              <div><small>Cible</small><b id="ft-target">--</b></div>
+              <div><small>Moyenne effort</small><b id="ft-avg">--</b></div>
+              <div><small>FTP estimée</small><b id="ft-est">--</b></div>
+            </div>
+            <div id="ft-free" class="ft-free hidden">
+              <span>Pente <b id="ft-slope">2.0</b> %</span>
+              <button id="ft-slope-down">▼</button><button id="ft-slope-up">▲</button>
+            </div>
+            <button id="ft-stop" class="ghost">Je m'arrête</button>
+          </div>
+          <div id="ft-result" class="hidden">
+            <div class="banner-top"><span>Résultat</span><span></span></div>
+            <p id="ft-result-text" class="ft-result-text"></p>
+            <button id="ft-apply" class="big">Mettre à jour ma FTP</button>
+            <button id="ft-close" class="ghost">Fermer</button>
+          </div>
         </div>
         <div id="mode-route" class="mode banner hidden">
           <div id="route-live" class="banner-top">
