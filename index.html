@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101418" />
+    <title>Vélo Maison</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Vélo Maison</h1>
+      <div class="devices">
+        <button id="btn-trainer">Connecter le home trainer</button>
+        <button id="btn-hr" class="secondary">Cardio</button>
+        <button id="btn-sim" class="ghost">Simulateur</button>
+      </div>
+      <p id="status" class="status">Non connecté</p>
+    </header>
+
+    <main>
+      <section class="metrics">
+        <div class="metric big"><span id="m-power">--</span><small>W</small></div>
+        <div class="metric"><span id="m-cadence">--</span><small>rpm</small></div>
+        <div class="metric"><span id="m-speed">--</span><small>km/h</small></div>
+        <div class="metric"><span id="m-hr">--</span><small>bpm</small></div>
+        <div class="metric"><span id="m-time">0:00</span><small>durée</small></div>
+        <div class="metric"><span id="m-dist">0.00</span><small>km</small></div>
+      </section>
+
+      <section class="panel">
+        <div class="tabs">
+          <button data-mode="erg" class="tab active">ERG</button>
+          <button data-mode="slope" class="tab">Pente</button>
+          <button data-mode="workout" class="tab">Séance</button>
+        </div>
+
+        <div id="mode-erg" class="mode">
+          <div class="stepper">
+            <button data-delta="-10">−10</button>
+            <div><span id="erg-target">150</span><small> W cible</small></div>
+            <button data-delta="10">+10</button>
+          </div>
+        </div>
+
+        <div id="mode-slope" class="mode hidden">
+          <div class="stepper">
+            <button data-delta="-0.5">−0,5</button>
+            <div><span id="slope-target">0.0</span><small> % pente</small></div>
+            <button data-delta="0.5">+0,5</button>
+          </div>
+        </div>
+
+        <div id="mode-workout" class="mode hidden">
+          <label>Séance <select id="workout-select"></select></label>
+          <label>FTP <input id="ftp" type="number" min="50" max="600" step="5" /> W</label>
+          <div id="workout-live" class="workout-live">
+            <div id="wk-step">—</div>
+            <div><span id="wk-target">--</span> W · reste <span id="wk-remaining">--</span></div>
+          </div>
+          <canvas id="wk-chart" height="80"></canvas>
+        </div>
+      </section>
+
+      <section class="controls">
+        <button id="btn-start">Démarrer</button>
+        <button id="btn-stop" class="secondary" disabled>Terminer</button>
+      </section>
+
+      <section class="panel">
+        <h2>Historique</h2>
+        <ul id="history"></ul>
+      </section>
+    </main>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
