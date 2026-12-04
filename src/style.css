@@ -67,3 +67,8 @@ details label { margin-top: 8px; flex-wrap: wrap; }
 .plan-week li.done span { color: var(--ok); text-decoration: line-through; }
 .plan-week li span { flex: 1; }
 .plan-week li button { padding: 4px 10px; font-size: .85rem; }
+.goal-form { background: #202831; border-radius: 10px; padding: 10px; margin: 0 0 12px; color: var(--text); }
+.goal-form summary { font-weight: 600; }
+.goal-form input[type=number] { width: 70px; }
+.verdict { margin: 8px 0; padding: 8px; border-radius: 8px; background: #252d36; font-size: .9rem; }
+.verdict b { font-size: 1rem; }

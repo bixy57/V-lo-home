@@ -6,6 +6,7 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
 import { LIBRARY, fetchLibraryGpx } from './library';
+import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -149,7 +150,7 @@ for (const w of WORKOUTS) {
   o.textContent = `${w.name} (${fmtTime(totalDuration(w))})`;
   select.append(o);
 }
-select.onchange = () => { workout = WORKOUTS.find((w) => w.id === select.value)!; drawWorkout(); render(); };
+select.onchange = () => { workout = WORKOUTS.find((w) => w.id === select.value) ?? findWorkout(select.value)!; drawWorkout(); render(); };
 
 const ftpInput = $<HTMLInputElement>('ftp');
 ftpInput.value = String(ftp);
@@ -429,14 +430,106 @@ function renderRiders() {
 setInterval(renderRiders, 2000);
 
 // ---- Plans d'entraînement ----
-const planSelect = $<HTMLSelectElement>('plan-select');
-for (const p of PLANS) {
-  const o = document.createElement('option');
-  o.value = p.id;
-  o.textContent = `${p.name} (${p.weeks.length} sem.)`;
-  planSelect.append(o);
+interface WeekMeta { title: string }
+function planFor(id: string) {
+  if (id === 'goal') {
+    const g = loadGoalPlan();
+    if (!g) return null;
+    return {
+      id: 'goal', name: g.name, description: g.description,
+      weeks: g.weeks.map((w) => w.sessions.map((x) => x.id)),
+      meta: g.weeks.map((w): WeekMeta => ({ title: `${w.phase} · ${w.hours} h · dès le ${new Date(w.startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` })),
+    };
+  }
+  const p = PLANS.find((x) => x.id === id);
+  return p ? { ...p, meta: p.weeks.map((_, i): WeekMeta => ({ title: `Semaine ${i + 1}` })) } : null;
 }
-planSelect.value = loadPlanProgress()?.planId ?? PLANS[0].id;
+const findWorkout = (id: string) => workoutById(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
+
+const planSelect = $<HTMLSelectElement>('plan-select');
+function fillPlanSelect() {
+  planSelect.innerHTML = '';
+  const g = loadGoalPlan();
+  if (g) {
+    const o = document.createElement('option');
+    o.value = 'goal';
+    o.textContent = `🎯 ${g.name}`;
+    planSelect.append(o);
+  }
+  for (const p of PLANS) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = `${p.name} (${p.weeks.length} sem.)`;
+    planSelect.append(o);
+  }
+}
+fillPlanSelect();
+planSelect.value = loadPlanProgress()?.planId ?? (loadGoalPlan() ? 'goal' : PLANS[0].id);
+if (!planSelect.value) planSelect.value = PLANS[0].id;
+
+// Formulaire de plan sur objectif
+const gFormat = $<HTMLSelectElement>('g-format');
+for (const grp of ['Triathlon', 'Cyclosportive']) {
+  const og = document.createElement('optgroup');
+  og.label = grp;
+  for (const f of FORMATS.filter((x) => x.group === grp)) {
+    const o = document.createElement('option');
+    o.value = f.id;
+    o.textContent = f.label;
+    og.append(o);
+  }
+  gFormat.append(og);
+}
+const gIn = (id: string) => $<HTMLInputElement>(id);
+function applyFormatDefaults() {
+  const f = FORMATS.find((x) => x.id === gFormat.value)!;
+  gIn('g-h').value = String(Math.floor(f.defaultTimeMin / 60));
+  gIn('g-m').value = String(f.defaultTimeMin % 60);
+  gIn('g-km').value = String(f.bikeKm);
+  gIn('g-climb').value = String(f.climbM);
+  const d = new Date(Date.now() + f.defaultWeeks * 7 * 86400000);
+  if (!gIn('g-date').value) gIn('g-date').value = d.toISOString().slice(0, 10);
+  updateVerdict();
+}
+function goalInput(): GoalInput {
+  return {
+    formatId: gFormat.value,
+    raceDate: gIn('g-date').value,
+    targetMin: Number(gIn('g-h').value) * 60 + Number(gIn('g-m').value),
+    distanceKm: Number(gIn('g-km').value) || undefined,
+    climbM: Number(gIn('g-climb').value),
+    ftp,
+    massKg,
+    peakHours: Math.max(3, Number(gIn('g-hours').value) || 8),
+    sessionsPerWeek: Math.max(3, Math.min(6, Number(gIn('g-sessions').value) || 4)),
+  };
+}
+function updateVerdict() {
+  const inp = goalInput();
+  if (!inp.raceDate || inp.targetMin < 10) { $('g-verdict').textContent = ''; return; }
+  const a = assess(inp);
+  const color = a.verdict === 'hors_portee' ? '#e5484d' : a.verdict === 'ambitieux' ? '#ff7a1a' : '#3ad07a';
+  $('g-verdict').innerHTML = `<b style="color:${color}">${VERDICT_LABEL[a.verdict]}</b><br>
+    Il faut environ <b>${a.requiredW} W</b> de moyenne, soit ${a.requiredPct} % de ta FTP (${ftp} W).
+    Sur cette durée, tu peux tenir environ ${a.sustainablePct} %.
+    Les blocs « allure course » seront à ${a.racePct} % (${Math.round((a.racePct / 100) * ftp)} W).`;
+}
+gFormat.onchange = () => { gIn('g-date').value = ''; applyFormatDefaults(); };
+for (const id of ['g-date', 'g-h', 'g-m', 'g-km', 'g-climb', 'g-sessions', 'g-hours']) gIn(id).oninput = updateVerdict;
+$('goal-form').addEventListener('toggle', updateVerdict);
+$('g-create').onclick = () => {
+  const inp = goalInput();
+  if (!inp.raceDate) { alert('Choisis la date de l’épreuve.'); return; }
+  if (loadGoalPlan() && !confirm('Remplacer ton plan sur objectif actuel ?')) return;
+  const plan = generatePlan(inp);
+  saveGoalPlan(plan);
+  savePlanProgress({ planId: 'goal', startedAt: new Date().toISOString(), done: [] });
+  fillPlanSelect();
+  planSelect.value = 'goal';
+  ($('goal-form') as HTMLDetailsElement).open = false;
+  renderPlan();
+};
+applyFormatDefaults();
 planSelect.onchange = () => renderPlan();
 
 $('plan-start').onclick = () => {
@@ -452,9 +545,17 @@ $('plan-start').onclick = () => {
 };
 
 function startPlanSession(key: string, workoutId: string) {
-  const w = workoutById(workoutId);
+  const w = findWorkout(workoutId);
   if (!w) return;
   workout = w;
+  if (!select.querySelector(`option[value="${w.id}"]`)) {
+    select.querySelectorAll('option.plan-opt').forEach((o) => o.remove());
+    const o = document.createElement('option');
+    o.value = w.id;
+    o.className = 'plan-opt';
+    o.textContent = `🎯 ${w.name}`;
+    select.prepend(o);
+  }
   select.value = w.id;
   planSessionKey = key;
   (document.querySelector('.tab[data-mode="workout"]') as HTMLButtonElement).click();
@@ -462,7 +563,7 @@ function startPlanSession(key: string, workoutId: string) {
 }
 
 function renderPlan() {
-  const plan = PLANS.find((p) => p.id === planSelect.value)!;
+  const plan = planFor(planSelect.value) ?? planFor(PLANS[0].id)!;
   const prog = loadPlanProgress();
   const active = prog?.planId === plan.id ? prog : null;
   $('plan-desc').textContent = plan.description;
@@ -473,7 +574,7 @@ function renderPlan() {
     const n = nextSession(plan, active);
     const total = plan.weeks.flat().length;
     if (n) {
-      const w = workoutById(n.workoutId)!;
+      const w = findWorkout(n.workoutId)!;
       next.textContent = `Prochaine séance (sem. ${n.week + 1}) : ${w.name} · ${active.done.length}/${total} faites`;
       const go = document.createElement('button');
       go.textContent = 'Go';
@@ -487,10 +588,10 @@ function renderPlan() {
     const div = document.createElement('div');
     div.className = 'plan-week';
     const h = document.createElement('h3');
-    h.textContent = `Semaine ${wi + 1}`;
+    h.textContent = plan.id === 'goal' ? `Semaine ${wi + 1} · ${plan.meta[wi].title}` : plan.meta[wi].title;
     const ul = document.createElement('ul');
     ids.forEach((id, i) => {
-      const w = workoutById(id)!;
+      const w = findWorkout(id)!;
       const key = `${wi}-${i}`;
       const li = document.createElement('li');
       const isDone = !!active?.done.includes(key);

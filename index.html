@@ -94,6 +94,18 @@
           </details>
         </div>
         <div id="mode-plan" class="mode hidden">
+          <details id="goal-form" class="goal-form">
+            <summary>Créer un plan sur objectif (triathlon, cyclo)</summary>
+            <label>Épreuve <select id="g-format"></select></label>
+            <label>Date de l'épreuve <input id="g-date" type="date" /></label>
+            <label>Temps vélo visé <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
+            <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km · D+ <input id="g-climb" type="number" min="0" max="8000" step="50" /> m</label>
+            <label>Séances vélo / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
+            <label>Heures de vélo au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
+            <p class="hint">Utilise ta FTP (onglet Séance) et ton poids (Parcours > Réglages).</p>
+            <div id="g-verdict" class="verdict"></div>
+            <button id="g-create" class="secondary">Générer le plan</button>
+          </details>
           <label>Plan <select id="plan-select"></select></label>
           <p id="plan-desc" class="hint"></p>
           <button id="plan-start" class="secondary">Commencer ce plan</button>

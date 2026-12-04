@@ -34,6 +34,14 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - 16 séances (récup, endurance, tempo, sweet spot, seuil, over-under, VO2max, sprints, force/vélocité, test de rampe)
 - 4 plans sur plusieurs semaines avec suivi de progression ; une séance du plan est cochée automatiquement quand tu la termines à 80 % ou plus
 
+## Plans sur objectif
+Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (partie vélo) et cyclosportives 100 / 150 / 180 km.
+- Tu donnes la date, le temps vélo visé, la distance et le dénivelé, tes séances par semaine et ton volume au pic
+- L'appli calcule la puissance moyenne nécessaire (modèle physique), la compare à ce que ta FTP permet de tenir sur cette durée
+  et affiche un verdict : Déjà à portée, Atteignable, Ambitieux ou Hors de portée
+- Le plan suit une périodisation à la Friel : Fondamentale 1-3, Spécifique 1-2, Pré-compétition, Affûtage, semaine de course,
+  avec une semaine allégée toutes les 4 semaines ; les blocs « allure course » sont calés sur la puissance visée
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.
