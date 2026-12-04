@@ -16,6 +16,8 @@ export class RiderOverlay {
   speedKmh = 0;
   jersey = '#ff7a1a';
   drawRoad = true;
+  /** position verticale du sol (fraction de la hauteur), remontée quand un bandeau couvre le bas */
+  groundFrac = 0.97;
   others: OtherRider[] = [];
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -41,8 +43,8 @@ export class RiderOverlay {
     const horizon = h * 0.45;
     if (this.drawRoad) this.road(w, h, horizon);
 
-    const ground = h * 0.97;
-    const base = h / 430; // échelle du cycliste au premier plan
+    const ground = h * this.groundFrac;
+    const base = (h / 430) * (0.6 + 0.4 * this.groundFrac); // échelle du cycliste au premier plan
     // Les autres cyclistes devant moi : plus petits et plus proches de l'horizon avec la distance.
     const ahead = this.others.filter((o) => o.gapM > 2 && o.gapM < 300).sort((a, b) => b.gapM - a.gapM);
     ahead.forEach((o, i) => {

@@ -57,7 +57,6 @@ export class Scenery {
     setTimeout(() => this.map?.invalidateSize(), 50);
 
     // Street View
-    this.sceneEl.classList.remove('hidden');
     this.svEl.classList.toggle('hidden', !googleKey);
     this.overlay.drawRoad = !googleKey;
     if (googleKey) {
@@ -92,6 +91,12 @@ export class Scenery {
     this.drawProfile(d);
   }
 
+  /** À appeler quand la carte redevient visible (changement d'onglet). */
+  refresh() {
+    this.map?.invalidateSize();
+    if (this.route) this.drawProfile(this.myD);
+  }
+
   /** Affiche les autres cyclistes sur la carte et le profil. */
   setOthers(list: { id: string; name: string; d: number }[]) {
     if (!this.route || !this.map) return;
@@ -117,7 +122,8 @@ export class Scenery {
     const route = this.route!;
     const c = this.profileEl;
     const dpr = devicePixelRatio;
-    const w = (c.width = c.clientWidth * dpr), h = (c.height = 70 * dpr);
+    if (!c.clientWidth) return;
+    const w = (c.width = c.clientWidth * dpr), h = (c.height = c.clientHeight * dpr);
     const ctx = c.getContext('2d')!;
     const eles = route.points.map((p) => p.ele);
     const min = Math.min(...eles), max = Math.max(...eles, min + 20);

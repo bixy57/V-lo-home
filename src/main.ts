@@ -5,6 +5,7 @@ import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
 import { LIBRARY, fetchLibraryGpx } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
@@ -20,7 +21,7 @@ let hrStrap: HeartRateStrap | undefined;
 let mode: Mode = 'erg';
 let ergTarget = Number(localStorage.getItem('ergTarget') ?? 150);
 let slope = 0;
-let ftp = Number(localStorage.getItem('ftp') ?? 200);
+let ftp = loadProfile().ftp;
 let workout: Workout = WORKOUTS[0];
 let running = false;
 let elapsed = 0;
@@ -32,7 +33,9 @@ let planSessionKey: string | null = null; // séance du plan en cours
 let route: Route | undefined;
 let routeD = 0; // distance parcourue sur le parcours (m)
 let virtSpeed = 0; // vitesse virtuelle (m/s)
-let massKg = Number(localStorage.getItem('massKg') ?? 80);
+let profile = loadProfile();
+let massKg = totalMass(profile);
+let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'));
 
@@ -42,7 +45,31 @@ function setStatus() {
   if (trainer?.connected) parts.push(`✓ ${trainer.name}`);
   if (hrStrap?.connected) parts.push(`✓ ${hrStrap.name}`);
   $('status').textContent = parts.length ? parts.join(' · ') : 'Non connecté';
+  const t = !!trainer?.connected, h = !!hrStrap?.connected || live.heartRate !== undefined && t;
+  $('chip-trainer').textContent = `HT : ${t ? 'on' : 'off'}`;
+  $('chip-trainer').classList.toggle('on', t);
+  $('chip-hr').textContent = `FC : ${hrStrap?.connected ? 'on' : 'off'}`;
+  $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
+  $('btn-trainer').classList.toggle('connected', t);
+  $('tile-trainer').textContent = t ? `Connecté · ${trainer!.name}` : 'Rechercher';
+  $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
+  $('tile-hr').textContent = hrStrap?.connected ? `Connecté · ${hrStrap.name}` : 'Rechercher';
+  void h;
 }
+
+// ---- Navigation ----
+type Page = 'ride' | 'workouts' | 'route' | 'plan' | 'history';
+function showPage(p: Page) {
+  document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
+  document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => b.classList.toggle('active', b.dataset.page === p));
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
+}
+document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => (b.onclick = () => showPage(b.dataset.page as Page)));
+$('open-devices').onclick = () => $('devices').classList.remove('hidden');
+$('close-devices').onclick = () => $('devices').classList.add('hidden');
+$('devices').onclick = (e) => { if (e.target === $('devices')) $('devices').classList.add('hidden'); };
+const selectMode = (m: Mode) => (document.querySelector(`.tab[data-mode="${m}"]`) as HTMLButtonElement).click();
 
 function onData(d: BikeData) {
   Object.assign(live, d);
@@ -121,6 +148,8 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
     mode = b.dataset.mode as Mode;
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
+    scenery.overlay.groundFrac = mode === 'workout' || mode === 'route' ? 0.8 : 0.97;
+    requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
     applyResistance();
     render();
   };
@@ -154,13 +183,15 @@ select.onchange = () => { workout = WORKOUTS.find((w) => w.id === select.value) 
 
 const ftpInput = $<HTMLInputElement>('ftp');
 ftpInput.value = String(ftp);
-ftpInput.onchange = () => {
-  ftp = Math.max(50, Math.min(600, Number(ftpInput.value) || 200));
-  localStorage.setItem('ftp', String(ftp));
+function setFtp(v: number) {
+  ftp = Math.max(50, Math.min(600, v || 200));
+  ftpInput.value = String(ftp);
+  if (profile.ftp !== ftp) { profile.ftp = ftp; saveProfile(profile); }
   drawWorkout();
   applyResistance();
   render();
-};
+}
+ftpInput.onchange = () => setFtp(Number(ftpInput.value));
 
 // ---- Enregistrement ----
 $('btn-start').onclick = async () => {
@@ -171,9 +202,10 @@ $('btn-start').onclick = async () => {
     distance = 0;
     routeD = 0;
     virtSpeed = 0;
+    energyKj = 0;
   }
   running = !running;
-  $('btn-start').textContent = running ? 'Pause' : 'Reprendre';
+  $('btn-start').textContent = running ? '❚❚ Pause' : '▶ Reprendre';
   $<HTMLButtonElement>('btn-stop').disabled = false;
   if (running) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   else wakeLock?.release();
@@ -200,7 +232,8 @@ $('btn-stop').onclick = async () => {
     renderPlan();
   }
   startedAt = '';
-  $('btn-start').textContent = 'Démarrer';
+  void 0;
+  $('btn-start').textContent = '▶ Démarrer';
   $<HTMLButtonElement>('btn-stop').disabled = true;
   renderHistory();
 };
@@ -208,12 +241,13 @@ $('btn-stop').onclick = async () => {
 setInterval(() => {
   if (!running) return;
   elapsed += 1;
+  energyKj += (live.powerW ?? 0) / 1000;
   let pos: ReturnType<typeof positionAt> | undefined;
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
     const realGrade = positionAt(route, routeD).grade;
     for (let i = 0; i < 4; i++) {
-      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg, cda: 0.32, crr: 0.004 }, 0.25);
+      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg, cda: cdaOf(profile), crr: 0.004 }, 0.25);
       routeD = Math.min(route.lengthM, routeD + virtSpeed * 0.25);
     }
     distance = routeD;
@@ -253,6 +287,14 @@ function fmtTime(s: number) {
 
 function render() {
   $('m-power').textContent = live.powerW?.toString() ?? '--';
+  const pct = live.powerW !== undefined ? (live.powerW / ftp) * 100 : -1;
+  const zone = pct < 0 ? -1 : pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
+  const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#e6c229', '#ff7a1a', '#ff4d55'];
+  document.querySelectorAll('#zones span').forEach((el, i) => el.classList.toggle('on', i === zone));
+  $('m-power').style.color = zone >= 0 ? ZC[zone] : '';
+  const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope : 0;
+  $('hud-grade').textContent = g.toFixed(1);
+  $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
   scenery.overlay.cadence = running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0;
@@ -266,6 +308,8 @@ function render() {
   }
   $('m-hr').textContent = live.heartRate?.toString() ?? '--';
   $('m-time').textContent = fmtTime(elapsed);
+  $('m-kcal').textContent = String(Math.round(energyKj));
+  $('m-wkg').textContent = live.powerW !== undefined ? (live.powerW / profile.weightKg).toFixed(1) : '--';
   $('m-dist').textContent = (distance / 1000).toFixed(2);
   $('erg-target').textContent = String(ergTarget);
   $('slope-target').textContent = slope.toFixed(1);
@@ -281,9 +325,12 @@ function render() {
 }
 
 function drawWorkout() {
-  const c = $<HTMLCanvasElement>('wk-chart');
+  for (const id of ['wk-chart', 'wk-preview']) drawWorkoutOn($<HTMLCanvasElement>(id));
+}
+function drawWorkoutOn(c: HTMLCanvasElement) {
+  if (!c.clientWidth) return;
   const w = (c.width = c.clientWidth * devicePixelRatio);
-  const h = (c.height = 80 * devicePixelRatio);
+  const h = (c.height = c.clientHeight * devicePixelRatio);
   const ctx = c.getContext('2d')!;
   const total = totalDuration(workout);
   const max = Math.max(...workout.steps.map((s) => Math.max(s.from, s.to)), 120);
@@ -327,9 +374,40 @@ async function renderHistory() {
 }
 
 // ---- Parcours ----
-const massInput = $<HTMLInputElement>('mass');
-massInput.value = String(massKg);
-massInput.onchange = () => { massKg = Math.max(40, Math.min(150, Number(massInput.value) || 80)); localStorage.setItem('massKg', String(massKg)); };
+// ---- Profil ----
+const P = {
+  weight: $<HTMLInputElement>('p-weight'), bike: $<HTMLInputElement>('p-bike'), height: $<HTMLInputElement>('p-height'),
+  age: $<HTMLInputElement>('p-age'), sex: $<HTMLSelectElement>('p-sex'), ftp: $<HTMLInputElement>('p-ftp'),
+  hrmax: $<HTMLInputElement>('p-hrmax'), hrrest: $<HTMLInputElement>('p-hrrest'),
+};
+function fillProfileForm() {
+  P.weight.value = String(profile.weightKg); P.bike.value = String(profile.bikeKg); P.height.value = String(profile.heightCm);
+  P.age.value = String(profile.age); P.sex.value = profile.sex; P.ftp.value = String(ftp);
+  P.hrmax.value = profile.hrMax ? String(profile.hrMax) : ''; P.hrrest.value = profile.hrRest ? String(profile.hrRest) : '';
+  profileSummary();
+}
+function readProfileForm() {
+  const n = (el: HTMLInputElement, def: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(el.value) || def));
+  profile = {
+    weightKg: n(P.weight, 72, 30, 200), bikeKg: n(P.bike, 9, 5, 30), heightCm: n(P.height, 178, 120, 220),
+    age: n(P.age, 40, 10, 99), sex: P.sex.value === 'f' ? 'f' : 'h', ftp: n(P.ftp, 200, 50, 600),
+    hrMax: Number(P.hrmax.value) || undefined, hrRest: Number(P.hrrest.value) || undefined,
+  };
+  saveProfile(profile);
+  massKg = totalMass(profile);
+  setFtp(profile.ftp);
+  profileSummary();
+}
+function profileSummary() {
+  const wkg = (ftp / profile.weightKg).toFixed(2);
+  const hm = hrMaxOf(profile);
+  $('p-summary').innerHTML = `<b>${wkg} W/kg</b> au seuil · masse totale ${totalMass(profile)} kg · CdA ${cdaOf(profile)} m²<br>
+    FC max ${profile.hrMax ? '' : 'estimée '}${hm} bpm · zones FC : Z2 ${Math.round(hm * 0.6)}–${Math.round(hm * 0.7)}, seuil ≈ ${Math.round(hm * 0.88)} bpm`;
+}
+Object.values(P).forEach((el) => (el.onchange = readProfileForm));
+$('open-profile').onclick = () => { fillProfileForm(); $('profile-sheet').classList.remove('hidden'); };
+$('close-profile').onclick = () => { readProfileForm(); $('profile-sheet').classList.add('hidden'); updateVerdict(); };
+$('profile-sheet').onclick = (e) => { if (e.target === $('profile-sheet')) $('profile-sheet').classList.add('hidden'); };
 const diffInput = $<HTMLInputElement>('difficulty');
 diffInput.value = String(difficulty);
 diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
@@ -344,7 +422,7 @@ async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
     routeD = 0;
     virtSpeed = 0;
     $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
-    $('route-live').classList.remove('hidden');
+    $('route-summary').textContent = $('route-info').textContent;
     await scenery.setRoute(route, keyInput.value.trim());
     applyResistance();
     render();
@@ -374,6 +452,13 @@ libSelect.onchange = () => {
   const r = LIBRARY.find((x) => x.id === libSelect.value);
   $('lib-desc').textContent = r?.description ?? '';
   if (r) loadRoute(() => fetchLibraryGpx(r), r.name);
+};
+
+$('ride-workout').onclick = () => { selectMode('workout'); showPage('ride'); };
+$('ride-route').onclick = () => {
+  if (!route) { alert('Choisis d’abord un parcours.'); return; }
+  selectMode('route');
+  showPage('ride');
 };
 
 // ---- Multijoueur ----
@@ -558,7 +643,8 @@ function startPlanSession(key: string, workoutId: string) {
   }
   select.value = w.id;
   planSessionKey = key;
-  (document.querySelector('.tab[data-mode="workout"]') as HTMLButtonElement).click();
+  selectMode('workout');
+  showPage('ride');
   drawWorkout();
 }
 

@@ -3,127 +3,218 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#101418" />
+    <meta name="theme-color" content="#0d1116" />
     <title>Vélo Maison</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
-    <header>
-      <h1>Vélo Maison</h1>
-      <div class="devices">
-        <button id="btn-trainer">Connecter le home trainer</button>
-        <button id="btn-hr" class="secondary">Cardio</button>
-        <button id="btn-sim" class="ghost">Simulateur</button>
+    <header class="topbar">
+      <h1><img src="./icon.svg" alt="" /> Vélo Maison</h1>
+      <div class="top-actions">
+      <button id="open-devices" class="chips" aria-label="Appareils">
+        <span id="chip-trainer" class="chip">HT : off</span>
+        <span id="chip-hr" class="chip">FC : off</span>
+      </button>
+      <button id="open-profile" class="avatar-btn" aria-label="Mon profil">👤</button>
       </div>
-      <p id="status" class="status">Non connecté</p>
     </header>
 
-    <main>
-      <section class="metrics">
-        <div class="metric big"><span id="m-power">--</span><small>W</small></div>
-        <div class="metric"><span id="m-cadence">--</span><small>rpm</small></div>
-        <div class="metric"><span id="m-speed">--</span><small>km/h</small></div>
-        <div class="metric"><span id="m-hr">--</span><small>bpm</small></div>
-        <div class="metric"><span id="m-time">0:00</span><small>durée</small></div>
-        <div class="metric"><span id="m-dist">0.00</span><small>km</small></div>
-      </section>
+    <!-- ============ ROULER ============ -->
+    <main id="page-ride" class="page">
+      <div class="seg">
+        <button data-mode="erg" class="tab active">ERG</button>
+        <button data-mode="slope" class="tab">Pente</button>
+        <button data-mode="workout" class="tab">Séance</button>
+        <button data-mode="route" class="tab">Parcours</button>
+      </div>
 
-      <section class="panel">
-        <div class="tabs">
-          <button data-mode="erg" class="tab active">ERG</button>
-          <button data-mode="slope" class="tab">Pente</button>
-          <button data-mode="workout" class="tab">Séance</button>
-          <button data-mode="route" class="tab">Parcours</button>
-          <button data-mode="plan" class="tab">Plan</button>
-        </div>
+      <section id="scene" class="scene">
+        <div id="streetview" class="streetview hidden"></div>
+        <canvas id="overlay" class="overlay"></canvas>
 
-        <div id="mode-erg" class="mode">
-          <div class="stepper">
-            <button data-delta="-10">−10</button>
-            <div><span id="erg-target">150</span><small> W cible</small></div>
-            <button data-delta="10">+10</button>
+        <div class="hud">
+          <div class="card stats">
+            <div><small>Temps</small><b id="m-time">0:00</b></div>
+            <div><small>Distance</small><b><span id="m-dist">0.00</span> <i>km</i></b></div>
+            <div><small>Vitesse</small><b><span id="m-speed">--</span> <i>km/h</i></b></div>
+            <div><small>Énergie</small><b><span id="m-kcal">0</span> <i>kcal</i></b></div>
+          </div>
+
+          <div class="card power">
+            <div class="zones" id="zones">
+              <span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="power-row">
+              <div class="side"><small>FC</small><b id="m-hr">--</b><i>bpm</i></div>
+              <div class="main"><b id="m-power">--</b><i>W · <span id="m-wkg">--</span> W/kg</i></div>
+              <div class="side"><small>Cadence</small><b id="m-cadence">--</b><i>rpm</i></div>
+            </div>
+          </div>
+
+          <div class="card grade">
+            <small>Pente</small>
+            <b><span id="hud-grade">0.0</span><i>%</i></b>
+            <div class="grade-bar"><span id="hud-grade-bar"></span></div>
           </div>
         </div>
 
-        <div id="mode-slope" class="mode hidden">
-          <div class="stepper">
-            <button data-delta="-0.5">−0,5</button>
-            <div><span id="slope-target">0.0</span><small> % pente</small></div>
-            <button data-delta="0.5">+0,5</button>
-          </div>
+        <div id="mode-erg" class="mode widget">
+          <small>Puissance cible</small>
+          <b><span id="erg-target">150</span><i> W</i></b>
+          <div class="pm"><button data-delta="-10">▼</button><button data-delta="10">▲</button></div>
         </div>
-
-        <div id="mode-workout" class="mode hidden">
-          <label>Séance <select id="workout-select"></select></label>
-          <label>FTP <input id="ftp" type="number" min="50" max="600" step="5" /> W</label>
-          <div id="workout-live" class="workout-live">
-            <div id="wk-step">—</div>
-            <div><span id="wk-target">--</span> W · reste <span id="wk-remaining">--</span></div>
-          </div>
-          <canvas id="wk-chart" height="80"></canvas>
+        <div id="mode-slope" class="mode widget hidden">
+          <small>Pente simulée</small>
+          <b><span id="slope-target">0.0</span><i> %</i></b>
+          <div class="pm"><button data-delta="-0.5">▼</button><button data-delta="0.5">▲</button></div>
         </div>
-        <div id="mode-route" class="mode hidden">
-          <label>Bibliothèque <select id="lib-select"><option value="">— choisir un parcours —</option></select></label>
-          <p id="lib-desc" class="hint"></p>
-          <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
-          <div id="route-info" class="route-info">Aucun parcours chargé.</div>
-          <div id="route-live" class="route-live hidden">
-            <div><span id="rt-grade">0.0</span><small> %</small></div>
-            <div><span id="rt-left">--</span><small> km restants</small></div>
-            <div><span id="rt-ele">--</span><small> m alt.</small></div>
+        <div id="mode-workout" class="mode banner hidden">
+          <div class="banner-top">
+            <span id="wk-step">Choisis une séance dans l'onglet Séances</span>
+            <span><b id="wk-target">--</b> W · <b id="wk-remaining">--</b></span>
           </div>
-          <div id="scene" class="scene hidden"><div id="streetview" class="streetview"></div><canvas id="overlay" class="overlay"></canvas></div>
-          <div id="minimap" class="minimap"></div>
+          <canvas id="wk-chart"></canvas>
+        </div>
+        <div id="mode-route" class="mode banner hidden">
+          <div id="route-live" class="banner-top">
+            <span id="route-info">Choisis un parcours dans l'onglet Parcours</span>
+            <span><b id="rt-left">--</b> km · <b id="rt-ele">--</b> m</span>
+          </div>
+          <span id="rt-grade" class="hidden">0.0</span>
           <canvas id="profile" class="profile"></canvas>
-          <div class="group">
-            <h2>Rouler à plusieurs</h2>
-            <label>Pseudo <input id="mp-name" type="text" maxlength="20" /></label>
-            <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
-            <button id="mp-join" class="secondary">Rejoindre le salon</button>
-            <p class="hint">Tous les participants chargent la même trace GPX et entrent le même nom de salon.</p>
-            <ul id="mp-list" class="mp-list"></ul>
-          </div>
-          <details>
-            <summary>Réglages du parcours</summary>
-            <label>Poids cycliste + vélo <input id="mass" type="number" min="40" max="150" step="1" /> kg</label>
-            <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
-            <label>Clé Google Maps (Street View) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
-            <p class="hint">Sans clé, tu as la carte et le profil. La clé reste sur ce téléphone.</p>
-          </details>
-        </div>
-        <div id="mode-plan" class="mode hidden">
-          <details id="goal-form" class="goal-form">
-            <summary>Créer un plan sur objectif (triathlon, cyclo)</summary>
-            <label>Épreuve <select id="g-format"></select></label>
-            <label>Date de l'épreuve <input id="g-date" type="date" /></label>
-            <label>Temps vélo visé <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
-            <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km · D+ <input id="g-climb" type="number" min="0" max="8000" step="50" /> m</label>
-            <label>Séances vélo / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
-            <label>Heures de vélo au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
-            <p class="hint">Utilise ta FTP (onglet Séance) et ton poids (Parcours > Réglages).</p>
-            <div id="g-verdict" class="verdict"></div>
-            <button id="g-create" class="secondary">Générer le plan</button>
-          </details>
-          <label>Plan <select id="plan-select"></select></label>
-          <p id="plan-desc" class="hint"></p>
-          <button id="plan-start" class="secondary">Commencer ce plan</button>
-          <div id="plan-next" class="plan-next"></div>
-          <div id="plan-weeks"></div>
+          <div id="minimap" class="minimap"></div>
+          <ul id="mp-list" class="mp-list"></ul>
         </div>
       </section>
 
       <section class="controls">
-        <button id="btn-start">Démarrer</button>
-        <button id="btn-stop" class="secondary" disabled>Terminer</button>
-      </section>
-
-      <section class="panel">
-        <h2>Historique</h2>
-        <ul id="history"></ul>
+        <button id="btn-start" class="big">▶ Démarrer</button>
+        <button id="btn-stop" class="big ghost" disabled>■ Terminer</button>
       </section>
     </main>
+
+    <!-- ============ SÉANCES ============ -->
+    <main id="page-workouts" class="page hidden">
+      <h2 class="title">Séances</h2>
+      <div class="panel">
+        <label>FTP <input id="ftp" type="number" min="50" max="600" step="5" /> W</label>
+        <label class="col">Séance <select id="workout-select"></select></label>
+        <canvas id="wk-preview" class="preview"></canvas>
+        <button id="ride-workout" class="big">▶ Rouler cette séance</button>
+      </div>
+    </main>
+
+    <!-- ============ PARCOURS ============ -->
+    <main id="page-route" class="page hidden">
+      <h2 class="title">Parcours</h2>
+      <div class="panel">
+        <label class="col">Bibliothèque <select id="lib-select"><option value="">— choisir un parcours —</option></select></label>
+        <p id="lib-desc" class="hint"></p>
+        <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
+        <p id="route-summary" class="summary"></p>
+        <button id="ride-route" class="big">▶ Rouler ce parcours</button>
+      </div>
+      <div class="panel">
+        <h3>Rouler à plusieurs</h3>
+        <label>Pseudo <input id="mp-name" type="text" maxlength="20" /></label>
+        <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
+        <button id="mp-join" class="secondary">Rejoindre le salon</button>
+        <p class="hint">Tous les participants chargent le même parcours et entrent le même nom de salon.</p>
+      </div>
+      <div class="panel">
+        <h3>Réglages</h3>
+        <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
+        <label class="col">Clé Google Maps (Street View) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
+        <p class="hint">Sans clé, le cycliste roule sur une route dessinée. La clé reste sur ce téléphone.</p>
+      </div>
+    </main>
+
+    <!-- ============ PLAN ============ -->
+    <main id="page-plan" class="page hidden">
+      <h2 class="title">Plan d'entraînement</h2>
+      <details id="goal-form" class="panel goal-form">
+        <summary>🎯 Créer un plan sur objectif</summary>
+        <label class="col">Épreuve <select id="g-format"></select></label>
+        <label>Date <input id="g-date" type="date" /></label>
+        <label>Temps vélo visé <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
+        <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km</label>
+        <label>Dénivelé + <input id="g-climb" type="number" min="0" max="8000" step="50" /> m</label>
+        <label>Séances / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
+        <label>Heures au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
+        <p class="hint">Utilise ta FTP (Séances) et ton poids (Parcours > Réglages).</p>
+        <div id="g-verdict" class="verdict"></div>
+        <button id="g-create" class="big">Générer le plan</button>
+      </details>
+      <div class="panel">
+        <label class="col">Plan <select id="plan-select"></select></label>
+        <p id="plan-desc" class="hint"></p>
+        <button id="plan-start" class="secondary">Commencer ce plan</button>
+        <div id="plan-next" class="plan-next"></div>
+      </div>
+      <div id="plan-weeks"></div>
+    </main>
+
+    <!-- ============ HISTORIQUE ============ -->
+    <main id="page-history" class="page hidden">
+      <h2 class="title">Historique</h2>
+      <ul id="history" class="panel"></ul>
+    </main>
+
+    <nav class="bottomnav">
+      <button data-page="ride" class="active"><span>🚴</span>Rouler</button>
+      <button data-page="workouts"><span>📈</span>Séances</button>
+      <button data-page="route"><span>🗺️</span>Parcours</button>
+      <button data-page="plan"><span>📅</span>Plan</button>
+      <button data-page="history"><span>🕘</span>Historique</button>
+    </nav>
+
+    <div id="profile-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Mon profil</h2>
+        <div class="form-grid">
+          <label>Poids<span><input id="p-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
+          <label>Vélo<span><input id="p-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
+          <label>Taille<span><input id="p-height" type="number" min="120" max="220" step="1" /> cm</span></label>
+          <label>Âge<span><input id="p-age" type="number" min="10" max="99" step="1" /> ans</span></label>
+          <label>Sexe<span><select id="p-sex"><option value="h">Homme</option><option value="f">Femme</option></select></span></label>
+          <label>FTP<span><input id="p-ftp" type="number" min="50" max="600" step="5" /> W</span></label>
+          <label>FC max<span><input id="p-hrmax" type="number" min="100" max="230" step="1" placeholder="auto" /> bpm</span></label>
+          <label>FC repos<span><input id="p-hrrest" type="number" min="30" max="100" step="1" placeholder="—" /> bpm</span></label>
+        </div>
+        <div id="p-summary" class="verdict"></div>
+        <p class="hint">Le poids et la taille servent à calculer ta vitesse virtuelle en côte et à plat, la FTP à tes zones et à tes séances.
+          Tout reste sur ce téléphone.</p>
+        <button id="close-profile" class="big">Enregistrer</button>
+      </div>
+    </div>
+
+    <div id="devices" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Appareils connectés</h2>
+        <button id="btn-trainer" class="tile">
+          <span class="tile-title">Home trainer</span>
+          <span class="tile-icon">⚡</span>
+          <span class="tile-sub">Puissance · cadence · résistance</span>
+          <span id="tile-trainer" class="tile-state">Rechercher</span>
+        </button>
+        <button id="btn-hr" class="tile">
+          <span class="tile-title">Fréquence cardiaque</span>
+          <span class="tile-icon">❤</span>
+          <span class="tile-sub">Ceinture ou montre en Bluetooth</span>
+          <span id="tile-hr" class="tile-state">Rechercher</span>
+        </button>
+        <button id="btn-sim" class="tile ghosttile">
+          <span class="tile-title">Simulateur</span>
+          <span class="tile-icon">🧪</span>
+          <span class="tile-sub">Tester l'appli sans pédaler</span>
+          <span class="tile-state">Lancer</span>
+        </button>
+        <p id="status" class="hint center">Non connecté</p>
+        <button id="close-devices" class="big">OK</button>
+      </div>
+    </div>
 
     <script type="module" src="./src/main.ts"></script>
   </body>
