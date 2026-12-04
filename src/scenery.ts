@@ -24,6 +24,8 @@ export class Scenery {
   private marker?: L.CircleMarker;
   private lastPanoD = -1e9;
   private route?: Route;
+  private others = new Map<string, L.CircleMarker>();
+  private otherDs: { name: string; d: number }[] = [];
 
   constructor(private svEl: HTMLElement, private mapEl: HTMLElement, private profileEl: HTMLCanvasElement) {}
 
@@ -41,6 +43,7 @@ export class Scenery {
       }).addTo(this.map);
     }
     this.map.eachLayer((l) => { if (l instanceof L.Polyline || l instanceof L.CircleMarker) l.remove(); });
+    this.others.clear();
     const line = L.polyline(route.points.map((p) => [p.lat, p.lon] as [number, number]), { color: '#ff7a1a', weight: 4 }).addTo(this.map);
     this.map.fitBounds(line.getBounds(), { padding: [10, 10] });
     this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#2bb3ff', fillOpacity: 1 }).addTo(this.map);
@@ -78,6 +81,26 @@ export class Scenery {
     this.drawProfile(d);
   }
 
+  /** Affiche les autres cyclistes sur la carte et le profil. */
+  setOthers(list: { id: string; name: string; d: number }[]) {
+    if (!this.route || !this.map) return;
+    const seen = new Set<string>();
+    for (const o of list) {
+      seen.add(o.id);
+      const p = positionAt(this.route, o.d);
+      let m = this.others.get(o.id);
+      if (!m) {
+        m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', fillColor: '#3ad07a', fillOpacity: 1 })
+          .bindTooltip(o.name, { permanent: true, direction: 'top', offset: [0, -6] })
+          .addTo(this.map);
+        this.others.set(o.id, m);
+      }
+      m.setLatLng([p.lat, p.lon]);
+    }
+    for (const [id, m] of this.others) if (!seen.has(id)) { m.remove(); this.others.delete(id); }
+    this.otherDs = list;
+  }
+
   private drawProfile(d: number) {
     const route = this.route!;
     const c = this.profileEl;
@@ -107,5 +130,10 @@ export class Scenery {
     ctx.fillStyle = '#ff7a1a';
     ctx.fill();
     ctx.restore();
+    ctx.fillStyle = '#3ad07a';
+    for (const o of this.otherDs) {
+      const px = x(o.d);
+      ctx.fillRect(px - dpr, 0, 2 * dpr, h);
+    }
   }
 }

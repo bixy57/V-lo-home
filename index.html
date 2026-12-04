@@ -74,6 +74,14 @@
           <div id="streetview" class="streetview hidden"></div>
           <div id="minimap" class="minimap"></div>
           <canvas id="profile" class="profile"></canvas>
+          <div class="group">
+            <h2>Rouler à plusieurs</h2>
+            <label>Pseudo <input id="mp-name" type="text" maxlength="20" /></label>
+            <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
+            <button id="mp-join" class="secondary">Rejoindre le salon</button>
+            <p class="hint">Tous les participants chargent la même trace GPX et entrent le même nom de salon.</p>
+            <ul id="mp-list" class="mp-list"></ul>
+          </div>
           <details>
             <summary>Réglages du parcours</summary>
             <label>Poids cycliste + vélo <input id="mass" type="number" min="40" max="150" step="1" /> kg</label>

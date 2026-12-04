@@ -51,4 +51,8 @@ input[type=number] { width: 90px; }
 details { margin-top: 10px; color: var(--muted); }
 details label { margin-top: 8px; flex-wrap: wrap; }
 #gkey { width: 100%; }
+.group { margin-top: 12px; }
+.mp-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.mp-list li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #252d36; }
+.mp-list li.me { color: var(--accent); font-weight: 700; }
 .hint { font-size: .8rem; margin: 4px 0 0; }

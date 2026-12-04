@@ -4,7 +4,7 @@ import { saveRide, listRides, deleteRide, Sample } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
-import { shareOrDownloadFit } from './fit';
+import { Multiplayer } from './multiplayer';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -210,6 +210,7 @@ setInterval(() => {
     distance = routeD;
     pos = positionAt(route, routeD);
     scenery.update(routeD);
+    if (mp.joined) mp.send(playerName(), routeD, live.powerW ?? 0, virtSpeed * 3.6);
     if (routeD >= route.lengthM) {
       $('route-info').textContent = `Arrivée ! ${route.name} terminé 🎉`;
       $('btn-start').click();
@@ -308,7 +309,7 @@ async function renderHistory() {
     fit.textContent = '⇪ Garmin';
     fit.className = 'secondary';
     fit.style.padding = '2px 8px';
-    fit.onclick = () => shareOrDownloadFit(r).catch((e) => alert(`Export impossible : ${e.message}`));
+    fit.onclick = () => import('./fit').then((m) => m.shareOrDownloadFit(r)).catch((e) => alert(`Export impossible : ${e.message}`));
     li.append(fit, del);
     ul.append(li);
   }
@@ -341,6 +342,59 @@ $<HTMLInputElement>('gpx').onchange = async (e) => {
     $('route-info').textContent = `Erreur : ${(err as Error).message}`;
   }
 };
+
+// ---- Multijoueur ----
+const mp = new Multiplayer(() => renderRiders());
+const mpName = $<HTMLInputElement>('mp-name');
+const mpRoom = $<HTMLInputElement>('mp-room');
+mpName.value = localStorage.getItem('mpName') ?? '';
+mpName.onchange = () => localStorage.setItem('mpName', mpName.value.trim());
+const playerName = () => mpName.value.trim() || 'Cycliste';
+const slug = (t: string) => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+$('mp-join').onclick = async () => {
+  const btn = $<HTMLButtonElement>('mp-join');
+  if (mp.joined) { await mp.leave(); btn.textContent = 'Rejoindre le salon'; return; }
+  if (!route) { alert('Charge d’abord la trace GPX du parcours.'); return; }
+  const room = slug(mpRoom.value || route.name);
+  if (!room) return;
+  btn.disabled = true;
+  try {
+    await mp.join(room, playerName());
+    mp.send(playerName(), routeD, live.powerW ?? 0, virtSpeed * 3.6);
+    btn.textContent = `Quitter « ${room} »`;
+  } catch (e) {
+    alert((e as Error).message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+if (!mp.available) {
+  $<HTMLButtonElement>('mp-join').disabled = true;
+  $('mp-join').textContent = 'Multijoueur bientôt disponible';
+}
+
+function renderRiders() {
+  const others = mp.active();
+  scenery.setOthers(others);
+  const ul = $('mp-list');
+  ul.innerHTML = '';
+  if (!mp.joined) return;
+  const all = [...others.map((o) => ({ ...o, me: false })), { id: mp.id, name: playerName(), d: routeD, power: live.powerW ?? 0, speed: virtSpeed * 3.6, me: true }]
+    .sort((a, b) => b.d - a.d);
+  for (const r of all) {
+    const li = document.createElement('li');
+    if (r.me) li.className = 'me';
+    const gap = Math.round(r.d - routeD);
+    const name = document.createElement('span');
+    name.textContent = r.name;
+    const info = document.createElement('span');
+    info.textContent = r.me ? `${(r.d / 1000).toFixed(2)} km` : `${gap >= 0 ? '+' : ''}${gap} m · ${Math.round(r.power)} W`;
+    li.append(name, info);
+    ul.append(li);
+  }
+}
+setInterval(renderRiders, 2000);
 
 drawWorkout();
 render();
