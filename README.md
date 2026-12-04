@@ -23,6 +23,11 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 4. Restreins-la : « Websites » avec `https://bixy57.github.io/*`, et « Maps JavaScript API » uniquement.
 5. Colle-la dans l'appli : onglet Parcours > Réglages du parcours.
 
+## Fonctions (étape 3)
+- Export de chaque sortie en fichier .fit (bouton « ⇪ Garmin » dans l'historique)
+- Sur Android, le bouton ouvre le menu de partage : choisis Garmin Connect, sinon le fichier est téléchargé
+  et s'importe sur https://connect.garmin.com/modern/import-data
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.

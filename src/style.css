@@ -36,7 +36,9 @@ input[type=number] { width: 90px; }
 .controls { display: flex; gap: 8px; margin-top: 12px; }
 .controls button { flex: 1; padding: 16px; font-size: 1.1rem; }
 #history { list-style: none; padding: 0; margin: 0; font-size: .9rem; }
-#history li { padding: 6px 0; border-bottom: 1px solid #252d36; display: flex; justify-content: space-between; }
+#history li { padding: 6px 0; border-bottom: 1px solid #252d36; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+#history li > span:first-child { flex: 1 1 100%; }
+#history li > span:nth-child(2) { flex: 1; color: var(--muted); }
 .file { display: block; }
 .file input { display: block; margin-top: 6px; color: var(--muted); }
 .route-info { color: var(--muted); font-size: .9rem; margin: 6px 0; }

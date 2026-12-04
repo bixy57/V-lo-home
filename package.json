@@ -16,6 +16,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
+    "@garmin/fitsdk": "^21.223.0",
     "leaflet": "^1.9.4"
   }
 }

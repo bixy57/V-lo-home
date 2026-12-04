@@ -4,6 +4,7 @@ import { saveRide, listRides, deleteRide, Sample } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
+import { shareOrDownloadFit } from './fit';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -303,7 +304,12 @@ async function renderHistory() {
     del.className = 'ghost';
     del.style.padding = '2px 8px';
     del.onclick = async () => { if (confirm('Supprimer cette sortie ?')) { await deleteRide(r.id!); renderHistory(); } };
-    li.append(del);
+    const fit = document.createElement('button');
+    fit.textContent = '⇪ Garmin';
+    fit.className = 'secondary';
+    fit.style.padding = '2px 8px';
+    fit.onclick = () => shareOrDownloadFit(r).catch((e) => alert(`Export impossible : ${e.message}`));
+    li.append(fit, del);
     ul.append(li);
   }
 }
