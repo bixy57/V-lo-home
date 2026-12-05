@@ -22,8 +22,54 @@
       </div>
     </header>
 
+    <!-- ============ ACCUEIL ============ -->
+    <main id="page-home" class="page">
+      <div class="home-hello"><h2 id="h-hello" class="title">Bonjour</h2><span id="h-date" class="hint"></span></div>
+      <button id="h-connect" class="h-connect"><span class="hc-dot"></span><span id="h-connect-txt">Home trainer non connecté</span><b>Connecter</b></button>
+      <section class="h-card h-today">
+        <div class="h-head"><small id="h-today-kicker">Séance du jour</small><span id="h-today-badge" class="h-badge hidden"></span></div>
+        <h3 id="h-today-name">—</h3>
+        <p id="h-today-sub" class="hint"></p>
+        <canvas id="h-today-chart" class="h-chart"></canvas>
+        <div class="h-actions"><button id="h-today-go" class="big">▶ C'est parti</button><button id="h-today-alt" class="ghost">Autre séance</button></div>
+      </section>
+      <div class="h-grid">
+        <section class="h-card h-form">
+          <small>Ma forme</small>
+          <b id="h-form-label">—</b>
+          <div class="h-kpis"><span><i>Forme</i><b id="h-ctl">--</b></span><span><i>Fatigue</i><b id="h-atl">--</b></span><span><i>Fraîcheur</i><b id="h-tsb">--</b></span></div>
+          <canvas id="h-form-chart" class="h-spark"></canvas>
+          <p id="h-form-tip" class="hint"></p>
+        </section>
+        <section id="h-goal" class="h-card h-goal hidden">
+          <small>Objectif</small>
+          <div class="h-count"><b id="h-goal-days">--</b><i>jours</i></div>
+          <span id="h-goal-name" class="h-goal-name"></span>
+          <div class="h-bar"><span id="h-goal-bar"></span></div>
+          <span id="h-goal-chance" class="hint"></span>
+        </section>
+        <section class="h-card h-week">
+          <small>Cette semaine</small>
+          <div class="h-kpis"><span><i>Temps</i><b id="h-w-time">0 h</b></span><span><i>Distance</i><b id="h-w-km">0 km</b></span><span><i>TSS</i><b id="h-w-tss">0</b></span></div>
+          <div class="h-days" id="h-w-days"></div>
+          <span id="h-w-plan" class="hint"></span>
+        </section>
+        <section id="h-last" class="h-card h-last">
+          <small>Dernière sortie</small>
+          <b id="h-last-name">Pas encore de sortie</b>
+          <span id="h-last-sub" class="hint"></span>
+        </section>
+      </div>
+      <div class="h-quick">
+        <button data-q="free"><span>🚴</span>Rouler libre</button>
+        <button data-q="loop"><span>🏠</span>Boucle depuis chez moi</button>
+        <button data-q="race"><span>🏁</span>Course</button>
+        <button data-q="ftp"><span>⚡</span>Test FTP</button>
+      </div>
+    </main>
+
     <!-- ============ ROULER ============ -->
-    <main id="page-ride" class="page">
+    <main id="page-ride" class="page hidden">
       <div class="seg">
         <button data-mode="erg" class="tab active">ERG</button>
         <button data-mode="slope" class="tab">Pente</button>
@@ -71,6 +117,7 @@
           </div>
         </div>
 
+        <button id="hud-more" class="hud-more" aria-label="Plus de compteurs">⋯</button>
         <div class="imm-ctrl"><button id="imm-pause" class="imm-btn hidden" aria-label="Pause">❚❚</button><button id="imm-toggle" class="imm-btn" aria-label="Quitter le plein écran">✕</button></div>
         <div id="erg-relief" class="erg-relief hidden">ERG allégé : cadence basse, relance les jambes</div>
         <div id="race-board" class="race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
@@ -372,7 +419,8 @@
     </main>
 
     <nav class="bottomnav">
-      <button data-page="ride" class="active"><span>🚴</span>Rouler</button>
+      <button data-page="home" class="active"><span>🏠</span>Accueil</button>
+      <button data-page="ride"><span>🚴</span>Rouler</button>
       <button data-page="workouts"><span>📈</span>Séances</button>
       <button data-page="route"><span>🗺️</span>Parcours</button>
       <button data-page="plan"><span>📅</span>Plan</button>
@@ -533,6 +581,36 @@
         </div>
         <p id="status" class="hint center">Non connecté</p>
         <button id="close-devices" class="big">OK</button>
+      </div>
+    </div>
+
+    <div id="onboard" class="sheet hidden">
+      <div class="sheet-body onboard">
+        <div class="ob-dots"><span class="on"></span><span></span><span></span></div>
+        <div class="ob-step" data-ob="0">
+          <h2 class="sheet-title">Bienvenue sur Vélo Maison 👋</h2>
+          <p class="hint">Trois réglages et tu roules. Tout reste sur ton téléphone.</p>
+          <div class="form-grid">
+            <label>Ton poids<span><input id="ob-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
+            <label>Poids du vélo<span><input id="ob-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
+            <label>Taille<span><input id="ob-height" type="number" min="120" max="220" step="1" /> cm</span></label>
+            <label>Âge<span><input id="ob-age" type="number" min="10" max="99" step="1" /> ans</span></label>
+          </div>
+        </div>
+        <div class="ob-step hidden" data-ob="1">
+          <h2 class="sheet-title">Ta FTP</h2>
+          <p class="hint">La puissance que tu tiens environ une heure. Elle règle les zones, les séances et le mode ERG.</p>
+          <label class="ob-ftp"><input id="ob-ftp" type="number" min="50" max="600" step="5" /> W</label>
+          <button id="ob-noftp" class="ghost">Je ne la connais pas : je ferai le test FTP</button>
+          <p id="ob-ftp-hint" class="hint"></p>
+        </div>
+        <div class="ob-step hidden" data-ob="2">
+          <h2 class="sheet-title">Ton home trainer</h2>
+          <p class="hint">Allume le D900 (ou ton home trainer), pédale un tour pour le réveiller, puis connecte-le en Bluetooth.</p>
+          <button id="ob-connect" class="tile"><span class="tile-title">Connecter</span><span class="tile-icon">🔗</span><span class="tile-sub">Home trainer Bluetooth (FTMS)</span><span class="tile-state">Chercher</span></button>
+          <button id="ob-sim" class="ghost">Plus tard : essayer en mode simulation</button>
+        </div>
+        <div class="ob-nav"><button id="ob-back" class="ghost">Retour</button><button id="ob-next" class="big">Suivant</button></div>
       </div>
     </div>
 

@@ -18,6 +18,7 @@ import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, g
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
+import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
@@ -130,6 +131,9 @@ function setStatus() {
   $('chip-trainer').textContent = `HT : ${trainer instanceof SimulatedTrainer && t ? 'sim' : t ? 'on' : 'off'}`;
   $('chip-trainer').classList.toggle('on', t);
   $('chip-hr').textContent = `FC : ${hrStrap?.connected ? 'on' : 'off'}`;
+  $('h-connect').classList.toggle('on', t);
+  $('h-connect-txt').textContent = t ? `${trainer instanceof SimulatedTrainer ? 'Simulation active' : `Connecté · ${trainer!.name}`}${hrStrap?.connected ? ' · ceinture cardio ✓' : ''}` : 'Home trainer non connecté';
+  $('h-connect').querySelector('b')!.textContent = t ? 'Appareils' : 'Connecter';
   $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
   const realT = t && !(trainer instanceof SimulatedTrainer);
   $('btn-trainer').classList.toggle('connected', realT);
@@ -201,9 +205,12 @@ setInterval(() => {
 }, 5000);
 
 // ---- Navigation ----
-type Page = 'ride' | 'workouts' | 'route' | 'plan' | 'history';
+type Page = 'home' | 'ride' | 'workouts' | 'route' | 'plan' | 'history';
+let currentPage: Page = 'home';
 function showPage(p: Page) {
+  currentPage = p;
   document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
+  if (p === 'home') renderToday();
   document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => b.classList.toggle('active', b.dataset.page === p));
   window.scrollTo(0, 0);
   requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
@@ -1958,13 +1965,6 @@ async function prefillLevel() {
   } catch { /* historique indisponible */ }
   updateVerdict();
 }
-function rideNp(r: Ride) {
-  const p = r.samples.map((x) => x.power ?? 0);
-  if (p.length < 30) return r.avgPower;
-  let sum = 0, acc = 0, n = 0;
-  for (let i = 0; i < p.length; i++) { sum += p[i] - (i >= 30 ? p[i - 30] : 0); if (i >= 29) { acc += (sum / 30) ** 4; n++; } }
-  return Math.round((acc / n) ** 0.25);
-}
 function saveLevelInputs() {
   localStorage.setItem('goalLevel', JSON.stringify({ since: $<HTMLSelectElement>('g-since').value, brk: Number(gIn('g-break').value), runSince: $<HTMLSelectElement>('g-run-since').value, runBrk: Number(gIn('g-run-break').value), swimSince: $<HTMLSelectElement>('g-swim-since').value, swimBrk: Number(gIn('g-swim-break').value), css: gIn('g-css').value, swimkm: Number(gIn('g-swimkm').value), swims: Number(gIn('g-swims').value), kg: Number(gIn('g-weight').value), kgTarget: Number(gIn('g-weight-target').value), hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
 }
@@ -2589,3 +2589,214 @@ $('home-go').onclick = async () => {
   finally { $('home-go').textContent = 'Calculer la boucle'; }
 };
 renderHome();
+
+// ===================== Accueil « Aujourd'hui » =====================
+const todayIdx = () => (new Date().getDay() + 6) % 7; // 0 = lundi
+interface TodayPick { w: Workout; key?: string; kicker: string; done?: boolean; rest?: boolean; why?: string }
+function pickToday(tsb: number, ctl: number): TodayPick {
+  const prog = loadPlanProgress();
+  const plan = prog ? planFor(prog.planId) : null;
+  if (prog && plan) {
+    const g = prog.planId === 'goal' ? loadGoalPlan() : null;
+    if (g) {
+      const today = dayKey(new Date());
+      const wi = g.weeks.findIndex((w) => { const d = (new Date(today).getTime() - new Date(w.startDate).getTime()) / 864e5; return d >= 0 && d < 7; });
+      if (wi >= 0) {
+        const week = g.weeks[wi];
+        const list = week.sessions.map((x, i) => ({ x, i })).filter(({ x }) => x.day === todayIdx());
+        const pick = list.find(({ x, i }) => !x.sport && !prog.done.includes(`${wi}-${i}`)) ?? list.find(({ i }) => !prog.done.includes(`${wi}-${i}`)) ?? list[0];
+        const kicker = `Séance du jour · sem. ${wi + 1} · ${week.phase}`;
+        if (pick) return { w: pick.x, key: `${wi}-${pick.i}`, kicker, done: prog.done.includes(`${wi}-${pick.i}`), why: list.length > 1 ? `Aussi aujourd’hui : ${list.filter((y) => y !== pick).map((y) => y.x.name).join(', ')}` : undefined };
+        const n = nextSession(plan, prog);
+        if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos 😌', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
+      }
+    }
+    const n = nextSession(plan, prog);
+    if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: `Prochaine séance · ${plan.name} · sem. ${n.week + 1}` };
+  }
+  if (localStorage.getItem('ftpTodo') && !prog) return { w: workoutById('ftp-ramp') ?? WORKOUTS[0], kicker: 'Première étape : ta FTP', why: 'Ta FTP est une estimation : fais le test pour caler les zones et le mode ERG.' };
+  // pas de plan : une séance qui colle à la forme du jour
+  if (ctl >= 5 && tsb < -25) return { w: workoutById('recup30')!, kicker: 'Suggestion du jour', why: 'Tu es très fatigué : récupération facile.' };
+  if (ctl >= 5 && tsb < -10) return { w: workoutById('endurance60')!, kicker: 'Suggestion du jour', why: 'Fatigue présente : endurance tranquille.' };
+  if (ctl >= 5 && tsb > 5) return { w: workoutById(ctl > 40 ? 'seuil2x15' : 'sweetspot3x10')!, kicker: 'Suggestion du jour', why: 'Tu es frais : bon jour pour une séance de qualité.' };
+  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : choisis-en un dans l’onglet Plan.' };
+}
+
+let todayPick: TodayPick | null = null;
+async function renderToday() {
+  const now = new Date();
+  const h = now.getHours();
+  $('h-hello').textContent = h < 5 || h >= 18 ? 'Bonsoir' : 'Bonjour';
+  $('h-date').textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const rides = await listRides().catch(() => [] as Ride[]);
+  const series = pmc(rides, ftp, 42);
+  const last = series[series.length - 1];
+  const tsbToday = last.ctl - last.atl;
+  // forme
+  const fl = formLabel(tsbToday, last.ctl);
+  const lab = $('h-form-label');
+  lab.textContent = fl.label; lab.className = fl.tone;
+  $('h-ctl').textContent = String(Math.round(last.ctl));
+  $('h-atl').textContent = String(Math.round(last.atl));
+  $('h-tsb').textContent = `${tsbToday > 0 ? '+' : ''}${Math.round(tsbToday)}`;
+  $('h-form-tip').textContent = fl.tip;
+  drawSpark($<HTMLCanvasElement>('h-form-chart'), series);
+  // séance du jour
+  const t = (todayPick = pickToday(tsbToday, last.ctl));
+  $('h-today-kicker').textContent = t.kicker;
+  $('h-today-name').textContent = t.w.name;
+  const gs = t.w as GoalSession;
+  const k = wkStats(t.w);
+  $('h-today-sub').textContent = [gs.sport ? fmtTime(k.t) : `${fmtTime(k.t)} · TSS ≈ ${k.tss} · ${k.kj} kJ`, t.why, gs.note].filter(Boolean).join(' · ');
+  const badge = $('h-today-badge');
+  badge.classList.toggle('hidden', !t.done);
+  badge.textContent = '✓ Faite';
+  const c = $<HTMLCanvasElement>('h-today-chart');
+  c.classList.toggle('hidden', !!gs.sport);
+  if (!gs.sport) requestAnimationFrame(() => drawWorkoutOn(c, t.w, false));
+  $('h-today-go').textContent = gs.sport ? (t.done ? '↺ Pas faite' : '✓ Marquer comme faite') : t.rest ? '▶ La faire quand même' : t.done ? '▶ La refaire' : '▶ C’est parti';
+  // objectif
+  const g = loadGoalPlan();
+  const prog = loadPlanProgress();
+  $('h-goal').classList.toggle('hidden', !g || prog?.planId !== 'goal');
+  if (g) {
+    const days = Math.ceil((new Date(g.input.raceDate + 'T12:00:00').getTime() - Date.now()) / 864e5);
+    $('h-goal-days').textContent = String(Math.max(0, days));
+    $('h-goal-name').textContent = `${g.name} · ${new Date(g.input.raceDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}`;
+    const ch = g.feasibility.outlook?.chance;
+    $<HTMLElement>('h-goal-bar').style.width = `${ch ?? Math.round(((prog?.done.length ?? 0) / Math.max(1, g.weeks.flatMap((w) => w.sessions).length)) * 100)}%`;
+    $('h-goal-chance').textContent = ch !== undefined ? `${ch} % de chances (au calcul du plan)` : `${prog?.done.length ?? 0} séances faites`;
+  }
+  // semaine (lundi → dimanche)
+  const monday = new Date(now); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - todayIdx());
+  const week = rides.filter((r) => new Date(r.startedAt) >= monday);
+  const perDay = Array.from({ length: 7 }, (_, i) => week.filter((r) => (new Date(r.startedAt).getDay() + 6) % 7 === i).reduce((a, r) => a + r.durationS, 0));
+  const sec = week.reduce((a, r) => a + r.durationS, 0);
+  $('h-w-time').textContent = sec ? fmtMin(sec / 60) : '0 h';
+  $('h-w-km').textContent = `${Math.round(week.reduce((a, r) => a + r.distanceM, 0) / 1000)} km`;
+  $('h-w-tss').textContent = String(week.reduce((a, r) => a + rideTss(r, ftp), 0));
+  let planDays: number[] = [], planH = 0;
+  if (g && prog?.planId === 'goal') {
+    const gw = g.weeks.find((w) => { const d = (now.getTime() - new Date(w.startDate).getTime()) / 864e5; return d >= 0 && d < 7.99; });
+    if (gw) { planDays = gw.sessions.filter((x) => !x.sport).map((x) => x.day ?? -1); planH = gw.hours; }
+  }
+  const maxS = Math.max(3600, ...perDay);
+  $('h-w-days').innerHTML = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => `<div class="${i === todayIdx() ? 'today' : ''}"><i class="${planDays.includes(i) ? 'plan' : ''}"><em style="height:${Math.round((perDay[i] / maxS) * 100)}%"></em></i>${d}</div>`).join('');
+  $('h-w-plan').textContent = planH ? `Plan : ${planH} h de vélo cette semaine (pointillés = jours prévus)` : '';
+  // dernière sortie
+  const lr = rides[rides.length - 1];
+  if (lr) {
+    $('h-last-name').textContent = lr.name;
+    $('h-last-sub').textContent = `${new Date(lr.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(lr.durationS)} · ${(lr.distanceM / 1000).toFixed(1)} km · ${lr.avgPower} W moy. · TSS ${rideTss(lr, ftp)}`;
+  }
+}
+
+function drawSpark(c: HTMLCanvasElement, s: { ctl: number; atl: number; tsb: number }[]) {
+  if (!c.clientWidth) return;
+  const w = (c.width = c.clientWidth * devicePixelRatio), h = (c.height = c.clientHeight * devicePixelRatio);
+  const x = c.getContext('2d')!;
+  const max = Math.max(20, ...s.map((d) => Math.max(d.ctl, d.atl)));
+  const minT = Math.min(-10, ...s.map((d) => d.tsb)), maxT = Math.max(10, ...s.map((d) => d.tsb));
+  const X = (i: number) => (i / (s.length - 1)) * w;
+  // fraîcheur en barres
+  const zero = h - ((0 - minT) / (maxT - minT)) * h;
+  s.forEach((d, i) => { x.fillStyle = d.tsb >= 0 ? 'rgba(58,208,122,.25)' : 'rgba(229,72,77,.22)'; const y = h - ((d.tsb - minT) / (maxT - minT)) * h; x.fillRect(X(i) - w / s.length / 2, Math.min(y, zero), Math.max(1, w / s.length - 1), Math.abs(y - zero)); });
+  const line = (k: 'ctl' | 'atl', col: string) => { x.beginPath(); s.forEach((d, i) => { const y = h - (d[k] / max) * (h - 4) - 2; i ? x.lineTo(X(i), y) : x.moveTo(X(i), y); }); x.strokeStyle = col; x.lineWidth = 2 * devicePixelRatio; x.stroke(); };
+  line('atl', '#e6c229'); line('ctl', '#2bb3ff');
+}
+
+$('h-connect').onclick = () => $('devices').classList.remove('hidden');
+$('h-today-alt').onclick = () => showPage('workouts');
+$('h-last').onclick = () => showPage('history');
+$('h-goal').onclick = () => showPage('plan');
+$('h-today-go').onclick = () => {
+  const t = todayPick;
+  if (!t) return;
+  const gs = t.w as GoalSession;
+  if (gs.sport && t.key) {
+    const prog = loadPlanProgress();
+    if (prog) { prog.done = prog.done.includes(t.key) ? prog.done.filter((k) => k !== t.key) : [...prog.done, t.key]; savePlanProgress(prog); }
+    renderToday();
+    return;
+  }
+  if (t.key) { startPlanSession(t.key, t.w.id); return; }
+  if (t.w.id === 'ftp-ramp') { selectMode('ftp'); showPage('ride'); return; }
+  workout = t.w;
+  select.value = t.w.id;
+  selectMode('workout');
+  showPage('ride');
+  drawWorkout();
+};
+document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (b.onclick = () => {
+  const q = b.dataset.q;
+  if (q === 'free') { selectMode('erg'); showPage('ride'); }
+  else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
+  else { showPage('route'); requestAnimationFrame(() => $(q === 'loop' ? 'home-panel' : 'bots').scrollIntoView({ block: 'center' })); }
+}));
+
+// ===================== Compteurs compacts, hauteur d'écran, paysage =====================
+{
+  const top = document.querySelector<HTMLElement>('.topbar')!;
+  new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${top.offsetHeight}px`)).observe(top);
+  const setCompact = (on: boolean) => { document.body.classList.toggle('hud-compact', on); localStorage.setItem('hudCompact', on ? '1' : '0'); $('hud-more').textContent = on ? '⋯' : '−'; requestAnimationFrame(() => scenery.refresh()); };
+  setCompact(localStorage.getItem('hudCompact') !== '0');
+  $('hud-more').onclick = () => setCompact(!document.body.classList.contains('hud-compact'));
+  // glisser le doigt sur les compteurs : plus / moins de détails
+  let sx = 0, sy = 0;
+  const hud = document.querySelector<HTMLElement>('.hud')!;
+  hud.style.pointerEvents = 'auto';
+  hud.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  hud.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) setCompact(!document.body.classList.contains('hud-compact'));
+  });
+  // téléphone tourné en paysage pendant qu'on roule : plein écran automatique
+  const land = matchMedia('(orientation: landscape) and (max-height: 520px)');
+  let autoImm = false;
+  const onOrient = () => {
+    if (land.matches && currentPage === 'ride' && !document.body.classList.contains('immersive')) { autoImm = true; setImmersive(true); }
+    else if (!land.matches && autoImm) { autoImm = false; setImmersive(false); }
+  };
+  land.addEventListener('change', onOrient);
+}
+
+// ===================== Premier lancement guidé =====================
+{
+  let step = 0;
+  const show = (n: number) => {
+    step = n;
+    document.querySelectorAll<HTMLElement>('.ob-step').forEach((el) => el.classList.toggle('hidden', Number(el.dataset.ob) !== n));
+    document.querySelectorAll('.ob-dots span').forEach((d, i) => d.classList.toggle('on', i <= n));
+    $('ob-back').style.visibility = n ? 'visible' : 'hidden';
+    $('ob-next').textContent = n === 2 ? 'Terminer' : 'Suivant';
+  };
+  const obIn = (id: string) => $<HTMLInputElement>(id);
+  const fill = () => {
+    obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
+    obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age); obIn('ob-ftp').value = String(profile.ftp);
+  };
+  const save = () => {
+    const n = (id: string, d: number) => Number(obIn(id).value) || d;
+    profile = { ...profile, weightKg: n('ob-weight', profile.weightKg), bikeKg: n('ob-bike', profile.bikeKg), heightCm: n('ob-height', profile.heightCm), age: n('ob-age', profile.age), ftp: n('ob-ftp', profile.ftp) };
+    saveProfile(profile);
+    ftp = profile.ftp;
+  };
+  const finish = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); location.reload(); };
+  $('ob-next').onclick = () => { if (step < 2) { save(); show(step + 1); } else finish(); };
+  $('ob-back').onclick = () => show(Math.max(0, step - 1));
+  $('ob-noftp').onclick = () => {
+    // estimation prudente de départ : ≈ 2,5 W/kg, à remplacer par le test
+    obIn('ob-ftp').value = String(Math.round((n2(obIn('ob-weight').value) * 2.5) / 5) * 5);
+    localStorage.setItem('ftpTodo', '1');
+    $('ob-ftp-hint').textContent = 'Valeur de départ prudente (2,5 W/kg). Fais le test FTP (20 min ou rampe) dès ta première sortie : l’accueil te le proposera.';
+  };
+  const n2 = (v: string) => Number(v) || profile.weightKg;
+  $('ob-connect').onclick = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); $('btn-trainer').click(); };
+  $('ob-sim').onclick = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); $('sim-start').click(); showPage('ride'); };
+  if (!localStorage.getItem('onboarded') && !localStorage.getItem('profile') && !location.search) { fill(); show(0); $('onboard').classList.remove('hidden'); }
+  else if (!localStorage.getItem('onboarded')) localStorage.setItem('onboarded', '1');
+}
+
+// page de départ : l'accueil (sauf liens spéciaux)
+if (!/mesure|event|shared/.test(location.search)) showPage('home'); else showPage('ride');
+$('ft-apply').addEventListener('click', () => localStorage.removeItem('ftpTodo'));
