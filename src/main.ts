@@ -975,15 +975,11 @@ setInterval(() => {
       $('route-info').textContent = `Arrivée ! ${route.name} terminé 🎉`;
       $('btn-start').click();
     }
-  } else if (gearUsed()) {
-    // pente simulée / test FTP libre : même vitesse virtuelle (rapport × cadence) que sur un parcours
+  } else {
+    // Pente, test FTP, ERG, séance : même calcul que sur un parcours. La pente ressentie (currentGrade :
+    // pente choisie en mode Pente, 0 en ERG/séance) entre dans la physique : m·g·sin θ freine en montée.
     lastCda = baseCda();
     distance += advanceVirtual(currentGrade(), lastCda, massKg);
-    scenery.freeRide(distance);
-  } else {
-    // ERG, séance : la vitesse vient aussi de la puissance mesurée (sur le plat), pas de la roue du home trainer
-    lastCda = baseCda();
-    distance += advanceVirtual(0, lastCda, massKg);
     scenery.freeRide(distance);
   }
   samples.push({
@@ -1944,6 +1940,8 @@ if (location.search.includes('mesure')) {
         trainer.manualPower = Math.round((roadForce(v, 0, massKg, lastCda, env.crr, env.rho, env.wind) * v) / env.eta);
       }
     },
+    slope(g: number) { slope = g; applyResistance(); render(); },
+    power(w: number) { if (trainer instanceof SimulatedTrainer) { trainer.simMode = 'manual'; trainer.manualPower = w; } },
     state: () => ({ speed: $('m-speed').textContent, cadence: $('m-cadence').textContent, power: $('m-power').textContent, virt: virtSpeed * 3.6, cad: live.cadenceRpm }),
   };
 }
