@@ -14,11 +14,12 @@ export const gearLabel = (g: Gear) => `${CHAINRINGS[g.front]}×${CASSETTE[g.rear
 /** Vitesse (m/s) obtenue avec ce rapport à cette cadence. */
 export const gearSpeed = (g: Gear, cadenceRpm: number) => (cadenceRpm / 60) * gearDevelopment(g);
 
-const G = 9.81, RHO = 1.2;
-/** Force résistante (N) sur la route virtuelle à la vitesse v. */
-export function roadForce(v: number, gradePct: number, massKg: number, cda: number, crr = 0.004) {
+const G = 9.81;
+/** Force résistante (N) sur la route virtuelle à la vitesse v (revêtement crr, air de masse volumique rho). */
+export function roadForce(v: number, gradePct: number, massKg: number, cda: number, crr = 0.004, rho = 1.225, wind = 0) {
   const th = Math.atan(gradePct / 100);
-  return massKg * G * (Math.sin(th) + crr * Math.cos(th)) + 0.5 * RHO * cda * v * v;
+  const va = v + wind;
+  return massKg * G * (Math.sin(th) + crr * Math.cos(th)) + 0.5 * rho * cda * va * Math.abs(va);
 }
 
 /**
@@ -28,8 +29,8 @@ export function roadForce(v: number, gradePct: number, massKg: number, cda: numb
  * virtuel (vitesse vVirt), il faut donc lui demander F_trainer = F_virtuelle × vVirt / vReal,
  * exprimée en pente équivalente (sans frottements ni vent côté home trainer).
  */
-export function trainerGrade(o: { gradePct: number; vVirt: number; vReal: number; massKg: number; cda: number }) {
-  const fVirt = roadForce(o.vVirt, o.gradePct, o.massKg, o.cda);
+export function trainerGrade(o: { gradePct: number; vVirt: number; vReal: number; massKg: number; cda: number; crr?: number; rho?: number; wind?: number }) {
+  const fVirt = roadForce(o.vVirt, o.gradePct, o.massKg, o.cda, o.crr, o.rho, o.wind);
   const fTrainer = fVirt * (o.vVirt / Math.max(0.5, o.vReal));
   return Math.max(-10, Math.min(20, (fTrainer / (o.massKg * G)) * 100));
 }

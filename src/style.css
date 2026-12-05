@@ -347,3 +347,14 @@ body.no-trainer .scene { height: calc(100svh - 300px); }
 #gear-dev { display: block; font-size: .6rem; line-height: 1.2; }
 /* en pente simulée, la consigne de pente passe à gauche, les vitesses restent à droite */
 #mode-slope.widget { left: 8px; right: auto; }
+
+/* ---- Lot physique : vent, modes du home trainer ---- */
+.hud-wind { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #cfe3ff; margin-top: 4px; white-space: nowrap; }
+.wind-arrow { display: inline-block; font-size: 14px; color: #6fb6ff; transition: transform .8s; }
+.sheet-sub { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #8a96a3); margin: 14px 0 6px; }
+.tmode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tmode-grid .tile { min-height: 0; padding: 10px 6px; }
+.tmode-grid .tile-sub { font-size: 11px; }
+.tmode-grid .tile.connected { background: #1d7fd0; }
+.tmode-delay { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 12px; font-size: 13px; }
+.tmode-delay input { width: 60px; }

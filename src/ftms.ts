@@ -179,6 +179,59 @@ export class HeartRateStrap {
   }
 }
 
+const CPS_SERVICE = 0x1818;
+const CPS_MEASUREMENT = 0x2a63;
+
+/** Décode Cycling Power Measurement (0x2A63) : puissance et, si présentes, révolutions du pédalier. */
+export function parseCyclingPower(v: DataView) {
+  const flags = v.getUint16(0, true);
+  const power = v.getInt16(2, true);
+  let o = 4;
+  if (flags & 0x0001) o += 1; // équilibre gauche/droite
+  if (flags & 0x0004) o += 2; // couple cumulé
+  if (flags & 0x0010) o += 6; // révolutions de roue
+  let crank: { revs: number; time: number } | undefined;
+  if (flags & 0x0020 && v.byteLength >= o + 4) crank = { revs: v.getUint16(o, true), time: v.getUint16(o + 2, true) };
+  return { power, crank };
+}
+
+/**
+ * Capteur de puissance Bluetooth (service Cycling Power).
+ * Sert aussi pour le D900 qui expose souvent ce service en plus du FTMS, ou pour des pédales/manivelle :
+ * quand il est connecté, sa puissance et sa cadence remplacent celles du home trainer.
+ */
+export class PowerMeter {
+  private device?: BluetoothDevice;
+  name = '';
+  private last?: { revs: number; time: number };
+  private cadence = 0;
+  private lastCrankAt = 0;
+  constructor(private onData: (d: { powerW: number; cadenceRpm?: number }) => void) {}
+  get connected() { return !!this.device?.gatt?.connected; }
+  async connect() {
+    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [CPS_SERVICE] }] });
+    this.name = this.device.name ?? 'Capteur de puissance';
+    const server = await this.device.gatt!.connect();
+    const c = await (await server.getPrimaryService(CPS_SERVICE)).getCharacteristic(CPS_MEASUREMENT);
+    c.addEventListener('characteristicvaluechanged', (e) => {
+      const m = parseCyclingPower((e.target as BluetoothRemoteGATTCharacteristic).value!);
+      const now = performance.now();
+      if (m.crank) {
+        if (this.last) {
+          const dr = (m.crank.revs - this.last.revs + 65536) % 65536;
+          const dt = ((m.crank.time - this.last.time + 65536) % 65536) / 1024;
+          if (dr > 0 && dt > 0) { this.cadence = Math.min(200, (dr / dt) * 60); this.lastCrankAt = now; }
+        }
+        this.last = m.crank;
+        if (now - this.lastCrankAt > 3000) this.cadence = 0; // plus de tour de pédalier depuis 3 s
+      }
+      this.onData({ powerW: Math.max(0, m.power), cadenceRpm: m.crank ? Math.round(this.cadence) : undefined });
+    });
+    await c.startNotifications();
+  }
+  disconnect() { this.device?.gatt?.disconnect(); }
+}
+
 /** Faux home trainer pour tester l'interface sans matériel. */
 /**
  * Mode simulation : remplace le home trainer pour tester l'appli sans pédaler.

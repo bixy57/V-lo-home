@@ -1,4 +1,5 @@
-import { Trainer, HeartRateStrap, SimulatedTrainer, BikeData, CalibrationEvent } from './ftms';
+import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
+import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { saveRide, listRides, deleteRide, Sample } from './storage';
 import { Route, parseGpx, positionAt } from './route';
@@ -12,7 +13,7 @@ import { submitEffort, fetchBoard } from './leaderboard';
 import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults } from './events';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
-import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
+import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { LIBRARY, fetchLibraryGpx, approxKm } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
@@ -44,6 +45,24 @@ let profile = loadProfile();
 let massKg = totalMass(profile);
 let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
+let phys = loadPhys();
+let windCfg = loadWind();
+let trainerMode: TrainerMode = loadTrainerMode();
+let climbDelay = loadClimbDelay();
+let powerMeter: PowerMeter | undefined;
+let pmCadence = false; // le capteur de puissance donne aussi la cadence
+let windNow: WindNow = { kmh: 0, fromDeg: 0, head: 0, cross: 0 };
+const gradeHist: number[] = []; // pente ressentie, une valeur par seconde (pour l'ERG + pente différée)
+const powerHist: { t: number; w: number }[] = []; // pour la moyenne 3 s affichée
+/** CdA de base : réglage manuel, sinon calculé d'après la taille, le poids et la position. */
+const baseCda = () => phys.cda ?? cdaOf(profile);
+/** Conditions physiques du moment : revêtement, air (altitude + température), vent, transmission. */
+function envNow() {
+  const pos = mode === 'route' && route ? positionAt(route, routeD) : undefined;
+  const heading = pos ? pos.heading : windCfg.headingDeg;
+  windNow = windAt(windCfg, elapsed + performance.now() / 1000 * (running ? 0 : 1), heading);
+  return { crr: phys.crr ?? crrOf(profile), rho: rhoAt(pos?.ele ?? 200, phys.tempC), wind: windNow.head / 3.6, eta: phys.drivetrain };
+}
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
 scenery.onSvGap = (gap, keyProblem) => {
   toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Clé Google refusée : vue 3D. Touche « 📷 Street View ⟳ » pour le détail.' : '📷 Pas de photo ici : vue 3D en attendant');
@@ -61,6 +80,7 @@ function setStatus() {
   const parts = [];
   if (trainer?.connected) parts.push(`✓ ${trainer.name}`);
   if (hrStrap?.connected) parts.push(`✓ ${hrStrap.name}`);
+  if (powerMeter?.connected) parts.push(`✓ ${powerMeter.name}`);
   $('status').textContent = parts.length ? parts.join(' · ') : 'Non connecté';
   const t = !!trainer?.connected, h = !!hrStrap?.connected || live.heartRate !== undefined && t;
   $('chip-trainer').textContent = `HT : ${trainer instanceof SimulatedTrainer && t ? 'sim' : t ? 'on' : 'off'}`;
@@ -72,6 +92,13 @@ function setStatus() {
   $('btn-sim').classList.toggle('connected', t && !realT);
   $('btn-sim').querySelector('.tile-state')!.textContent = t && !realT ? 'Active' : 'Lancer';
   $('tile-trainer').textContent = realT ? `Connecté · ${trainer!.name}` : 'Rechercher';
+  $('btn-pm').classList.toggle('connected', !!powerMeter?.connected);
+  $('tile-pm').textContent = powerMeter?.connected ? `Connecté · ${powerMeter.name} (prioritaire)` : 'Rechercher';
+  document.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((b) => {
+    b.classList.toggle('connected', b.dataset.tmode === trainerMode);
+    b.querySelector('.tile-state')!.textContent = b.dataset.tmode === trainerMode ? '✓ Actif' : 'Choisir';
+  });
+  $('tmode-climb-sub').textContent = `Puissance cible qui monte avec la pente · délai ${climbDelay} s`;
   $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
   $('tile-hr').textContent = hrStrap?.connected ? `Connecté · ${hrStrap.name}` : 'Rechercher';
   $<HTMLButtonElement>('btn-calib').disabled = !t;
@@ -130,7 +157,9 @@ $('devices').onclick = (e) => { if (e.target === $('devices')) $('devices').clas
 const selectMode = (m: Mode) => (document.querySelector(`.tab[data-mode="${m}"]`) as HTMLButtonElement).click();
 
 function onData(d: BikeData) {
+  if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
   Object.assign(live, d);
+  if (d.powerW !== undefined) pushPower(d.powerW);
   if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1) : '--';
   if (d.heartRate && !hrStrap?.connected) live.heartRate = d.heartRate;
   render();
@@ -149,6 +178,35 @@ $('btn-trainer').onclick = async () => {
     applyResistance();
   } catch (e) {
     $('status').textContent = `Échec de connexion : ${(e as Error).message}`;
+  }
+};
+
+function pushPower(w: number) {
+  const t = performance.now();
+  powerHist.push({ t, w });
+  while (powerHist.length && t - powerHist[0].t > 3000) powerHist.shift();
+}
+/** Puissance moyenne sur 3 s, comme sur un compteur : l'instantané saute trop pour être lu. */
+function power3() {
+  if (!powerHist.length || performance.now() - powerHist[powerHist.length - 1].t > 4000) return live.powerW;
+  return Math.round(powerHist.reduce((a, b) => a + b.w, 0) / powerHist.length);
+}
+
+$('btn-pm').onclick = async () => {
+  if (!('bluetooth' in navigator)) { alert('Bluetooth web indisponible : ouvre l’appli dans Chrome.'); return; }
+  if (powerMeter?.connected) { powerMeter.disconnect(); powerMeter = undefined; setStatus(); return; }
+  try {
+    const pm = new PowerMeter((m) => {
+      live.powerW = m.powerW;
+      pushPower(m.powerW);
+      if (m.cadenceRpm !== undefined) { pmCadence = true; live.cadenceRpm = m.cadenceRpm; }
+      render();
+    });
+    await pm.connect();
+    powerMeter = pm;
+    setStatus();
+  } catch (e) {
+    $('status').textContent = `Capteur de puissance : ${(e as Error).message}`;
   }
 };
 
@@ -548,30 +606,56 @@ void xpForLevel;
 let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected || calibrating) return;
-  const target = currentErgTarget();
-  const base = mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope;
+  const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope);
+  const target = currentErgTarget() ?? freeErgTarget();
   let key: string, send: () => Promise<unknown> | undefined;
   if (target !== undefined) {
     key = `p${target}`;
     send = () => trainer!.setTargetPower(target);
   } else {
     const cad = live.cadenceRpm ?? 0, vReal = (live.speedKmh ?? 0) / 3.6;
-    const cda = mode === 'route' ? lastCda : cdaOf(profile);
+    const cda = mode === 'route' ? lastCda : baseCda();
+    const env = envNow();
     if (gearUsed() && cad > 15 && vReal > 1.5) {
       // vitesses virtuelles : effort à la pédale du rapport choisi, à la vitesse qu'il donne
-      const g = trainerGrade({ gradePct: base, vVirt: gearSpeed(gear, cad), vReal, massKg, cda });
+      // (revêtement, air et vent compris, la transmission perd ~2,5 %)
+      const g = trainerGrade({ gradePct: base, vVirt: gearSpeed(gear, cad), vReal, massKg, cda, crr: env.crr, rho: env.rho, wind: env.wind }) / env.eta;
       key = `v${g.toFixed(1)}`;
-      send = () => trainer!.setSimulation(Math.round(g * 10) / 10, 0, 0, 0);
+      send = () => trainer!.setSimulation(Math.round(Math.max(-10, Math.min(20, g)) * 10) / 10, 0, 0, 0);
     } else {
       const g = Math.max(-10, Math.min(20, base));
-      const cw = 0.6 * cda; // ½ ρ CdA
-      key = `g${g.toFixed(1)}c${cw.toFixed(2)}`;
-      send = () => trainer!.setSimulation(g, 0, 0.004, cw);
+      const cw = 0.5 * env.rho * cda; // ½ ρ CdA
+      const w = Math.round(env.wind * 10) / 10;
+      key = `g${g.toFixed(1)}c${cw.toFixed(2)}w${w}r${env.crr}`;
+      send = () => trainer!.setSimulation(g, w, env.crr, cw);
     }
   }
   if (key === lastSent) return;
   lastSent = key;
   send()?.catch((e: Error) => console.warn('Commande refusée', e));
+}
+
+/**
+ * Pente envoyée au home trainer lissée à 1,5 %/s : un vrai changement de pente se sent en quelques mètres,
+ * et un saut brutal fait patiner/claquer le frein. Les clics manuels (mode Pente) restent rapides.
+ */
+let gSmooth: number | undefined, gSmoothT = 0;
+function smoothGrade(target: number) {
+  const now = performance.now();
+  const dt = Math.min(2, (now - gSmoothT) / 1000);
+  gSmoothT = now;
+  if (gSmooth === undefined || mode === 'slope') gSmooth = target;
+  else gSmooth += Math.max(-1.5 * dt, Math.min(1.5 * dt, target - gSmooth));
+  return Math.round(gSmooth * 10) / 10;
+}
+
+/** En parcours ou en pente libre, l'ERG peut remplacer la simulation (choix « Mode du home trainer »). */
+function freeErgTarget(): number | undefined {
+  if (!(mode === 'route' || mode === 'slope') || trainerMode === 'sim') return undefined;
+  if (trainerMode === 'erg') return ergTarget;
+  // ERG + pente : la cible monte de 3 % par % de pente (et baisse en descente), avec un délai réglable
+  const g = gradeHist[Math.max(0, gradeHist.length - 1 - climbDelay)] ?? 0;
+  return Math.round(ergTarget * Math.max(0.5, Math.min(1.6, 1 + 0.03 * g)) / 5) * 5;
 }
 
 /** Pente envoyée au home trainer, atténuée selon la difficulté choisie (descentes écrêtées). */
@@ -719,19 +803,15 @@ const isSim = () => trainer instanceof SimulatedTrainer;
  * Le pilote automatique du mode simulation, lui, pédale une puissance : sa cadence découle du rapport.
  */
 function advanceVirtual(grade: number, cda: number, mass: number) {
-  const rider = { massKg: mass, cda, crr: 0.004 };
-  const cad = live.cadenceRpm ?? 0;
+  const env = envNow();
+  const rider = { massKg: mass, cda, crr: env.crr, rho: env.rho, wind: env.wind, eta: env.eta };
   const auto = trainer instanceof SimulatedTrainer && trainer.simMode === 'auto';
   let dist = 0;
+  // C'est la puissance MESURÉE (home trainer ou capteur de puissance) qui fait avancer le cycliste :
+  // le rapport engagé change l'effort demandé au home trainer, donc la puissance, donc la vitesse.
+  // Sans pédaler, roue libre : la pente, le roulement et l'air ralentissent ou accélèrent la roue.
   for (let i = 0; i < 4; i++) {
-    if (gearUsed() && !auto && cad > 15) {
-      const coast = stepSpeed(virtSpeed, 0, grade, rider, 0.25);
-      const target = gearSpeed(gear, cad);
-      // la chaîne entraîne la roue (avec l'inertie des jambes), ou roue libre si la roue va plus vite
-      virtSpeed = target >= coast ? virtSpeed + (target - virtSpeed) * 0.45 : coast;
-    } else {
-      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, grade, rider, 0.25);
-    }
+    virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, grade, rider, 0.25);
     dist += virtSpeed * 0.25;
   }
   if (auto && gearUsed()) {
@@ -741,7 +821,7 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
   if (trainer instanceof SimulatedTrainer && trainer.simMode === 'manual' && gearUsed()) {
     // simulation manuelle : la puissance découle de la cadence, du rapport et de la pente
     const v = gearSpeed(gear, trainer.manualCadence);
-    trainer.manualPower = Math.max(0, Math.round(roadForce(v, grade, mass, cda) * v));
+    trainer.manualPower = Math.max(0, Math.round((roadForce(v, grade, mass, cda, env.crr, env.rho, env.wind) * v) / env.eta));
   }
   return dist;
 }
@@ -751,6 +831,8 @@ setInterval(() => {
   elapsed += 1;
   energyKj += (live.powerW ?? 0) / 1000;
   tickFtpTest();
+  gradeHist.push(currentGrade());
+  if (gradeHist.length > 60) gradeHist.shift();
   let pos: ReturnType<typeof positionAt> | undefined;
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
@@ -760,14 +842,14 @@ setInterval(() => {
       const g = positionAt(route, b.d).grade;
       const watts = b.wkg * profile.weightKg * (g > 3 ? 1.08 : g < -2 ? 0.5 : 1);
       for (let i = 0; i < 4; i++) {
-        b.v = stepSpeed(b.v, watts, g, { massKg, cda: cdaOf(profile) * 0.8, crr: 0.004 }, 0.25);
+        b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * 0.8, crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
         b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
       }
     }
     const gaps = [...mp.active().map((o) => o.d), ...bots.map((b) => b.d)].map((d) => d - routeD);
     draft = draftFactor(gaps);
     powerUps.tick();
-    const cda = cdaOf(profile) * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor;
+    const cda = baseCda() * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor;
     lastCda = cda;
     routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor));
     powerUps.onDistance(routeD);
@@ -785,12 +867,13 @@ setInterval(() => {
     }
   } else if (gearUsed()) {
     // pente simulée / test FTP libre : même vitesse virtuelle (rapport × cadence) que sur un parcours
-    lastCda = cdaOf(profile);
+    lastCda = baseCda();
     distance += advanceVirtual(currentGrade(), lastCda, massKg);
     scenery.freeRide(distance);
   } else {
-    virtSpeed = (live.speedKmh ?? 0) / 3.6;
-    distance += virtSpeed;
+    // ERG, séance : la vitesse vient aussi de la puissance mesurée (sur le plat), pas de la roue du home trainer
+    lastCda = baseCda();
+    distance += advanceVirtual(0, lastCda, massKg);
     scenery.freeRide(distance);
   }
   samples.push({
@@ -818,8 +901,9 @@ function fmtTime(s: number) {
 }
 
 function render() {
-  $('m-power').textContent = live.powerW?.toString() ?? '--';
-  const pct = live.powerW !== undefined ? (live.powerW / ftp) * 100 : -1;
+  const p3 = power3();
+  $('m-power').textContent = p3?.toString() ?? '--';
+  const pct = p3 !== undefined ? (p3 / ftp) * 100 : -1;
   const zone = pct < 0 ? -1 : pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
   const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#e6c229', '#ff7a1a', '#ff4d55'];
   document.querySelectorAll('#zones span').forEach((el, i) => el.classList.toggle('on', i === zone));
@@ -827,13 +911,19 @@ function render() {
   const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
     : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
   $('hud-grade').textContent = g.toFixed(1);
+  if (windCfg.kmh > 0) {
+    if (!running) envNow();
+    $('hud-wind').classList.remove('hidden');
+    $('hud-wind-arrow').style.transform = `rotate(${Math.round(Math.atan2(windNow.cross, windNow.head) * 180 / Math.PI) + 180}deg)`;
+    $('hud-wind-txt').textContent = `${Math.round(windNow.kmh)} km/h ${windLabel(windNow)}`;
+  } else $('hud-wind').classList.add('hidden');
   const showProfile = mode === 'route' && !!route;
   $('grade-bar').classList.toggle('hidden', showProfile);
   $('hud-profile').classList.toggle('hidden', !showProfile);
   if (showProfile) drawHudProfile();
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
-  const speed = running || mode === 'route' || gearUsed() ? virtSpeed * 3.6 : live.speedKmh;
+  const speed = running || mode === 'route' || gearUsed() ? virtSpeed * 3.6 : live.speedKmh !== undefined ? live.speedKmh : undefined;
   scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
@@ -948,7 +1038,7 @@ function fillProfileForm() {
 }
 function readProfileForm() {
   const n = (el: HTMLInputElement, def: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(el.value) || def));
-  profile = {
+  profile = { ...profile,
     weightKg: n(P.weight, 72, 30, 200), bikeKg: n(P.bike, 9, 5, 30), heightCm: n(P.height, 178, 120, 220),
     age: n(P.age, 40, 10, 99), sex: P.sex.value === 'f' ? 'f' : 'h', ftp: n(P.ftp, 200, 50, 600),
     hrMax: Number(P.hrmax.value) || undefined, hrRest: Number(P.hrrest.value) || undefined,
@@ -957,6 +1047,7 @@ function readProfileForm() {
   massKg = totalMass(profile);
   setFtp(profile.ftp);
   profileSummary();
+  fillPhys();
 }
 function profileSummary() {
   const wkg = (ftp / profile.weightKg).toFixed(2);
@@ -971,6 +1062,66 @@ $('profile-sheet').onclick = (e) => { if (e.target === $('profile-sheet')) $('pr
 const diffInput = $<HTMLInputElement>('difficulty');
 diffInput.value = String(difficulty);
 diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
+// ---- Physique et vent (modifiables) ----
+const PH = {
+  weight: $<HTMLInputElement>('ph-weight'), bike: $<HTMLInputElement>('ph-bike'), surface: $<HTMLSelectElement>('ph-surface'),
+  position: $<HTMLSelectElement>('ph-position'), crr: $<HTMLInputElement>('ph-crr'), cda: $<HTMLInputElement>('ph-cda'),
+  eta: $<HTMLInputElement>('ph-eta'), temp: $<HTMLInputElement>('ph-temp'),
+};
+for (const [k, v] of Object.entries(SURFACES)) PH.surface.add(new Option(`${v.name} (Crr ${v.crr})`, k));
+for (const [k, v] of Object.entries(POSITIONS)) PH.position.add(new Option(v.name, k));
+function fillPhys() {
+  PH.weight.value = String(profile.weightKg); PH.bike.value = String(profile.bikeKg);
+  PH.surface.value = profile.surface ?? 'road'; PH.position.value = profile.position ?? 'hoods';
+  PH.crr.value = phys.crr ? String(phys.crr) : ''; PH.cda.value = phys.cda ? String(phys.cda) : '';
+  PH.eta.value = String(phys.drivetrain); PH.temp.value = String(phys.tempC);
+  const rho = rhoAt(200, phys.tempC);
+  $('ph-summary').textContent = `Masse totale ${totalMass(profile)} kg · Crr ${phys.crr ?? crrOf(profile)} · CdA ${baseCda()} m²${phys.cda ? '' : ' (calculé)'} · air ${rho.toFixed(3)} kg/m³ à 200 m (baisse avec l'altitude du parcours)`;
+}
+function readPhys() {
+  const n = (el: HTMLInputElement, lo: number, hi: number) => { const v = Number(el.value.replace(',', '.')); return el.value && v ? Math.max(lo, Math.min(hi, v)) : undefined; };
+  profile.weightKg = n(PH.weight, 30, 200) ?? profile.weightKg;
+  profile.bikeKg = n(PH.bike, 5, 30) ?? profile.bikeKg;
+  profile.surface = PH.surface.value as Surface;
+  profile.position = PH.position.value as Position;
+  saveProfile(profile);
+  massKg = totalMass(profile);
+  phys = { crr: n(PH.crr, 0.002, 0.02), cda: n(PH.cda, 0.15, 0.6), drivetrain: n(PH.eta, 0.9, 1) ?? 0.975, tempC: Number(PH.temp.value) || 0 };
+  savePhys(phys);
+  lastSent = '';
+  fillPhys();
+  applyResistance();
+}
+Object.values(PH).forEach((el) => (el.onchange = readPhys));
+fillPhys();
+const WI = { kmh: $<HTMLInputElement>('w-kmh'), from: $<HTMLInputElement>('w-from'), heading: $<HTMLInputElement>('w-heading'), gust: $<HTMLInputElement>('w-gust'), veer: $<HTMLInputElement>('w-veer') };
+function fillWind() {
+  WI.kmh.value = String(windCfg.kmh); WI.from.value = String(windCfg.fromDeg); WI.heading.value = String(windCfg.headingDeg);
+  WI.gust.value = String(windCfg.gust); WI.veer.value = String(windCfg.veer);
+}
+Object.values(WI).forEach((el) => (el.onchange = () => {
+  windCfg = { kmh: Math.max(0, Math.min(80, Number(WI.kmh.value) || 0)), fromDeg: ((Number(WI.from.value) || 0) % 360 + 360) % 360,
+    headingDeg: ((Number(WI.heading.value) || 0) % 360 + 360) % 360, gust: Number(WI.gust.value), veer: Number(WI.veer.value) };
+  saveWind(windCfg);
+  lastSent = '';
+  applyResistance();
+  render();
+}));
+fillWind();
+// modes du home trainer
+document.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((b) => (b.onclick = () => {
+  trainerMode = b.dataset.tmode as TrainerMode;
+  localStorage.setItem('trainerMode', trainerMode);
+  lastSent = '';
+  setStatus();
+  applyResistance();
+  if (trainerMode !== 'sim') toast(`Mode ${trainerMode === 'erg' ? 'ERG' : 'ERG + pente'} : cible ${ergTarget} W (réglable dans l'onglet ERG). En parcours, la vitesse dépend toujours de ta puissance et de la pente.`);
+}));
+const delayInput = $<HTMLInputElement>('climb-delay');
+delayInput.value = String(climbDelay);
+delayInput.onchange = () => { climbDelay = Math.max(0, Math.min(15, Math.round(Number(delayInput.value) || 0))); localStorage.setItem('climbDelay', String(climbDelay)); setStatus(); };
+setStatus();
+
 const viewSelect = $<HTMLSelectElement>('view-select');
 viewSelect.value = scenery.view;
 viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'streetview' | '2d');

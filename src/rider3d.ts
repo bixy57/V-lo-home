@@ -125,7 +125,16 @@ function wheel(): THREE.Group {
     pts.push(0, 0, side, Math.cos(a) * (WHEEL_R - 0.07), Math.sin(a) * (WHEEL_R - 0.07), 0);
   }
   const spokes = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), M.spoke);
-  g.add(tire, rim, hub, spokes);
+  // tout ce qui tourne est dans « spin » (un tore qui tourne sur son axe ne se voit pas : ce sont les rayons
+  // et la valve qui montrent la vitesse)
+  const valve = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), M.metal);
+  valve.position.set(0, WHEEL_R - 0.075, 0);
+  const spin = new THREE.Group();
+  spin.add(tire, rim, spokes, valve);
+  // à vive allure l'œil ne distingue plus les rayons : voile de flou qui apparaît avec la vitesse
+  const blur = new THREE.Mesh(new THREE.CircleGeometry(WHEEL_R - 0.06, 32), new THREE.MeshBasicMaterial({ color: '#9aa3ab', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+  g.add(spin, hub, blur);
+  spin.name = 'spin'; blur.name = 'blur';
   tire.castShadow = rim.castShadow = true;
   g.rotation.y = Math.PI / 2; // axe de la roue = x
   const holder = new THREE.Group();
@@ -265,7 +274,10 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     t += dt;
     crankA += (cadence / 60) * Math.PI * 2 * dt;
     wheelA += (speedMs / WHEEL_R) * dt;
-    rearW.children[0].rotation.z = -wheelA; frontW.children[0].rotation.z = -wheelA;
+    for (const w of [rearW, frontW]) {
+      w.getObjectByName('spin')!.rotation.z = -wheelA;
+      ((w.getObjectByName('blur') as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(0.45, Math.max(0, (speedMs - 2) / 10) * 0.45);
+    }
     crank.rotation.x = crankA;
     // danseuse dans les fortes pentes, à cadence modérée
     const wantStand = gradePct > 7 && cadence > 30 && cadence < 80 ? 1 : 0;

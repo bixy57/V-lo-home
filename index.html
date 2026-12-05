@@ -61,6 +61,7 @@
             <b><span id="hud-grade">0.0</span><i>%</i></b>
             <div id="grade-bar" class="grade-bar"><span id="hud-grade-bar"></span></div>
             <canvas id="hud-profile" class="hud-profile hidden"></canvas>
+            <div id="hud-wind" class="hud-wind hidden"><span id="hud-wind-arrow" class="wind-arrow">↑</span><span id="hud-wind-txt"></span></div>
           </div>
         </div>
 
@@ -224,8 +225,29 @@
         <p class="hint">Tous les participants chargent le même parcours et entrent le même nom de salon.</p>
       </div>
       <div class="panel">
-        <h3>Réglages</h3>
-        <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
+        <h3>Physique</h3>
+        <label>Poids cycliste <span><input id="ph-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
+        <label>Vélo + équipement <span><input id="ph-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
+        <label class="col">Revêtement <select id="ph-surface"></select></label>
+        <label class="col">Position <select id="ph-position"></select></label>
+        <label>Crr <span><input id="ph-crr" type="number" min="0.002" max="0.02" step="0.0005" placeholder="auto" /></span></label>
+        <label>CdA <span><input id="ph-cda" type="number" min="0.15" max="0.6" step="0.005" placeholder="auto" /> m²</span></label>
+        <label>Rendement transmission <span><input id="ph-eta" type="number" min="0.9" max="1" step="0.005" /></span></label>
+        <label>Température <span><input id="ph-temp" type="number" min="-10" max="40" step="1" /> °C</span></label>
+        <label>Difficulté des pentes <span><input id="difficulty" type="number" min="25" max="100" step="5" /> %</span></label>
+        <p id="ph-summary" class="hint"></p>
+      </div>
+      <div class="panel">
+        <h3>Vent</h3>
+        <label>Vitesse moyenne <span><input id="w-kmh" type="number" min="0" max="80" step="1" /> km/h</span></label>
+        <label>Provenance <span><input id="w-from" type="number" min="0" max="359" step="5" /> ° (0 = N, 90 = E)</span></label>
+        <label>Cap hors parcours <span><input id="w-heading" type="number" min="0" max="359" step="5" /> °</span></label>
+        <label>Rafales <input id="w-gust" type="range" min="0" max="1" step="0.05" /></label>
+        <label>Variation de direction <input id="w-veer" type="range" min="0" max="1" step="0.05" /></label>
+        <p id="w-summary" class="hint">Sur un parcours GPX, le cap suit la route : le vent passe de face, de côté ou de dos selon les virages.</p>
+      </div>
+      <div class="panel">
+        <h3>Vue</h3>
         <label class="col">Vue pendant les parcours <select id="view-select">
           <option value="auto">Automatique (Street View si clé Google, sinon 3D)</option>
           <option value="3d">Monde 3D</option>
@@ -330,6 +352,12 @@
           <span class="tile-sub">Puissance · cadence · résistance</span>
           <span id="tile-trainer" class="tile-state">Rechercher</span>
         </button>
+        <button id="btn-pm" class="tile">
+          <span class="tile-title">Capteur de puissance</span>
+          <span class="tile-icon">⚙</span>
+          <span class="tile-sub">Service « Cycling Power » du D900, pédales ou manivelle : sa puissance et sa cadence deviennent prioritaires</span>
+          <span id="tile-pm" class="tile-state">Rechercher</span>
+        </button>
         <button id="btn-hr" class="tile">
           <span class="tile-title">Fréquence cardiaque</span>
           <span class="tile-icon">❤</span>
@@ -342,6 +370,13 @@
           <span class="tile-sub">Tester l'appli sans vélo : pilote automatique ou puissance au curseur</span>
           <span class="tile-state">Lancer</span>
         </button>
+        <h3 class="sheet-sub">Mode du home trainer (parcours et pente)</h3>
+        <div class="tmode-grid">
+          <button class="tile tmode" data-tmode="sim"><span class="tile-title">Simulation</span><span class="tile-icon">⛰</span><span class="tile-sub">Pente réelle, vent, vitesses : tu choisis ton effort</span><span class="tile-state">Choisir</span></button>
+          <button class="tile tmode" data-tmode="erg"><span class="tile-title">ERG</span><span class="tile-icon">⚡</span><span class="tile-sub">Puissance cible fixe (réglée dans l'onglet ERG), la pente ne change que la vitesse</span><span class="tile-state">Choisir</span></button>
+          <button class="tile tmode" data-tmode="ergclimb"><span class="tile-title">ERG + pente</span><span class="tile-icon">📈</span><span id="tmode-climb-sub" class="tile-sub">Puissance cible qui monte avec la pente</span><span class="tile-state">Choisir</span></button>
+        </div>
+        <label class="tmode-delay">Délai de la pente en ERG + pente <input id="climb-delay" type="number" min="0" max="15" step="1" /> s</label>
         <button id="btn-calib" class="tile ghosttile" disabled>
           <span class="tile-title">Étalonnage</span>
           <span class="tile-icon">🎯</span>
