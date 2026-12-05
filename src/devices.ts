@@ -32,6 +32,13 @@ export async function icuFtp(s: IcuSettings): Promise<number | undefined> {
   return ride?.indoor_ftp || ride?.ftp || undefined;
 }
 
+/** Forme du jour sur Intervals.icu : CTL (forme de fond, 42 j) et ATL (fatigue, 7 j), toutes activités. */
+export async function icuFitness(s: IcuSettings): Promise<{ ctl: number; atl: number } | undefined> {
+  const day = new Date().toISOString().slice(0, 10);
+  const w = await icu<{ ctl?: number; atl?: number }>(s, `/wellness/${day}`);
+  return w && typeof w.ctl === 'number' ? { ctl: Math.round(w.ctl), atl: Math.round(w.atl ?? 0) } : undefined;
+}
+
 interface IcuDocStep { duration?: number; reps?: number; steps?: IcuDocStep[]; text?: string; ramp?: boolean;
   power?: { value?: number; start?: number; end?: number; units?: string } }
 

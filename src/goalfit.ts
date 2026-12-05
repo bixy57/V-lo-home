@@ -1,0 +1,166 @@
+// Objectif réaliste : niveau de départ, FTP nécessaire (physique de l'appli), progression attendue,
+// probabilité de réussite et date compatible. Règles explicites et testables, pas d'IA.
+
+export interface Level {
+  ftp: number;
+  /** poids du cycliste */
+  massKg: number;
+  /** poids cycliste + vélo */
+  systemKg: number;
+  cda: number;
+  crr: number;
+  /** forme de fond (CTL, charge moyenne sur 42 jours) */
+  ctl: number;
+  /** heures de vélo par semaine ces 6 dernières semaines */
+  hoursPerWeek: number;
+  /** sortie la plus longue des 6 dernières semaines (min) */
+  longestMin: number;
+  /** d'où vient la CTL */
+  source: string;
+}
+
+const G = 9.81, RHO = 1.2, ETA = 0.975;
+
+/** Vitesse stabilisée (m/s) pour une puissance donnée sur une pente donnée — même modèle que la simulation. */
+export function steadySpeed(powerW: number, gradePct: number, l: Pick<Level, 'systemKg' | 'cda' | 'crr'>) {
+  const th = Math.atan(gradePct / 100);
+  const need = (v: number) => (l.systemKg * G * (Math.sin(th) + l.crr * Math.cos(th)) + 0.5 * RHO * l.cda * v * v) * v;
+  let lo = 0.3, hi = 30;
+  for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (need(m) > powerW * ETA) hi = m; else lo = m; }
+  return (lo + hi) / 2;
+}
+
+/**
+ * Temps (min) pour boucler le parcours à une puissance de croisière P :
+ * montées à ~5 % (plus raides si le dénivelé l'impose), autant de descente (≈40 % de P, 54 km/h maxi), le reste à plat.
+ */
+export function courseTime(km: number, climbM: number, P: number, l: Pick<Level, 'systemKg' | 'cda' | 'crr'>) {
+  const D = km * 1000;
+  let g = 5, Lc = climbM / (g / 100);
+  if (Lc > 0.45 * D) { Lc = 0.45 * D; g = (climbM / Lc) * 100; }
+  const Lf = Math.max(0, D - 2 * Lc);
+  const vc = steadySpeed(P, g, l), vd = Math.min(15, steadySpeed(P * 0.4, -g, l)), vf = steadySpeed(P, 0, l);
+  return (Lc / vc + Lc / vd + Lf / vf) / 60;
+}
+
+/** Puissance de croisière nécessaire pour boucler le parcours dans le temps visé. */
+export function cruisePower(km: number, climbM: number, minutes: number, l: Pick<Level, 'systemKg' | 'cda' | 'crr'>) {
+  let lo = 20, hi = 1500;
+  for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (courseTime(km, climbM, m, l) > minutes) lo = m; else hi = m; }
+  return Math.round((lo + hi) / 2);
+}
+
+/** Part de la FTP tenable sur une durée (amateur entraîné). */
+export function sustainablePct(minutes: number) {
+  const h = minutes / 60;
+  return Math.round(h <= 1 ? 95 : h <= 2 ? 95 - (h - 1) * 8 : h <= 4 ? 87 - (h - 2) * 4.5 : h <= 8 ? 78 - (h - 4) * 2.5 : 68);
+}
+
+/** FTP nécessaire : puissance de croisière ÷ part tenable sur la durée (et un peu moins en triathlon : il faut courir après). */
+export function requiredFtp(km: number, climbM: number, minutes: number, l: Level, triathlon: boolean) {
+  // triathlon : seul (pas d'abri) mais en position aéro avec prolongateurs ; cyclosportive : en groupe, l'abri des roues
+  // fait gagner environ 20 % de traînée en moyenne sur l'épreuve
+  const P = cruisePower(km, climbM, minutes, { ...l, cda: l.cda * (triathlon ? 0.85 : 0.8) });
+  const pct = sustainablePct(minutes) - (triathlon ? 4 : 0);
+  return { cruiseW: P, pct, ftp: Math.round(P / (pct / 100)) };
+}
+
+/** Gain de FTP possible : plus on part de bas, plus on progresse ; le volume prévu compte aussi. */
+export function gainModel(l: Level, peakHours: number) {
+  const c = l.ctl;
+  const gmax = c < 20 ? 0.25 : c < 40 ? 0.18 : c < 60 ? 0.13 : c < 80 ? 0.09 : 0.06;
+  const vol = Math.min(1.4, Math.max(0.6, Math.sqrt(peakHours / Math.max(2, l.hoursPerWeek))));
+  return { gmax: Math.min(0.3, gmax * vol), tauWeeks: 12 };
+}
+
+/** FTP attendue après w semaines (et l'incertitude, car chacun réagit différemment à l'entraînement). */
+export function expectedFtp(l: Level, peakHours: number, weeks: number) {
+  const { gmax, tauWeeks } = gainModel(l, peakHours);
+  const frac = gmax * (1 - Math.exp(-weeks / tauWeeks)) + (weeks >= 3 ? 0.02 : 0); // +2 % de fraîcheur après l'affûtage
+  const mean = l.ftp * (1 + frac);
+  const sigma = l.ftp * (0.035 + 0.35 * frac);
+  return { mean: Math.round(mean), sigma, gainPct: Math.round(frac * 100) };
+}
+
+const phi = (z: number) => {
+  // fonction de répartition de la loi normale (approximation d'Abramowitz-Stegun)
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989423 * Math.exp((-z * z) / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - p : p;
+};
+
+export interface Outlook {
+  weeks: number;
+  req: ReturnType<typeof requiredFtp>;
+  expected: ReturnType<typeof expectedFtp>;
+  /** probabilité de réussite (0–100) */
+  chance: number;
+  /** première date avec au moins 75 % de chances (null si pas dans l'année) */
+  dateOk: { weeks: number; date: string; chance: number } | null;
+  /** temps réaliste à la date choisie (3 chances sur 4) */
+  realisticMin: number;
+  /** la sortie longue actuelle couvre-t-elle déjà la durée ? */
+  enduranceGapMin: number;
+}
+
+export function outlook(input: { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean }, l: Level): Outlook {
+  const weeks = Math.max(0, (new Date(input.raceDate + 'T12:00:00').getTime() - Date.now()) / (7 * 864e5));
+  const req = requiredFtp(input.km, input.climbM, input.targetMin, l, input.triathlon);
+  const chanceAt = (w: number) => {
+    const e = expectedFtp(l, input.peakHours, w);
+    // l'endurance aussi : sans sorties assez longues, la fin de course coûte cher
+    const longNeed = Math.min(input.targetMin * 0.85, 300);
+    const enduranceOk = Math.min(1, (l.longestMin + w * 12) / longNeed);
+    const p = phi((e.mean - req.ftp) / e.sigma) * (0.75 + 0.25 * enduranceOk);
+    return Math.round(Math.max(1, Math.min(99, p * 100)));
+  };
+  const expected = expectedFtp(l, input.peakHours, weeks);
+  const chance = chanceAt(weeks);
+  let dateOk: Outlook['dateOk'] = null;
+  for (let w = 2; w <= 52; w++) {
+    const c = chanceAt(w);
+    if (c >= 75) {
+      const d = new Date(Date.now() + w * 7 * 864e5);
+      d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); // le dimanche de cette semaine
+      dateOk = { weeks: w, date: d.toISOString().slice(0, 10), chance: c };
+      break;
+    }
+  }
+  // temps réaliste : FTP atteinte 3 fois sur 4, tenue à la part soutenable
+  const ftp75 = expected.mean - 0.674 * expected.sigma;
+  let lo = 10, hi = 2000;
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2;
+    if (requiredFtp(input.km, input.climbM, m, l, input.triathlon).ftp > ftp75) lo = m; else hi = m;
+  }
+  return { weeks, req, expected, chance, dateOk, realisticMin: Math.round(hi), enduranceGapMin: Math.max(0, Math.round(input.targetMin * 0.85 - l.longestMin)) };
+}
+
+// ---------- Niveau tiré de l'historique de l'appli ----------
+export interface RideLite { startedAt: string; durationS: number; avgPower: number; np?: number; ftp?: number }
+
+/** CTL (42 j) et volume récents à partir des sorties enregistrées. */
+export function levelFromRides(rides: RideLite[], ftp: number) {
+  const day = 864e5, now = Date.now();
+  const daily = new Map<number, number>();
+  let hours6 = 0, longest = 0;
+  for (const r of rides) {
+    const t = new Date(r.startedAt).getTime();
+    const age = Math.floor((now - t) / day);
+    if (age < 0 || age > 120) continue;
+    const f = r.ftp || ftp;
+    const np = r.np || r.avgPower * 1.05;
+    const tss = ((r.durationS * np * (np / f)) / (f * 3600)) * 100;
+    daily.set(age, (daily.get(age) ?? 0) + tss);
+    if (age < 42) { hours6 += r.durationS / 3600; longest = Math.max(longest, r.durationS / 60); }
+  }
+  let ctl = 0;
+  for (let a = 120; a >= 0; a--) ctl += ((daily.get(a) ?? 0) - ctl) / 42;
+  return { ctl: Math.round(ctl), hoursPerWeek: Math.round((hours6 / 6) * 10) / 10, longestMin: Math.round(longest), count: rides.length };
+}
+
+export const fmtMin = (min: number) => {
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`;
+};

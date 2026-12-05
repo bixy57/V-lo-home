@@ -462,3 +462,15 @@ html[data-theme='light'] .scene, html[data-theme='light'] .sheet .tile { --text:
 .race-pos .pts { color: #3ad07a; font-weight: 700; }
 .race-prime { font-size: .72rem; color: #cfd6dd; margin-top: 2px; }
 .race-list li.grp span { font-size: .62rem; letter-spacing: .02em; text-overflow: clip; }
+.g-sub { margin: 14px 0 6px; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.chance { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.chance-n { font-size: 2.2rem; font-weight: 800; line-height: 1; }
+.chance-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
+.chance-bar i { display: block; height: 100%; border-radius: 4px; }
+.verdict .alt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.verdict .alt button { flex: 1 1 140px; padding: 8px 10px; font-size: .85rem; }
+.plan-week li .day { display: inline-block; width: 34px; color: var(--muted); font-size: .8rem; font-weight: 700; }
+.plan-week li.run span { color: #9fd8ff; }
+.plan-week li .note { display: block; font-size: .78rem; color: var(--muted); margin-top: 2px; }
+.plan-week li.race span { color: #ffb36b; font-weight: 700; }
+.plan-week li .note, .verdict small { text-transform: none; letter-spacing: 0; }

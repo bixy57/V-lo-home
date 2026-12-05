@@ -306,12 +306,24 @@
         <summary>🎯 Créer un plan sur objectif</summary>
         <label class="col">Épreuve <select id="g-format"></select></label>
         <label>Date <input id="g-date" type="date" /></label>
-        <label>Temps vélo visé <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
         <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km</label>
         <label>Dénivelé + <input id="g-climb" type="number" min="0" max="8000" step="50" /> m</label>
-        <label>Séances / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
-        <label>Heures au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
-        <p class="hint">Utilise ta FTP (Séances) et ton poids (Parcours > Réglages).</p>
+        <label>Moyenne visée <input id="g-speed" type="number" min="10" max="50" step="0.5" /> km/h</label>
+        <label>soit un temps vélo de <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
+        <label>Séances vélo / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
+        <label>Heures de vélo au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
+        <h4 class="g-sub">Ton niveau aujourd’hui</h4>
+        <p id="g-level-src" class="hint"></p>
+        <label>FTP <input id="g-ftp" type="number" min="50" max="600" step="5" /> W · poids <input id="g-weight" type="number" min="35" max="160" step="0.5" /> kg</label>
+        <label>Vélo actuellement <input id="g-cur-hours" type="number" min="0" max="30" step="0.5" /> h/sem.</label>
+        <label>Plus longue sortie récente <input id="g-longest" type="number" min="0" max="600" step="10" /> min</label>
+        <label>Forme de fond (CTL) <input id="g-ctl" type="number" min="0" max="200" step="1" /> <button id="g-icu" class="ghost" type="button">Lire sur Intervals.icu</button></label>
+        <div id="g-tri">
+          <h4 class="g-sub">Course à pied (triathlon)</h4>
+          <label>VMA <input id="g-vma" type="number" min="8" max="25" step="0.5" value="14" /> km/h</label>
+          <label>Course à pied actuellement <input id="g-runkm" type="number" min="0" max="150" step="1" value="15" /> km/sem.</label>
+          <label>Séances CAP / semaine <input id="g-runs" type="number" min="1" max="4" step="1" value="2" /></label>
+        </div>
         <div id="g-verdict" class="verdict"></div>
         <button id="g-create" class="big">Générer le plan</button>
       </details>

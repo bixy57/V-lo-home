@@ -1,5 +1,5 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
-import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload } from './devices';
+import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness } from './devices';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
@@ -18,7 +18,8 @@ import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, g
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
-import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
+import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
+import { Level, levelFromRides, fmtMin } from './goalfit';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -1855,7 +1856,7 @@ function planFor(id: string) {
     return {
       id: 'goal', name: g.name, description: g.description,
       weeks: g.weeks.map((w) => w.sessions.map((x) => x.id)),
-      meta: g.weeks.map((w): WeekMeta => ({ title: `${w.phase} · ${w.hours} h · dès le ${new Date(w.startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` })),
+      meta: g.weeks.map((w): WeekMeta => ({ title: `${w.phase} · ${w.hours} h vélo${w.runMin ? ` + ${fmtMin(w.runMin)} CAP` : ''} · dès le ${new Date(w.startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` })),
     };
   }
   const p = PLANS.find((x) => x.id === id);
@@ -1907,34 +1908,132 @@ function applyFormatDefaults() {
   gIn('g-climb').value = String(f.climbM);
   const d = new Date(Date.now() + f.defaultWeeks * 7 * 86400000);
   if (!gIn('g-date').value) gIn('g-date').value = d.toISOString().slice(0, 10);
+  $('g-tri').classList.toggle('hidden', f.group !== 'Triathlon');
+  syncSpeed();
   updateVerdict();
 }
+const gTargetMin = () => Number(gIn('g-h').value) * 60 + Number(gIn('g-m').value);
+/** moyenne ↔ temps : on saisit l'un, l'autre suit */
+function syncSpeed() {
+  const km = Number(gIn('g-km').value), t = gTargetMin();
+  if (km && t) gIn('g-speed').value = (km / (t / 60)).toFixed(1);
+}
+function setTargetMin(t: number) {
+  t = Math.round(t / 5) * 5;
+  gIn('g-h').value = String(Math.floor(t / 60));
+  gIn('g-m').value = String(t % 60);
+}
+gIn('g-speed').oninput = () => {
+  const km = Number(gIn('g-km').value), v = Number(gIn('g-speed').value);
+  if (km && v >= 10) { const t = (km / v) * 60; gIn('g-h').value = String(Math.floor(t / 60)); gIn('g-m').value = String(Math.round(t % 60)); }
+  updateVerdict();
+};
+/** Niveau de départ : historique de l'appli, complété par ta saisie (et Intervals.icu si tu le demandes). */
+let levelSrc = '';
+async function prefillLevel() {
+  gIn('g-ftp').value = String(ftp);
+  gIn('g-weight').value = String(profile.weightKg);
+  try {
+    const rides = await listRides();
+    const lv = levelFromRides(rides.map((r) => ({ startedAt: r.startedAt, durationS: r.durationS, avgPower: r.avgPower, np: rideNp(r), ftp: r.ftp })), ftp);
+    const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
+    gIn('g-cur-hours').value = String(saved.hours ?? (lv.hoursPerWeek || 4));
+    gIn('g-longest').value = String(saved.longest ?? (lv.longestMin || 90));
+    gIn('g-ctl').value = String(saved.ctl ?? Math.max(lv.ctl, Math.round((saved.hours ?? (lv.hoursPerWeek || 4)) * 7)));
+    if (saved.vma) gIn('g-vma').value = String(saved.vma);
+    if (saved.runkm !== undefined) gIn('g-runkm').value = String(saved.runkm);
+    if (saved.runs) gIn('g-runs').value = String(saved.runs);
+    levelSrc = lv.count
+      ? `D’après tes ${lv.count} sortie(s) enregistrée(s) dans l’appli : ${lv.hoursPerWeek} h/sem. ces 6 dernières semaines, CTL ${lv.ctl}. Si tu roules aussi dehors, corrige ou lis ta CTL sur Intervals.icu.`
+      : 'Aucune sortie dans l’appli pour l’instant : indique ton volume actuel, ou lis ta forme sur Intervals.icu.';
+    $('g-level-src').textContent = levelSrc;
+  } catch { /* historique indisponible */ }
+  updateVerdict();
+}
+function rideNp(r: Ride) {
+  const p = r.samples.map((x) => x.power ?? 0);
+  if (p.length < 30) return r.avgPower;
+  let sum = 0, acc = 0, n = 0;
+  for (let i = 0; i < p.length; i++) { sum += p[i] - (i >= 30 ? p[i - 30] : 0); if (i >= 29) { acc += (sum / 30) ** 4; n++; } }
+  return Math.round((acc / n) ** 0.25);
+}
+function saveLevelInputs() {
+  localStorage.setItem('goalLevel', JSON.stringify({ hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
+}
+function goalLevel(): Level {
+  const w = Number(gIn('g-weight').value) || profile.weightKg;
+  return {
+    ftp: Number(gIn('g-ftp').value) || ftp,
+    massKg: w,
+    systemKg: w + profile.bikeKg,
+    cda: baseCda(),
+    crr: phys.crr ?? crrOf(profile),
+    ctl: Number(gIn('g-ctl').value) || 0,
+    hoursPerWeek: Number(gIn('g-cur-hours').value) || 0,
+    longestMin: Number(gIn('g-longest').value) || 0,
+    source: levelSrc,
+  };
+}
 function goalInput(): GoalInput {
+  const f = FORMATS.find((x) => x.id === gFormat.value)!;
+  const level = goalLevel();
   return {
     formatId: gFormat.value,
     raceDate: gIn('g-date').value,
-    targetMin: Number(gIn('g-h').value) * 60 + Number(gIn('g-m').value),
+    targetMin: gTargetMin(),
     distanceKm: Number(gIn('g-km').value) || undefined,
     climbM: Number(gIn('g-climb').value),
-    ftp,
-    massKg,
+    ftp: level.ftp,
+    massKg: level.systemKg,
     peakHours: Math.max(3, Number(gIn('g-hours').value) || 8),
     sessionsPerWeek: Math.max(3, Math.min(6, Number(gIn('g-sessions').value) || 4)),
+    level,
+    run: f.group === 'Triathlon' ? { vmaKmh: Number(gIn('g-vma').value) || 14, kmPerWeek: Number(gIn('g-runkm').value) || 0, sessions: Math.max(1, Math.min(4, Number(gIn('g-runs').value) || 2)) } : undefined,
   };
 }
+const fmtDate = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 function updateVerdict() {
   const inp = goalInput();
   if (!inp.raceDate || inp.targetMin < 10) { $('g-verdict').textContent = ''; return; }
   const a = assess(inp);
-  const color = a.verdict === 'hors_portee' ? '#e5484d' : a.verdict === 'ambitieux' ? '#ff7a1a' : '#3ad07a';
-  $('g-verdict').innerHTML = `<b style="color:${color}">${VERDICT_LABEL[a.verdict]}</b><br>
-    Il faut environ <b>${a.requiredW} W</b> de moyenne, soit ${a.requiredPct} % de ta FTP (${ftp} W).
-    Sur cette durée, tu peux tenir environ ${a.sustainablePct} %.
-    Les blocs « allure course » seront à ${a.racePct} % (${Math.round((a.racePct / 100) * ftp)} W).`;
+  const o = a.outlook!;
+  const lv = inp.level!;
+  const color = o.chance >= 60 ? '#3ad07a' : o.chance >= 30 ? '#ff7a1a' : '#e5484d';
+  const kmh = ((inp.distanceKm ?? 0) / (inp.targetMin / 60)).toFixed(1);
+  const realKmh = ((inp.distanceKm ?? 0) / (o.realisticMin / 60)).toFixed(1);
+  let html = `<div class="chance"><span class="chance-n" style="color:${color}">${o.chance} %</span><span style="flex:1"><b style="color:${color}">${VERDICT_LABEL[a.verdict]}</b><br><small>chances de réussir au ${fmtDate(inp.raceDate)}</small><span class="chance-bar"><i style="width:${o.chance}%;background:${color}"></i></span></span></div>
+    Pour ${inp.distanceKm} km et ${inp.climbM} m de D+ à <b>${kmh} km/h</b> (${FORMATS.find((x) => x.id === inp.formatId)!.group === 'Triathlon' ? 'seul, en position aéro' : 'en profitant des roues dans les groupes'}), il faut rouler autour de <b>${o.req.cruiseW} W</b> (${(o.req.cruiseW / lv.massKg).toFixed(1)} W/kg) : c’est ${o.req.pct} % d’une FTP de <b>${o.req.ftp} W</b>.<br>
+    Ta FTP aujourd’hui : <b>${lv.ftp} W</b>. Dans ${Math.round(o.weeks)} semaines, avec ${inp.peakHours} h/sem. au pic et une CTL de départ de ${lv.ctl}, on peut attendre environ <b>${o.expected.mean} W</b> (+${o.expected.gainPct} %, à ±${Math.round(o.expected.sigma)} W selon ta réponse à l’entraînement).`;
+  if (o.enduranceGapMin > 20) html += `<br>Ta plus longue sortie récente (${lv.longestMin} min) est loin de la durée de l’épreuve : le plan allongera progressivement la sortie longue.`;
+  html += `<br>Temps réaliste à cette date (3 chances sur 4) : <b>${fmtMin(o.realisticMin)}</b>, soit ${realKmh} km/h.`;
+  if (o.dateOk && o.chance < 75) html += `<br>Date compatible avec ton objectif : <b>${fmtDate(o.dateOk.date)}</b> (${o.dateOk.chance} % de chances).`;
+  else if (!o.dateOk) html += `<br>Même dans un an, l’objectif reste peu probable avec ce volume : vise plutôt ${realKmh} km/h, ou plus d’heures d’entraînement.`;
+  html += `<br><small>Les blocs « allure course » du plan seront à ${a.racePct} % de ta FTP.</small><div class="alt">`;
+  if (o.dateOk && o.chance < 75) html += `<button type="button" class="ghost" data-date="${o.dateOk.date}">Prendre le ${fmtDate(o.dateOk.date)}</button>`;
+  if (o.chance < 75) html += `<button type="button" class="ghost" data-time="${o.realisticMin}">Viser ${realKmh} km/h</button>`;
+  html += '</div>';
+  $('g-verdict').innerHTML = html;
+  $('g-verdict').querySelector<HTMLButtonElement>('[data-date]')?.addEventListener('click', (e) => { gIn('g-date').value = (e.currentTarget as HTMLElement).dataset.date!; updateVerdict(); });
+  $('g-verdict').querySelector<HTMLButtonElement>('[data-time]')?.addEventListener('click', (e) => { setTargetMin(Number((e.currentTarget as HTMLElement).dataset.time)); syncSpeed(); updateVerdict(); });
 }
 gFormat.onchange = () => { gIn('g-date').value = ''; applyFormatDefaults(); };
-for (const id of ['g-date', 'g-h', 'g-m', 'g-km', 'g-climb', 'g-sessions', 'g-hours']) gIn(id).oninput = updateVerdict;
-$('goal-form').addEventListener('toggle', updateVerdict);
+for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-ftp', 'g-weight', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs'])
+  gIn(id).oninput = () => { if (id === 'g-km') syncSpeed(); saveLevelInputs(); updateVerdict(); };
+for (const id of ['g-h', 'g-m']) gIn(id).oninput = () => { syncSpeed(); updateVerdict(); };
+$('goal-form').addEventListener('toggle', () => { if (($('goal-form') as HTMLDetailsElement).open) prefillLevel(); });
+$('g-icu').onclick = async () => {
+  const cfg = loadIcu();
+  if (!cfg.apiKey) { alert('Configure d’abord Intervals.icu (Appareils › Intervals.icu).'); return; }
+  try {
+    const [fit, f] = await Promise.all([icuFitness(cfg), icuFtp(cfg).catch(() => undefined)]);
+    if (fit) gIn('g-ctl').value = String(fit.ctl);
+    if (f) gIn('g-ftp').value = String(f);
+    levelSrc = `Forme lue sur Intervals.icu : CTL ${fit?.ctl ?? '?'} (toutes tes activités)${f ? `, FTP ${f} W` : ''}.`;
+    $('g-level-src').textContent = levelSrc;
+    saveLevelInputs();
+    updateVerdict();
+  } catch (e) { alert(`Intervals.icu : ${(e as Error).message}`); }
+};
 $('g-create').onclick = () => {
   const inp = goalInput();
   if (!inp.raceDate) { alert('Choisis la date de l’épreuve.'); return; }
@@ -1994,11 +2093,14 @@ function renderPlan() {
     const total = plan.weeks.flat().length;
     if (n) {
       const w = findWorkout(n.workoutId)!;
-      next.textContent = `Prochaine séance (sem. ${n.week + 1}) : ${w.name} · ${active.done.length}/${total} faites`;
-      const go = document.createElement('button');
-      go.textContent = 'Go';
-      go.onclick = () => startPlanSession(`${n.week}-${n.index}`, n.workoutId);
-      next.append(go);
+      const gs = w as GoalSession;
+      next.textContent = `Prochaine séance (sem. ${n.week + 1}${gs.day !== undefined ? `, ${dayName(gs.day)}` : ''}) : ${w.name} · ${active.done.length}/${total} faites`;
+      if (!gs.sport) {
+        const go = document.createElement('button');
+        go.textContent = 'Go';
+        go.onclick = () => startPlanSession(`${n.week}-${n.index}`, n.workoutId);
+        next.append(go);
+      }
     } else next.textContent = `Plan terminé, bravo ! 🎉 (${total} séances)`;
   }
   const weeks = $('plan-weeks');
@@ -2014,9 +2116,12 @@ function renderPlan() {
       const key = `${wi}-${i}`;
       const li = document.createElement('li');
       const isDone = !!active?.done.includes(key);
-      if (isDone) li.className = 'done';
+      const gs = w as GoalSession;
+      li.className = [isDone ? 'done' : '', gs.sport ?? ''].join(' ').trim();
       const name = document.createElement('span');
-      name.textContent = `${w.name} · ${fmtTime(totalDuration(w))}`;
+      if (gs.day !== undefined) { const d = document.createElement('em'); d.className = 'day'; d.textContent = dayName(gs.day); name.append(d); }
+      name.append(`${w.name} · ${fmtTime(totalDuration(w))}`);
+      if (gs.note) { const nt = document.createElement('small'); nt.className = 'note'; nt.textContent = gs.note; name.append(nt); }
       li.append(name);
       if (active) {
         const mark = document.createElement('button');
@@ -2028,10 +2133,13 @@ function renderPlan() {
           savePlanProgress(active);
           renderPlan();
         };
-        const go = document.createElement('button');
-        go.textContent = 'Faire';
-        go.onclick = () => startPlanSession(key, id);
-        li.append(mark, go);
+        li.append(mark);
+        if (!gs.sport) {
+          const go = document.createElement('button');
+          go.textContent = 'Faire';
+          go.onclick = () => startPlanSession(key, id);
+          li.append(go);
+        }
       }
       ul.append(li);
     });

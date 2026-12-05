@@ -2,6 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
+import { Level, Outlook, outlook } from './goalfit';
 
 export interface Format {
   id: string;
@@ -36,7 +37,11 @@ export interface GoalInput {
   ftp: number;
   massKg: number;
   peakHours: number; // heures de vélo par semaine au plus fort
-  sessionsPerWeek: number; // 3 à 6
+  sessionsPerWeek: number; // 3 à 6 (vélo)
+  /** niveau de départ (FTP, CTL, volume, aéro) */
+  level?: Level;
+  /** triathlon : course à pied */
+  run?: { vmaKmh: number; kmPerWeek: number; sessions: number };
 }
 
 export type Verdict = 'deja_atteint' | 'atteignable' | 'ambitieux' | 'hors_portee';
@@ -48,6 +53,8 @@ export interface Feasibility {
   verdict: Verdict;
   /** puissance que tu tiendras réellement le jour J, utilisée pour les blocs « allure course » */
   racePct: number;
+  /** probabilité de réussite, FTP attendue, date compatible (si le niveau est connu) */
+  outlook?: Outlook;
 }
 
 const G = 9.81, RHO = 1.2, CDA = 0.32, CRR = 0.004;
@@ -75,6 +82,13 @@ function sustainableForDuration(minutes: number, base: number) {
 
 export function assess(input: GoalInput): Feasibility {
   const f = FORMATS.find((x) => x.id === input.formatId)!;
+  if (input.level) {
+    const o = outlook({ km: input.distanceKm ?? f.bikeKm, climbM: input.climbM ?? f.climbM, targetMin: input.targetMin, raceDate: input.raceDate, peakHours: input.peakHours, triathlon: f.group === 'Triathlon' }, input.level);
+    const verdict: Verdict = o.chance >= 90 && o.req.ftp <= input.level.ftp ? 'deja_atteint' : o.chance >= 60 ? 'atteignable' : o.chance >= 30 ? 'ambitieux' : 'hors_portee';
+    // blocs « allure course » : calés sur la FTP attendue le jour J, sans dépasser ce qui est tenable
+    const requiredPct = Math.round((o.req.cruiseW / o.expected.mean) * 100);
+    return { requiredW: o.req.cruiseW, requiredPct, sustainablePct: o.req.pct, verdict, racePct: Math.max(55, Math.min(requiredPct, o.req.pct)), outlook: o };
+  }
   const km = input.distanceKm ?? f.bikeKm;
   const climb = input.climbM ?? f.climbM;
   const requiredW = requiredPower(km, climb, input.targetMin, input.massKg);
@@ -185,11 +199,38 @@ function fmt(min: number) {
   return h ? `${h} h${m ? String(m).padStart(2, '0') : ''}` : `${m} min`;
 }
 
+// ---- Course à pied (triathlon) ----
+/** Allure (min:s /km) à un % de la VMA. */
+export function pace(vmaKmh: number, pct: number) {
+  const sPerKm = 3600 / (vmaKmh * (pct / 100));
+  return `${Math.floor(sPerKm / 60)}:${String(Math.round(sPerKm % 60)).padStart(2, '0')}/km`;
+}
+type RunKind = 'footing' | 'longue' | 'seuil' | 'vma' | 'allure' | 'enchainement' | 'activation';
+function runSession(kind: RunKind, id: string, min: number, vma: number, k: number, racePace: number): Workout & { sport: 'run'; note: string } {
+  const e = pace(vma, 68), sl = pace(vma, 86), v = pace(vma, 100), r = pace(vma, racePace);
+  const mk = (name: string, note: string, m = min) => ({ id, name: `🏃 ${name}`, sport: 'run' as const, note, steps: [s('Course à pied (dehors)', m, 0)] });
+  switch (kind) {
+    case 'footing': return mk(`Footing ${fmt(min)}`, `Footing facile à ${e}, en aisance respiratoire.`);
+    case 'longue': return mk(`Sortie longue CAP ${fmt(min)}`, `Sortie longue à ${e}, les 10 dernières minutes un peu plus vite.`);
+    case 'seuil': { const n = 3 + Math.round(k), len = 6 + Math.round(k * 4); return mk(`CAP seuil ${n} × ${len} min`, `15 min à ${e}, puis ${n} × ${len} min à ${sl} (récup 2 min trottinées), 10 min au calme.`); }
+    case 'vma': { const n = 8 + Math.round(k * 4); return mk(`CAP VMA ${n} × 1 min`, `20 min à ${e}, ${n} × 1 min à ${v} / 1 min trot, 10 min au calme.`); }
+    case 'allure': { const n = 2 + Math.round(k), len = 8 + Math.round(k * 7); return mk(`CAP allure course ${n} × ${len} min`, `15 min à ${e}, ${n} × ${len} min à ${r} (allure visée en triathlon), 10 min au calme.`); }
+    case 'enchainement': return mk(`Enchaînement ${fmt(min)} de CAP`, `Juste après le vélo (moins de 5 min de transition) : ${fmt(min)} à ${r}. Le but : apprendre à courir avec les jambes du vélo.`);
+    case 'activation': return mk('Footing d’activation 20 min', `20 min à ${e} avec 4 accélérations de 20 s.`, 20);
+  }
+}
+
+const DAY = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+export const dayName = (d?: number) => (d === undefined ? '' : DAY[d]);
+
+export type GoalSession = Workout & { day?: number; sport?: 'run' | 'race'; note?: string };
 export interface GoalWeek {
   phase: string;
   hours: number;
+  /** minutes de course à pied prévues (triathlon) */
+  runMin?: number;
   startDate: string;
-  sessions: Workout[];
+  sessions: GoalSession[];
 }
 
 export interface GoalPlan {
@@ -199,6 +240,25 @@ export interface GoalPlan {
   input: GoalInput;
   feasibility: Feasibility;
   weeks: GoalWeek[];
+}
+
+const BIKE_DAYS = [5, 1, 3, 6, 2, 4];
+const BIKE_DAYS_TRI = [5, 1, 3, 6, 4, 2];
+const RUN_DAYS = [6, 2, 4, 0];
+const LONG_RUN_CAP: Record<string, number> = { S: 50, M: 75, L_70_3: 105, FULL: 150 };
+
+/** Séances de course à pied de la semaine (triathlon), de la plus importante à la moins importante. */
+function runWeek(phase: string, short: boolean): RunKind[] {
+  switch (phase) {
+    case 'Fondamentale 1': case 'Fondamentale 2': return ['longue', 'footing', 'footing', 'footing'];
+    case 'Fondamentale 3': return ['longue', 'seuil', 'footing', 'footing'];
+    case 'Spécifique 1': return ['longue', short ? 'vma' : 'seuil', 'footing', 'footing'];
+    case 'Spécifique 2': return ['longue', 'allure', 'footing', 'footing'];
+    case 'Pré-compétition': return ['longue', 'allure', 'footing', 'footing'];
+    case 'Récupération': return ['footing', 'footing', 'footing', 'footing'];
+    case 'Affûtage': return ['allure', 'footing', 'footing', 'footing'];
+    default: return ['activation'];
+  }
 }
 
 /** Séances de la semaine selon la phase (ordre : de la plus importante à la moins importante). */
@@ -245,6 +305,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
   // à partir du vendredi, le plan commence le lundi suivant
   monday.setDate(monday.getDate() - dow + (dow >= 4 ? 7 : 0));
 
+  let runKm = input.run?.kmPerWeek ?? 0;
   const weeks: GoalWeek[] = phases.map((phase, wi) => {
     const progress = train > 1 ? Math.min(1, wi / (train - 1)) : 1;
     let ratio = 0.6 + 0.4 * progress;
@@ -261,17 +322,59 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const otherMin = n > 1 ? Math.min(120, Math.max(40, (totalMin - firstMin) / (n - 1))) : 0;
     // la difficulté des blocs suit l'avancée du plan ; l'affûtage garde l'intensité mais réduit le volume
     const level = phase === 'Affûtage' ? 0.3 : phase === 'Récupération' ? 0 : progress;
-    const sessions = kinds.map((k, i) =>
-      build(k, `g${wi}-${i}`, Math.round((i === 0 ? firstMin : otherMin) / 5) * 5, feas.racePct, level));
+    const tri = f.group === 'Triathlon' && !!input.run;
+    const runKinds = tri ? runWeek(phase, short) .slice(0, phase === 'Course' ? 1 : input.run!.sessions) : [];
+    const hardRun = runKinds.some((k) => k === 'seuil' || k === 'vma' || k === 'allure');
+    // compatibilité avec la course à pied : au plus 3 séances dures par semaine, vélo et CAP confondus
+    const QUALITY: Kind[] = ['tempo', 'sweetspot', 'seuil', 'vo2', 'allure', 'force'];
+    const bikeKinds = kinds.map((k, i) => (tri && hardRun && i >= 2 && QUALITY.includes(k) ? 'endurance' : k));
+    const sessions: GoalSession[] = bikeKinds.map((k, i) =>
+      ({ ...build(k, `g${wi}-${i}`, Math.round((i === 0 ? firstMin : otherMin) / 5) * 5, feas.racePct, level), day: (tri ? BIKE_DAYS_TRI : BIKE_DAYS)[i] }));
+    let runMin = 0;
+    if (tri) {
+      const run = input.run!;
+      // volume de course : +7 %/semaine au plus pendant la construction, allégé en récupération et à l'affûtage
+      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * 1.07, run.kmPerWeek * 1.8);
+      const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.45 : 0.6) : phase === 'Course' ? 0.3 : 1;
+      const weekMin = ((runKm * factor) / (run.vmaKmh * 0.7)) * 60;
+      const longCap = LONG_RUN_CAP[f.id] ?? 90;
+      const n = runKinds.length;
+      const longMin = runKinds[0] === 'longue' ? Math.min(longCap, Math.max(30, weekMin * 0.4)) : 0;
+      const other = n > (longMin ? 1 : 0) ? Math.max(25, (weekMin - longMin) / (n - (longMin ? 1 : 0))) : 0;
+      const racePace = f.id === 'S' ? 90 : f.id === 'M' ? 85 : f.id === 'L_70_3' ? 78 : 72;
+      runKinds.forEach((k, i) => {
+        const m = Math.round((k === 'longue' ? longMin : other) / 5) * 5;
+        sessions.push({ ...runSession(k, `g${wi}-r${i}`, m, run.vmaKmh, level, racePace), day: RUN_DAYS[i] });
+        runMin += m;
+      });
+      // enchaînement vélo → CAP le jour de la sortie longue, à partir de la phase spécifique
+      if (/Spécifique|Pré-compétition|Affûtage/.test(phase)) {
+        const m = phase === 'Affûtage' ? 10 : Math.round(10 + level * 10);
+        sessions.push({ ...runSession('enchainement', `g${wi}-b`, m, run.vmaKmh, level, racePace), day: 5 });
+        runMin += m;
+      }
+    }
+    if (phase === 'Course') {
+      // semaine de course : tout se cale sur le jour J
+      const rd = (new Date(input.raceDate + 'T12:00:00').getDay() + 6) % 7;
+      const slots = [rd - 1, rd - 3, rd - 5, rd - 6].map((d) => Math.max(0, d));
+      sessions.forEach((x) => {
+        if (/^activation/.test(x.name.toLowerCase()) || x.name.startsWith('Activation')) x.day = Math.max(0, rd - 1);
+        else if (x.sport === 'run') x.day = Math.max(0, rd - 2);
+        else x.day = slots.shift() ?? 0;
+      });
+      sessions.push({ id: `g${wi}-race`, name: `🏁 Jour J : ${f.label}`, sport: 'race', note: `Objectif ${fmt(input.targetMin)} sur le vélo. Pars prudemment, ${feas.racePct} % de ta FTP sur le plat${tri ? ', et garde des jambes pour courir' : ''}.`, steps: [s('Course', input.targetMin, 0)], day: rd });
+    }
+    sessions.sort((a, b) => (a.day ?? 9) - (b.day ?? 9));
     const start = new Date(monday);
     start.setDate(monday.getDate() + wi * 7);
-    return { phase, hours, startDate: start.toISOString().slice(0, 10), sessions };
+    return { phase, hours, runMin: runMin || undefined, startDate: start.toISOString().slice(0, 10), sessions };
   });
 
   return {
     id: 'goal',
     name: `${f.label} — objectif ${fmt(input.targetMin)}`,
-    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances/sem. · pic ${input.peakHours} h`,
+    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances vélo/sem.${input.run && f.group === 'Triathlon' ? ` + ${input.run.sessions} CAP` : ''} · pic ${input.peakHours} h de vélo${feas.outlook ? ` · ${feas.outlook.chance} % de chances · FTP visée ${feas.outlook.req.ftp} W (attendue ${feas.outlook.expected.mean} W)` : ''}`,
     input,
     feasibility: feas,
     weeks,
