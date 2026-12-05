@@ -1,5 +1,5 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
-import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness } from './devices';
+import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
@@ -20,6 +20,7 @@ import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, P
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
+import { coachOn, setCoachOn, say, beep, spokenDur, unlockAudio } from './coach';
 import { drawPmc, drawCurve, drawBars, drawRide } from './charts';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
@@ -1137,6 +1138,7 @@ function simTick() {
   else if (Math.floor(distance / 5000) > Math.floor((samples[samples.length - 2]?.distance ?? 0) / 5000)) laps.push(elapsed);
   if (!pos && samples.length) samples[samples.length - 1].ele = Math.round(virtEle * 10) / 10;
   tickStats(pos?.ele ?? virtEle, currentGrade());
+  coachTick();
   if (mode === 'workout' && !stepAt(workout, elapsed)) {
     $('wk-step').textContent = 'Séance terminée 🎉';
   }
@@ -2876,3 +2878,80 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
 // page de départ : l'accueil (sauf liens spéciaux)
 if (!/mesure|event|shared/.test(location.search)) showPage('home'); else showPage('ride');
 $('ft-apply').addEventListener('click', () => localStorage.removeItem('ftpTodo'));
+
+// ===================== Coach vocal + écran allumé =====================
+let coachStep = -1, lastCoachKm = 0;
+function coachTick() {
+  if (!coachOn()) return;
+  const W = (p: number) => Math.round((p / 100) * ftp);
+  if (mode === 'workout') {
+    const at = stepAt(workout, elapsed);
+    if (!at) { if (coachStep >= 0) { coachStep = -1; beep(660, 450); say('Séance terminée. Bravo !', true); } return; }
+    const st = at.step;
+    if (at.index !== coachStep) {
+      coachStep = at.index;
+      beep(1046, 350);
+      say(`${st.label}. ${W(st.from)}${st.to !== st.from ? ` à ${W(st.to)}` : ''} watts, ${spokenDur(st.durationS)}.`, true);
+    }
+    const next = workout.steps[at.index + 1];
+    if (next && at.remainingS === 15 && st.durationS >= 45) say(`Dans 15 secondes : ${next.label}, ${W(next.from)} watts.`);
+    if (next && at.remainingS >= 1 && at.remainingS <= 3) beep(880, 120);
+    const sinceStart = st.durationS - at.remainingS;
+    if (st.durationS >= 300 && st.from >= 88 && sinceStart === Math.round(st.durationS / 2)) say('Mi-parcours. Tiens bon !');
+  } else {
+    if (distance < lastCoachKm * 1000) lastCoachKm = 0;
+    const km = Math.floor(distance / 5000) * 5;
+    if (km > lastCoachKm) { lastCoachKm = km; say(`${km} kilomètres. Moyenne ${((distance / Math.max(1, elapsed)) * 3.6).toFixed(1).replace('.', ',')} kilomètres heure.`); }
+  }
+}
+$('btn-start').addEventListener('click', unlockAudio);
+{
+  const b = $('btn-coach');
+  const show = () => { b.textContent = `${coachOn() ? '🔊' : '🔇'} Coach vocal : ${coachOn() ? 'on' : 'off'}`; b.classList.toggle('on', coachOn()); };
+  b.onclick = () => { setCoachOn(!coachOn()); unlockAudio(); show(); if (coachOn()) say('Coach vocal activé.', true); };
+  show();
+}
+// l'écran s'éteint quand l'appli passe en arrière-plan : on redemande à le garder allumé au retour
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && (running || document.body.classList.contains('immersive'))) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
+});
+
+// ===================== Plan → calendrier Intervals.icu =====================
+function planEvents(weeksAhead = 4): IcuNewEvent[] {
+  const prog = loadPlanProgress();
+  const plan = planFor(planSelect.value);
+  if (!plan) return [];
+  const out: IcuNewEvent[] = [];
+  const today = dayKey(new Date());
+  const horizon = dayKey(new Date(Date.now() + weeksAhead * 7 * 864e5));
+  const g = plan.id === 'goal' ? loadGoalPlan() : null;
+  const tag = `velo-${plan.id}-${(prog?.planId === plan.id ? prog.startedAt : today).slice(0, 10)}`;
+  // plans de la bibliothèque : 3 séances par semaine (mar., jeu., sam.) à partir du début du plan
+  const start = new Date(prog?.planId === plan.id ? prog.startedAt : Date.now());
+  start.setHours(12, 0, 0, 0); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  plan.weeks.forEach((ids, wi) => ids.forEach((id, i) => {
+    const w = findWorkout(id);
+    if (!w) return;
+    let date: string;
+    if (g) { const d = new Date(g.weeks[wi].startDate + 'T12:00:00'); d.setDate(d.getDate() + ((w as GoalSession).day ?? i)); date = dayKey(d); }
+    else { const d = new Date(start.getTime() + (wi * 7 + [1, 3, 5, 6, 0, 2, 4][i % 7]) * 864e5); date = dayKey(d); }
+    if (date < today || date > horizon) return;
+    if (prog?.planId === plan.id && prog.done.includes(`${wi}-${i}`)) return;
+    const gs = w as GoalSession;
+    const type = gs.sport === 'run' ? 'Run' : gs.sport === 'swim' ? 'Swim' : 'Ride';
+    if (gs.sport === 'race') return;
+    out.push({ date, name: w.name.replace(/^[🏃🏊]\s*/u, ''), type, durationS: totalDuration(w), externalId: `${tag}-${wi}-${i}`,
+      description: type === 'Ride' ? `${icuWorkoutText(w.steps)}${gs.note ? `\n\n${gs.note}` : ''}` : gs.note ?? '' });
+  }));
+  return out;
+}
+$('plan-icu').onclick = async () => {
+  const b = $<HTMLButtonElement>('plan-icu');
+  if (!icuCfg.apiKey) { toast('Renseigne d’abord ta clé Intervals.icu (Appareils › Intervals.icu).', true); return; }
+  const evs = planEvents(4);
+  if (!evs.length) { toast('Aucune séance à envoyer sur les 4 prochaines semaines.'); return; }
+  b.disabled = true; b.textContent = 'Envoi…';
+  try { await icuPushWorkouts(icuCfg, evs); toast(`📤 ${evs.length} séances envoyées sur Intervals.icu`); diag(`Plan envoyé sur Intervals.icu : ${evs.length} séances`); }
+  catch (e) { toast(`Intervals.icu : envoi impossible (${(e as Error).message})`, true); diag(`✗ Intervals.icu plan : ${(e as Error).message}`); }
+  finally { b.disabled = false; b.textContent = '📤 Envoyer les 4 prochaines semaines sur Intervals.icu'; }
+};

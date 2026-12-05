@@ -396,7 +396,7 @@ body.immersive .scene .banner { right: 110px; }
 .lib-dept { margin: 14px 2px 4px; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #8a96a3); }
 .lib-climb { color: #ffb26b; font-weight: 700; }
 
-.controls2 { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-top: 8px; }
+.controls2 { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 8px; margin-top: 8px; }
 .controls2 button { background: transparent; border: 1px solid var(--line); font-size: .85rem; padding: 10px; }
 .controls2 button.on { border-color: var(--ok); color: var(--ok); }
 /* thème clair (la scène et ses compteurs restent sombres pour la lisibilité) */
@@ -609,3 +609,5 @@ body.immersive #mode-erg.widget, body.immersive #mode-slope.widget { bottom: 62p
 .rep-cmp b.up { color: var(--ok); } .rep-cmp b.down { color: var(--bad); }
 .rep-sec { margin: 12px 0 2px; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .ride-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 8px; }
+#page-ride .controls2 button { font-size: .72rem; padding: 8px 4px; }
+.plan-icu { width: 100%; margin-top: 10px; border: 1px solid var(--line); background: transparent; }

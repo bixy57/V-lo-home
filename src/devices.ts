@@ -66,3 +66,20 @@ export async function icuUpload(s: IcuSettings, fit: Uint8Array, name: string) {
   fd.append('file', new Blob([fit as BlobPart], { type: 'application/octet-stream' }), name);
   return icu<unknown>(s, `/activities?name=${encodeURIComponent(name)}`, { method: 'POST', body: fd });
 }
+
+/** Séance au format texte d'Intervals.icu (« - 10m 65% », « - 5m ramp 50-75% »), lu aussi par la synchro Garmin d'Intervals. */
+export function icuWorkoutText(steps: { label: string; durationS: number; from: number; to: number }[]) {
+  const d = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = Math.round(s % 60); return `${h ? `${h}h` : ''}${m ? `${m}m` : ''}${r ? `${r}s` : ''}` || '0s'; };
+  return steps.map((st) => `- ${st.label.replace(/[-\n]/g, ' ')} ${d(st.durationS)} ${st.from === st.to ? `${Math.round(st.from)}%` : `ramp ${Math.round(st.from)}-${Math.round(st.to)}%`}`).join('\n');
+}
+
+export interface IcuNewEvent { date: string; name: string; type: 'Ride' | 'Run' | 'Swim'; description: string; durationS: number; externalId: string }
+
+/** Ajoute (ou met à jour) des séances prévues dans le calendrier Intervals.icu. */
+export async function icuPushWorkouts(s: IcuSettings, evs: IcuNewEvent[]) {
+  const body = evs.map((e) => ({
+    category: 'WORKOUT', start_date_local: `${e.date}T00:00:00`, name: e.name, type: e.type,
+    description: e.description, moving_time: Math.round(e.durationS), external_id: e.externalId,
+  }));
+  return icu<unknown[]>(s, '/events/bulk?upsert=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
