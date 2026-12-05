@@ -7,6 +7,8 @@ export interface OtherRider {
 
 const COLORS = ['#3ad07a', '#e6c229', '#c86bff', '#ff4f7b', '#2bb3ff'];
 
+export interface Kit { base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron'; helmet?: string }
+
 export class RiderOverlay {
   private ctx: CanvasRenderingContext2D;
   private angle = 0;
@@ -14,7 +16,7 @@ export class RiderOverlay {
   private travelled = 0;
   cadence = 0;
   speedKmh = 0;
-  jersey = '#ff7a1a';
+  kit: Kit = { base: '#ff7a1a', stripe: 'rgba(255,255,255,.3)', pattern: 'band', helmet: '#f7f7f7' };
   drawRoad = true;
   /** position verticale du sol (fraction de la hauteur), remontée quand un bandeau couvre le bas */
   groundFrac = 0.97;
@@ -51,9 +53,9 @@ export class RiderOverlay {
       const k = 15 / (15 + o.gapM);
       const y = horizon + (ground - horizon) * k;
       const lane = (i % 2 ? 1 : -1) * w * (0.17 - 0.05 * k);
-      this.rider(w / 2 + lane, y, base * k, this.angle * 0.97 + i, COLORS[i % COLORS.length], o.name.split(' · ')[0]);
+      this.rider(w / 2 + lane, y, base * k, this.angle * 0.97 + i, { base: COLORS[i % COLORS.length], stripe: 'rgba(255,255,255,.3)', pattern: 'band' }, o.name.split(' · ')[0]);
     });
-    this.rider(w / 2, ground, base, this.angle, this.jersey);
+    this.rider(w / 2, ground, base, this.angle, this.kit);
     const behind = this.others.filter((o) => o.gapM <= 2).length;
     if (behind) {
       ctx.fillStyle = 'rgba(0,0,0,.5)';
@@ -88,7 +90,8 @@ export class RiderOverlay {
   }
 
   /** Cycliste vu de dos. (cx, ground) = point de contact de la roue arrière. */
-  private rider(cx: number, ground: number, s: number, a: number, jersey: string, label?: string) {
+  private rider(cx: number, ground: number, s: number, a: number, kit: Kit, label?: string) {
+    const jersey = kit.base;
     const ctx = this.ctx;
     const sway = Math.sin(a) * 1.6 * s;
     ctx.save();
@@ -147,11 +150,22 @@ export class RiderOverlay {
     ctx.lineTo(24 * s + sway, hipY - 42 * s);
     ctx.quadraticCurveTo(sway, hipY - 52 * s, -24 * s + sway, hipY - 42 * s);
     ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.25)'; // bande
-    ctx.fillRect(-15 * s + sway, hipY - 14 * s, 30 * s, 5 * s);
+    // motif du maillot, découpé dans la forme du dos
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = kit.stripe ?? 'rgba(255,255,255,.25)';
+    const x0 = -26 * s + sway, top = hipY - 54 * s;
+    if (kit.pattern === 'stripes') for (let k = 0; k < 4; k++) ctx.fillRect(x0, top + 8 * s + k * 13 * s, 52 * s, 5 * s);
+    else if (kit.pattern === 'halves') ctx.fillRect(x0, hipY - 22 * s, 52 * s, 26 * s);
+    else if (kit.pattern === 'chevron') {
+      ctx.beginPath();
+      ctx.moveTo(x0, hipY - 40 * s); ctx.lineTo(sway, hipY - 22 * s); ctx.lineTo(26 * s + sway, hipY - 40 * s);
+      ctx.lineTo(26 * s + sway, hipY - 30 * s); ctx.lineTo(sway, hipY - 12 * s); ctx.lineTo(x0, hipY - 30 * s); ctx.fill();
+    } else ctx.fillRect(x0, hipY - 14 * s, 52 * s, 5 * s);
+    ctx.restore();
 
     // casque
-    ctx.fillStyle = '#f7f7f7';
+    ctx.fillStyle = kit.helmet ?? '#f7f7f7';
     ctx.beginPath(); ctx.ellipse(sway, hipY - 54 * s, 12 * s, 10 * s, 0, 0, 2 * Math.PI); ctx.fill();
     ctx.fillStyle = jersey;
     ctx.fillRect(-2 * s + sway, hipY - 64 * s, 4 * s, 18 * s);

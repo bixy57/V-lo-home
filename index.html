@@ -62,6 +62,8 @@
           </div>
         </div>
 
+        <div id="seg-live" class="seg-live hidden"></div>
+        <div id="toast" class="toast hidden"></div>
         <div id="draft-badge" class="draft-badge hidden">🌀 Dans la roue <b id="draft-pct">−0 %</b></div>
         <button id="pu-btn" class="pu-btn hidden"><span id="pu-icon">🎁</span><small id="pu-label">Bonus</small></button>
         <div id="gear-widget" class="gear-widget hidden">
@@ -157,6 +159,10 @@
         <button id="ride-route" class="big">▶ Rouler ce parcours</button>
       </div>
       <div class="panel">
+        <h3>Segments chronométrés</h3>
+        <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
+      </div>
+      <div class="panel">
         <h3>Rouler à plusieurs</h3>
         <label>Pseudo <input id="mp-name" type="text" maxlength="20" /></label>
         <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
@@ -224,9 +230,34 @@
           <label>FC repos<span><input id="p-hrrest" type="number" min="30" max="100" step="1" placeholder="—" /> bpm</span></label>
         </div>
         <div id="p-summary" class="verdict"></div>
+        <div class="progress-block">
+          <div class="lvl-row"><b>Niveau <span id="lvl">1</span></b><span id="xp-text" class="hint"></span></div>
+          <div class="xpbar"><span id="xpbar"></span></div>
+          <h3>Équipement</h3>
+          <div id="kit-jerseys" class="kit-grid"></div>
+          <div id="kit-helmets" class="kit-grid"></div>
+          <h3>Badges <span id="badge-count" class="hint"></span></h3>
+          <div id="badges" class="badges"></div>
+        </div>
         <p class="hint">Le poids et la taille servent à calculer ta vitesse virtuelle en côte et à plat, la FTP à tes zones et à tes séances.
           Tout reste sur ce téléphone.</p>
         <button id="close-profile" class="big">Enregistrer</button>
+      </div>
+    </div>
+
+    <div id="summary-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Bravo !</h2>
+        <div id="sum-body"></div>
+        <button id="close-summary" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="board-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 id="board-title" class="sheet-title">Classement</h2>
+        <ol id="board" class="board"></ol>
+        <button id="close-board" class="big">Fermer</button>
       </div>
     </div>
 

@@ -5,6 +5,9 @@ import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS } from './progress';
+import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
+import { submitEffort, fetchBoard } from './leaderboard';
 import { GEARS, NEUTRAL_GEAR, gearGradeOffset, gearDevelopment, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
@@ -311,7 +314,7 @@ function renderGear() {
   if (!bars.childElementCount) for (let i = 0; i < GEARS; i++) { const s = document.createElement('span'); s.style.height = `${30 + (i / GEARS) * 70}%`; bars.append(s); }
   [...bars.children].forEach((el, i) => { el.classList.toggle('on', i < gear - 1); el.classList.toggle('cur', i === gear - 1); });
 }
-$('pu-btn').onclick = () => { if (powerUps.use()) { lastSent = ''; applyResistance(); renderPowerUp(); } };
+$('pu-btn').onclick = () => { if (powerUps.use()) { puUsed++; lastSent = ''; applyResistance(); renderPowerUp(); } };
 function renderPowerUp() {
   const b = $('pu-btn');
   const id = powerUps.active ?? powerUps.held;
@@ -327,6 +330,124 @@ function renderDraft() {
   $('draft-badge').classList.toggle('hidden', mode !== 'route' || eff < 0.02);
   $('draft-pct').textContent = `−${Math.round(eff * 100)} %`;
 }
+
+// ---- Segments ----
+let segTracker: SegmentTracker | null = null;
+let segPower = { sum: 0, n: 0 };
+let draftS = 0;
+let puUsed = 0;
+let toastTimer = 0;
+function toast(html: string, pr = false) {
+  const t = $('toast');
+  t.innerHTML = html;
+  t.className = `toast${pr ? ' pr' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.add('hidden'), 5000);
+}
+function setupSegments() {
+  if (!route) return;
+  segTracker = new SegmentTracker(detectSegments(route), routeKey(route));
+  renderSegList();
+}
+function renderSegList() {
+  const ul = $('seg-list');
+  ul.innerHTML = '';
+  if (!segTracker || !segTracker.segs.length) { ul.innerHTML = '<li class="hint">Aucun segment détecté sur ce parcours.</li>'; return; }
+  for (const sg of segTracker.segs) {
+    const li = document.createElement('li');
+    const pr = getPR(segTracker.rk, sg.id);
+    const name = document.createElement('span');
+    name.textContent = `${sg.kind === 'climb' ? '⛰️' : '⚡'} ${sg.name} · km ${(sg.startM / 1000).toFixed(1)}${pr ? ` · record ${fmtTime(pr)}` : ''}`;
+    const b = document.createElement('button');
+    b.textContent = 'Classement';
+    b.onclick = () => openBoard(sg.id, sg.name);
+    li.append(name, b);
+    ul.append(li);
+  }
+}
+async function openBoard(segId: string, title: string) {
+  if (!segTracker) return;
+  $('board-title').textContent = title;
+  const ol = $('board');
+  ol.innerHTML = '<li><span>Chargement…</span></li>';
+  $('board-sheet').classList.remove('hidden');
+  try {
+    const rows = await fetchBoard(segTracker.rk, segId);
+    ol.innerHTML = rows.length ? '' : '<li><span>Personne n’a encore de temps ici. À toi !</span></li>';
+    for (const r of rows) {
+      const li = document.createElement('li');
+      if (r.me) li.className = 'me';
+      const n = document.createElement('span'); n.textContent = r.name;
+      const t = document.createElement('b'); t.textContent = `${fmtTime(r.time)}${r.watts ? ` · ${r.watts} W` : ''}`;
+      li.append(n, t);
+      ol.append(li);
+    }
+  } catch (e) { ol.innerHTML = `<li><span>Classement indisponible (${(e as Error).message})</span></li>`; }
+}
+$('close-board').onclick = () => $('board-sheet').classList.add('hidden');
+function tickSegments() {
+  if (!segTracker) return;
+  if (segTracker.current) { segPower.sum += live.powerW ?? 0; segPower.n++; }
+  const res = segTracker.update(routeD, elapsed);
+  if (res) {
+    const watts = segPower.n ? segPower.sum / segPower.n : 0;
+    segPower = { sum: 0, n: 0 };
+    const delta = res.pr ? res.time - res.pr : 0;
+    toast(res.isPR
+      ? `🥇 ${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
+      : `🏁 ${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
+    submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
+    renderSegList();
+  }
+  const el = $('seg-live');
+  const cur = segTracker.current;
+  el.classList.toggle('hidden', !cur || mode !== 'route');
+  if (cur) {
+    const t = elapsed - cur.startT;
+    const pr = getPR(segTracker.rk, cur.seg.id);
+    el.innerHTML = `${cur.seg.kind === 'climb' ? '⛰️' : '⚡'} <b>${cur.seg.name.split(' · ')[0]}</b> · ${fmtTime(t)} · reste ${Math.max(0, Math.round(cur.seg.endM - routeD))} m${pr ? ` · record ${fmtTime(pr)}` : ''}`;
+  }
+}
+
+// ---- Progression ----
+function applyKit() {
+  const p = loadProgress();
+  const j = JERSEYS.find((x) => x.id === p.jersey) ?? JERSEYS[0];
+  const h = HELMETS.find((x) => x.id === p.helmet) ?? HELMETS[0];
+  scenery.overlay.kit = { base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color };
+}
+function renderProgress() {
+  const p = loadProgress();
+  const lv = levelOf(p.xp);
+  $('lvl').textContent = String(lv.level);
+  $('xp-text').textContent = `${lv.cur} / ${lv.next} XP · ${Math.round(p.totalKm)} km au total`;
+  $('xpbar').style.width = `${Math.round((lv.cur / lv.next) * 100)}%`;
+  const kits = (el: HTMLElement, items: { id: string; name: string; level: number }[], sel: string, color: (id: string) => string, key: 'jersey' | 'helmet') => {
+    el.innerHTML = '';
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.className = `kit${it.id === sel ? ' sel' : ''}`;
+      b.disabled = it.level > lv.level;
+      b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${it.level > lv.level ? `🔒 niv. ${it.level}` : it.name}`;
+      b.onclick = () => { const q = loadProgress(); q[key] = it.id; saveProgress(q); applyKit(); renderProgress(); };
+      el.append(b);
+    }
+  };
+  kits($('kit-jerseys'), JERSEYS, p.jersey, (id) => { const j = JERSEYS.find((x) => x.id === id)!; return `linear-gradient(180deg, ${j.base} 55%, ${j.stripe} 55%)`; }, 'jersey');
+  kits($('kit-helmets'), HELMETS, p.helmet, (id) => HELMETS.find((x) => x.id === id)!.color, 'helmet');
+  const bd = $('badges');
+  bd.innerHTML = '';
+  for (const b of BADGES) {
+    const d = document.createElement('div');
+    d.className = `badge${p.badges.includes(b.id) ? ' on' : ''}`;
+    d.title = b.desc;
+    d.innerHTML = `<span>${b.icon}</span>${b.name}`;
+    bd.append(d);
+  }
+  $('badge-count').textContent = `${p.badges.length}/${BADGES.length}`;
+}
+$('close-summary').onclick = () => $('summary-sheet').classList.add('hidden');
+void xpForLevel;
 
 let lastSent = '';
 function applyResistance() {
@@ -416,6 +537,9 @@ $('btn-start').onclick = async () => {
     energyKj = 0;
     powerUps.reset();
     resetBots();
+    draftS = 0;
+    puUsed = 0;
+    setupSegments();
   }
   running = !running;
   $('btn-start').textContent = running ? '❚❚ Pause' : '▶ Reprendre';
@@ -438,7 +562,25 @@ $('btn-stop').onclick = async () => {
       samples,
     });
   }
-  if (planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8) {
+  const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
+  if (elapsed >= 60) {
+    let climb = 0;
+    for (let i = 1; i < samples.length; i++) climb += Math.max(0, (samples[i].ele ?? 0) - (samples[i - 1].ele ?? 0));
+    const rw = awardRide({
+      durationS: elapsed, distanceM: distance, kj: energyKj, climbM: climb, draftS, powerUpsUsed: puUsed,
+      segmentPRs: segTracker?.prs ?? 0, segmentsDone: segTracker?.done ?? 0,
+      ftpTest: mode === 'ftp' && !!ftpTest?.result, planSession: planDone, route: mode === 'route',
+    });
+    const lv = levelOf(loadProgress().xp);
+    $('sum-body').innerHTML = `<div class="sum-xp">+${rw.xp} XP</div>
+      <p class="sum-line">${rw.levelAfter > rw.levelBefore ? `🎉 <b>Niveau ${rw.levelAfter} atteint !</b>` : `Niveau ${lv.level} · encore ${lv.next - lv.cur} XP pour le suivant`}</p>
+      <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1)} km · ${Math.round(energyKj)} kJ${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
+      ${rw.newBadges.length ? `<div class="sum-badges">${rw.newBadges.map((b) => `<div class="badge on"><span>${b.icon}</span>${b.name}</div>`).join('')}</div>` : ''}
+      ${rw.unlocked.length ? `<p class="sum-line">🔓 Débloqué : ${rw.unlocked.join(', ')} (dans ton profil)</p>` : ''}`;
+    $('summary-sheet').classList.remove('hidden');
+    renderProgress();
+  }
+  if (planDone && planSessionKey) {
     const prog = loadPlanProgress();
     if (prog && !prog.done.includes(planSessionKey)) { prog.done.push(planSessionKey); savePlanProgress(prog); }
     planSessionKey = null;
@@ -478,6 +620,8 @@ setInterval(() => {
       routeD = Math.min(route.lengthM, routeD + virtSpeed * 0.25);
     }
     powerUps.onDistance(routeD);
+    if (draft + powerUps.extraDraft > 0.05) draftS++;
+    tickSegments();
     renderPowerUp();
     renderDraft();
     distance = routeD;
@@ -663,7 +807,7 @@ function profileSummary() {
     FC max ${profile.hrMax ? '' : 'estimée '}${hm} bpm · zones FC : Z2 ${Math.round(hm * 0.6)}–${Math.round(hm * 0.7)}, seuil ≈ ${Math.round(hm * 0.88)} bpm`;
 }
 Object.values(P).forEach((el) => (el.onchange = readProfileForm));
-$('open-profile').onclick = () => { fillProfileForm(); $('profile-sheet').classList.remove('hidden'); };
+$('open-profile').onclick = () => { fillProfileForm(); renderProgress(); $('profile-sheet').classList.remove('hidden'); };
 $('close-profile').onclick = () => { readProfileForm(); $('profile-sheet').classList.add('hidden'); updateVerdict(); };
 $('profile-sheet').onclick = (e) => { if (e.target === $('profile-sheet')) $('profile-sheet').classList.add('hidden'); };
 const diffInput = $<HTMLInputElement>('difficulty');
@@ -680,6 +824,7 @@ async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
     routeD = 0;
     virtSpeed = 0;
     resetBots();
+    setupSegments();
     $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
     $('route-summary').textContent = $('route-info').textContent;
     await scenery.setRoute(route, keyInput.value.trim());
@@ -969,6 +1114,7 @@ function renderPlan() {
 }
 renderPlan();
 
+applyKit();
 drawWorkout();
 render();
 renderHistory();
