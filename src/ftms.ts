@@ -180,24 +180,54 @@ export class HeartRateStrap {
 }
 
 /** Faux home trainer pour tester l'interface sans matériel. */
+/**
+ * Mode simulation : remplace le home trainer pour tester l'appli sans pédaler.
+ * - « auto » : le pilote roule à un pourcentage de la FTP (un peu plus fort en montée, roue libre en descente) ;
+ * - « manuel » : puissance et cadence réglées au curseur.
+ * Comme un vrai home trainer en ERG, une puissance cible imposée (ERG, séance) est respectée.
+ */
 export class SimulatedTrainer {
-  name = 'Simulateur';
+  name = 'Simulation';
   connected = false;
-  private target = 150;
+  simMode: 'auto' | 'manual' = (localStorage.getItem('simMode') as 'auto' | 'manual') || 'auto';
+  autoPct = Number(localStorage.getItem('simPct') ?? 75);
+  manualPower = Number(localStorage.getItem('simPower') ?? 180);
+  manualCadence = Number(localStorage.getItem('simCadence') ?? 88);
+  private ergTarget?: number;
+  private grade = 0;
+  private hr = 85;
   private timer?: number;
   private dist = 0;
-  constructor(private onData: DataListener) {}
+  constructor(private onData: DataListener, private ftp: () => number = () => 200) {}
+  save() {
+    localStorage.setItem('simMode', this.simMode);
+    localStorage.setItem('simPct', String(this.autoPct));
+    localStorage.setItem('simPower', String(this.manualPower));
+    localStorage.setItem('simCadence', String(this.manualCadence));
+  }
+  /** Puissance que le pilote produirait maintenant. */
+  wanted() {
+    if (this.ergTarget !== undefined) return this.ergTarget;
+    if (this.simMode === 'manual') return this.manualPower;
+    const g = this.grade;
+    return (this.autoPct / 100) * this.ftp() * (g > 3 ? 1.08 : g < -3 ? 0.35 : g < -1 ? 0.75 : 1);
+  }
   async connect() {
     this.connected = true;
     this.timer = window.setInterval(() => {
-      const power = this.target + (Math.random() - 0.5) * 20;
-      const speed = 10 + Math.cbrt(power) * 3.2;
+      const want = this.wanted();
+      const power = Math.max(0, want + (want > 0 ? (Math.random() - 0.5) * Math.min(16, want * 0.08) : 0));
+      const cadence = this.simMode === 'manual' ? this.manualCadence
+        : power < 20 ? 0 : (this.grade > 6 ? 74 : this.grade > 3 ? 81 : 89) + Math.round(Math.random() * 4);
+      const speed = power < 5 ? 0 : 10 + Math.cbrt(power) * 3.2;
       this.dist += speed / 3.6;
-      this.onData({ powerW: Math.round(power), cadenceRpm: 85 + Math.round(Math.random() * 6), speedKmh: speed, distanceM: Math.round(this.dist) });
+      const hrTarget = Math.min(188, 92 + 88 * (power / Math.max(100, this.ftp())));
+      this.hr += (hrTarget - this.hr) * 0.06;
+      this.onData({ powerW: Math.round(power), cadenceRpm: Math.round(cadence), speedKmh: speed, distanceM: Math.round(this.dist), heartRate: Math.round(this.hr) });
     }, 1000);
   }
   disconnect() { clearInterval(this.timer); this.connected = false; }
-  async setTargetPower(w: number) { this.target = w; }
+  async setTargetPower(w: number) { this.ergTarget = w; }
   spinDownSupported = true;
   async calibrate(onEvent: (e: CalibrationEvent) => void) {
     setTimeout(() => onEvent({ kind: 'speedUp', lowKmh: 32, highKmh: 36 }), 500);
@@ -205,5 +235,5 @@ export class SimulatedTrainer {
     setTimeout(() => onEvent({ kind: 'success' }), 9000);
   }
   async cancelCalibration() {}
-  async setSimulation(grade: number) { this.target = 150 + grade * 25; }
+  async setSimulation(grade: number) { this.ergTarget = undefined; this.grade = grade; }
 }

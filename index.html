@@ -138,6 +138,22 @@
         </div>
       </section>
 
+      <section id="sim-cta" class="sim-cta">
+        <button id="sim-start" class="sim-big">🧪 Mode simulation <small>tester l'appli sans vélo</small></button>
+      </section>
+      <section id="sim-bar" class="sim-bar hidden">
+        <div class="sim-head">
+          <b>🧪 Simulation</b>
+          <div class="sim-toggle"><button data-sm="auto">Pilote auto</button><button data-sm="manual">Manuel</button></div>
+          <button id="sim-off" class="sim-off">✕</button>
+        </div>
+        <div id="sim-auto" class="sim-row"><span>Effort</span><input type="range" id="sim-pct" min="40" max="150" step="5" /><b id="sim-pct-v">--</b></div>
+        <div id="sim-manual" class="hidden">
+          <div class="sim-row"><span>Puissance</span><input type="range" id="sim-power" min="0" max="600" step="5" /><b id="sim-power-v">--</b></div>
+          <div class="sim-row"><span>Cadence</span><input type="range" id="sim-cad" min="40" max="120" step="1" /><b id="sim-cad-v">--</b></div>
+        </div>
+        <p id="sim-note" class="sim-note hidden">En ERG et en séance, la puissance suit la cible, comme un vrai home trainer.</p>
+      </section>
       <section class="controls">
         <button id="btn-start" class="big">▶ Démarrer</button>
         <button id="btn-stop" class="big ghost" disabled>■ Terminer</button>
@@ -327,10 +343,10 @@
           <span class="tile-sub">Ceinture ou montre en Bluetooth</span>
           <span id="tile-hr" class="tile-state">Rechercher</span>
         </button>
-        <button id="btn-sim" class="tile ghosttile">
-          <span class="tile-title">Simulateur</span>
+        <button id="btn-sim" class="tile simtile">
+          <span class="tile-title">Mode simulation</span>
           <span class="tile-icon">🧪</span>
-          <span class="tile-sub">Tester l'appli sans pédaler</span>
+          <span class="tile-sub">Tester l'appli sans vélo : pilote automatique ou puissance au curseur</span>
           <span class="tile-state">Lancer</span>
         </button>
         <button id="btn-calib" class="tile ghosttile" disabled>

@@ -63,12 +63,15 @@ function setStatus() {
   if (hrStrap?.connected) parts.push(`✓ ${hrStrap.name}`);
   $('status').textContent = parts.length ? parts.join(' · ') : 'Non connecté';
   const t = !!trainer?.connected, h = !!hrStrap?.connected || live.heartRate !== undefined && t;
-  $('chip-trainer').textContent = `HT : ${t ? 'on' : 'off'}`;
+  $('chip-trainer').textContent = `HT : ${trainer instanceof SimulatedTrainer && t ? 'sim' : t ? 'on' : 'off'}`;
   $('chip-trainer').classList.toggle('on', t);
   $('chip-hr').textContent = `FC : ${hrStrap?.connected ? 'on' : 'off'}`;
   $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
-  $('btn-trainer').classList.toggle('connected', t);
-  $('tile-trainer').textContent = t ? `Connecté · ${trainer!.name}` : 'Rechercher';
+  const realT = t && !(trainer instanceof SimulatedTrainer);
+  $('btn-trainer').classList.toggle('connected', realT);
+  $('btn-sim').classList.toggle('connected', t && !realT);
+  $('btn-sim').querySelector('.tile-state')!.textContent = t && !realT ? 'Active' : 'Lancer';
+  $('tile-trainer').textContent = realT ? `Connecté · ${trainer!.name}` : 'Rechercher';
   $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
   $('tile-hr').textContent = hrStrap?.connected ? `Connecté · ${hrStrap.name}` : 'Rechercher';
   $<HTMLButtonElement>('btn-calib').disabled = !t;
@@ -160,14 +163,73 @@ $('btn-hr').onclick = async () => {
   }
 };
 
-$('btn-sim').onclick = async () => {
+// ---- Mode simulation ----
+async function startSimulation() {
   trainer?.disconnect?.();
-  const s = new SimulatedTrainer(onData);
+  const s = new SimulatedTrainer(onData, () => ftp);
   await s.connect();
   trainer = s;
+  lastSent = '';
   setStatus();
   applyResistance();
+  renderSim();
+}
+$('btn-sim').onclick = async () => {
+  if (trainer instanceof SimulatedTrainer) { $('devices').classList.add('hidden'); return; }
+  await startSimulation();
+  $('devices').classList.add('hidden');
+  showPage('ride');
 };
+$('sim-start').onclick = () => startSimulation();
+$('sim-off').onclick = () => {
+  if (running) { toast('Mets d’abord ta sortie en pause ou termine-la.'); return; }
+  trainer?.disconnect?.();
+  trainer = undefined;
+  Object.assign(live, { powerW: undefined, cadenceRpm: undefined, speedKmh: undefined, heartRate: hrStrap?.connected ? live.heartRate : undefined });
+  setStatus(); render(); renderSim();
+};
+document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) => {
+  b.onclick = () => {
+    if (!(trainer instanceof SimulatedTrainer)) return;
+    trainer.simMode = b.dataset.sm as 'auto' | 'manual';
+    trainer.save(); renderSim();
+  };
+});
+const simInputs: [string, (s: SimulatedTrainer, v: number) => void][] = [
+  ['sim-pct', (s, v) => { s.autoPct = v; }],
+  ['sim-power', (s, v) => { s.manualPower = v; }],
+  ['sim-cad', (s, v) => { s.manualCadence = v; }],
+];
+for (const [id, set] of simInputs) {
+  $<HTMLInputElement>(id).oninput = (e) => {
+    if (!(trainer instanceof SimulatedTrainer)) return;
+    set(trainer, Number((e.target as HTMLInputElement).value));
+    trainer.save(); renderSim();
+  };
+}
+function renderSim() {
+  const s = trainer instanceof SimulatedTrainer ? trainer : undefined;
+  const real = !!trainer?.connected && !s;
+  $('sim-cta').classList.toggle('hidden', !!trainer?.connected);
+  $('sim-bar').classList.toggle('hidden', !s);
+  document.body.classList.toggle('sim-on', !!s);
+  document.body.classList.toggle('sim-manual', s?.simMode === 'manual');
+  document.body.classList.toggle('no-trainer', !trainer?.connected);
+  void real;
+  if (!s) return;
+  document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) => b.classList.toggle('on', b.dataset.sm === s.simMode));
+  $('sim-auto').classList.toggle('hidden', s.simMode !== 'auto');
+  $('sim-manual').classList.toggle('hidden', s.simMode !== 'manual');
+  $<HTMLInputElement>('sim-pct').value = String(s.autoPct);
+  $<HTMLInputElement>('sim-power').value = String(s.manualPower);
+  $<HTMLInputElement>('sim-cad').value = String(s.manualCadence);
+  $('sim-pct-v').textContent = `${s.autoPct} % · ${Math.round((s.autoPct / 100) * ftp)} W`;
+  $('sim-power-v').textContent = `${s.manualPower} W`;
+  $('sim-cad-v').textContent = `${s.manualCadence} rpm`;
+  $('sim-note').classList.toggle('hidden', currentErgTarget() === undefined);
+}
+setInterval(renderSim, 1500);
+setTimeout(renderSim, 0);
 
 // ---- Résistance ----
 function currentErgTarget(): number | undefined {

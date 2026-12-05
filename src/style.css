@@ -326,3 +326,24 @@ body.with-slope .gear-widget { top: 222px; bottom: auto; }
 .mly-help ol { margin: 6px 0 10px; padding-left: 18px; }
 .mly-help li { margin: 4px 0; }
 .mly-help a { color: var(--accent2); }
+
+/* ---- Mode simulation ---- */
+.sim-cta { margin-top: 8px; }
+.sim-big { width: 100%; padding: 10px; background: rgba(43,179,255,.12); border: 1px dashed var(--accent2); color: var(--accent2); font-size: 1rem; display: flex; justify-content: center; align-items: baseline; gap: 8px; }
+.sim-big small { color: var(--muted); text-transform: none; letter-spacing: 0; }
+.sim-bar { margin-top: 8px; background: var(--card); border: 1px solid var(--accent2); border-radius: 14px; padding: 8px 10px; }
+.sim-head { display: flex; align-items: center; gap: 8px; }
+.sim-head b { color: var(--accent2); font-size: .9rem; white-space: nowrap; }
+.sim-toggle { flex: 1; display: flex; background: var(--card2); border-radius: 9px; padding: 2px; }
+.sim-toggle button { flex: 1; padding: 6px 4px; font-size: .78rem; background: transparent; color: var(--muted); border-radius: 7px; }
+.sim-toggle button.on { background: var(--accent2); color: #041018; }
+.sim-off { padding: 6px 10px; background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.sim-row { display: grid; grid-template-columns: 72px 1fr 92px; align-items: center; gap: 8px; margin-top: 6px; font-size: .82rem; color: var(--muted); }
+.sim-row input { width: 100%; padding: 0; accent-color: var(--accent2); background: none; border: 0; }
+.sim-row b { text-align: right; color: var(--text); font-size: .85rem; }
+.sim-note { margin: 4px 0 0; font-size: .72rem; color: var(--muted); }
+.simtile { background: #0f3550; border: 1px solid var(--accent2); }
+.simtile.connected { background: #0f3550; border-color: var(--accent2); }
+body.sim-on .scene { height: calc(100svh - 330px); }
+body.sim-on.sim-manual .scene { height: calc(100svh - 360px); }
+body.no-trainer .scene { height: calc(100svh - 300px); }
