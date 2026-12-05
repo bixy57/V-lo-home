@@ -415,7 +415,31 @@
     <!-- ============ HISTORIQUE ============ -->
     <main id="page-history" class="page hidden">
       <h2 class="title">Historique</h2>
-      <ul id="history" class="panel"></ul>
+      <div id="hi-ftp" class="hi-ftp hidden"></div>
+      <section class="h-card">
+        <small>Forme · 90 jours</small>
+        <div class="h-kpis"><span><i>Forme</i><b id="hi-ctl">--</b></span><span><i>Fatigue</i><b id="hi-atl">--</b></span><span><i>Fraîcheur</i><b id="hi-tsb">--</b></span></div>
+        <canvas id="hi-pmc" class="hi-chart"></canvas>
+        <div class="legend"><span style="--c:#2bb3ff">Forme (42 j)</span><span style="--c:#e6c229">Fatigue (7 j)</span><span style="--c:#3ad07a">Fraîcheur</span><span style="--c:#ffffff55">TSS du jour</span></div>
+      </section>
+      <section class="h-card">
+        <small>Records de puissance</small>
+        <div id="hi-records" class="hi-records"></div>
+        <canvas id="hi-curve" class="hi-chart"></canvas>
+        <div class="legend"><span style="--c:#ff6a13">90 derniers jours</span><span style="--c:#2bb3ff">Depuis toujours</span></div>
+      </section>
+      <section class="h-card">
+        <small>Volume par semaine (heures)</small>
+        <canvas id="hi-vol" class="hi-chart small"></canvas>
+      </section>
+      <section class="h-card">
+        <small>Temps par zone · 4 semaines</small>
+        <div id="hi-zones" class="hi-zones"></div>
+      </section>
+      <section class="h-card">
+        <small>Sorties</small>
+        <ul id="history"></ul>
+      </section>
     </main>
 
     <nav class="bottomnav">
@@ -460,8 +484,17 @@
       <div class="sheet-body">
         <h2 class="sheet-title">Bravo !</h2>
         <div id="sum-body"></div>
+        <div id="sum-report"></div>
         <button id="sum-fit" class="big ghost hidden">⤓ Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="ride-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <div id="ride-body"></div>
+        <div class="ride-actions"><button id="ride-fit" class="secondary">⇪ Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
+        <button id="close-ride" class="big">Fermer</button>
       </div>
     </div>
 

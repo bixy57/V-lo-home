@@ -19,6 +19,8 @@ import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './f
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
+import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
+import { drawPmc, drawCurve, drawBars, drawRide } from './charts';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
@@ -211,6 +213,7 @@ function showPage(p: Page) {
   currentPage = p;
   document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
   if (p === 'home') renderToday();
+  if (p === 'history') renderHistory();
   document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => b.classList.toggle('active', b.dataset.page === p));
   window.scrollTo(0, 0);
   requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
@@ -975,6 +978,11 @@ $('btn-stop').onclick = async () => {
       <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1)} km · ${Math.round(energyKj)} kJ${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
       ${rw.newBadges.length ? `<div class="sum-badges">${rw.newBadges.map((b) => `<div class="badge on"><span>${b.icon}</span>${b.name}</div>`).join('')}</div>` : ''}
       ${rw.unlocked.length ? `<p class="sum-line">🔓 Débloqué : ${rw.unlocked.join(', ')} (dans ton profil)</p>` : ''}`;
+    $('sum-report').innerHTML = '';
+    if (lastRide) {
+      const r = lastRide;
+      listRides().then((all) => { $('sum-report').innerHTML = rideReport(r, all); drawReports($('sum-report'), r); });
+    }
     $('summary-sheet').classList.remove('hidden');
     renderProgress();
   }
@@ -1295,26 +1303,94 @@ function currentWorkout() { return workout; }
 
 async function renderHistory() {
   const ul = $('history');
-  const rides = (await listRides()).reverse();
-  ul.innerHTML = rides.length ? '' : '<li>Aucune sortie pour l’instant.</li>';
-  for (const r of rides) {
+  const all = await listRides();
+  const rides = [...all].reverse();
+  ul.innerHTML = rides.length ? '' : '<li>Aucune sortie pour l’instant. Ta première sortie remplira la forme, les records et les zones.</li>';
+  for (const r of rides.slice(0, 60)) {
     const li = document.createElement('li');
-    const d = new Date(r.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-    li.innerHTML = `<span>${d} · ${r.name}</span><span>${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1)} km · ${r.avgPower} W</span>`;
-    const del = document.createElement('button');
-    del.textContent = '✕';
-    del.className = 'ghost';
-    del.style.padding = '2px 8px';
-    del.onclick = async () => { if (confirm('Supprimer cette sortie ?')) { await deleteRide(r.id!); renderHistory(); } };
-    const fit = document.createElement('button');
-    fit.textContent = '⇪ Garmin';
-    fit.className = 'secondary';
-    fit.style.padding = '2px 8px';
-    fit.onclick = () => import('./fit').then((m) => m.shareOrDownloadFit(r)).catch((e) => alert(`Export impossible : ${e.message}`));
-    li.append(fit, del);
+    const d = new Date(r.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1)} km · ${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`;
+    li.onclick = () => openRide(r, all);
     ul.append(li);
   }
+  // forme
+  const series = pmc(all, ftp, 90);
+  const last = series[series.length - 1];
+  $('hi-ctl').textContent = String(Math.round(last.ctl));
+  $('hi-atl').textContent = String(Math.round(last.atl));
+  const tsb = Math.round(last.ctl - last.atl);
+  $('hi-tsb').textContent = `${tsb > 0 ? '+' : ''}${tsb}`;
+  // records
+  const c90 = bestCurve(all, 90), cAll = bestCurve(all);
+  const recent = (d?: string) => !!d && Date.now() - new Date(d).getTime() < 14 * 864e5;
+  $('hi-records').innerHTML = RECORD_S.map((sec) => {
+    const p = cAll.find((x) => x.s === sec)!;
+    return `<div class="${recent(p.date) ? 'rec' : ''}"><i>${durLabel(sec)}</i><b>${p.w || '—'}</b><em>${p.w ? `${(p.w / profile.weightKg).toFixed(1)} W/kg` : ''}</em><em>${p.date ? new Date(p.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : ''}</em></div>`;
+  }).join('');
+  // FTP probable
+  const est = ftpFromCurve(c90);
+  const box = $('hi-ftp');
+  box.classList.toggle('hidden', !(est.ftp > ftp * 1.02));
+  if (est.ftp > ftp * 1.02) {
+    box.innerHTML = `<p>📈 <b>Ta FTP a sans doute progressé :</b> environ <b>${est.ftp} W</b> (${est.from}, 90 derniers jours), contre ${ftp} W réglés.</p><button id="hi-ftp-go" class="big">Passer à ${est.ftp} W</button>`;
+    $('hi-ftp-go').onclick = () => { setFtp(est.ftp); profile = { ...profile, ftp: est.ftp }; saveProfile(profile); localStorage.removeItem('ftpTodo'); toast(`FTP mise à jour : ${est.ftp} W`); renderHistory(); };
+  }
+  // zones sur 4 semaines
+  const z = zoneTimes(all.filter((r) => Date.now() - new Date(r.startedAt).getTime() < 28 * 864e5), ftp);
+  const zt = z.reduce((a, b) => a + b, 0) || 1;
+  $('hi-zones').innerHTML = ZONES.map((zz, k) => `<div class="zrow"><span>${zz.name}</span><i><em style="--c:${zz.color};width:${(z[k] / zt) * 100}%"></em></i><span>${fmtMin(z[k] / 60)}</span></div>`).join('');
+  requestAnimationFrame(() => {
+    drawPmc($<HTMLCanvasElement>('hi-pmc'), series);
+    drawCurve($<HTMLCanvasElement>('hi-curve'), [{ pts: cAll, color: '#2bb3ff' }, { pts: c90, color: '#ff6a13' }]);
+    const vol = weeklyVolume(all, 12);
+    drawBars($<HTMLCanvasElement>('hi-vol'), vol.map((v) => Math.round(v.h * 10) / 10), vol.map((v) => `${v.start.getDate()}/${v.start.getMonth() + 1}`), (v) => `${v}`);
+  });
 }
+
+/** Bilan détaillé d'une sortie : chiffres, graphique, zones, records, comparaison. */
+function rideReport(r: Ride, all: Ride[]) {
+  const np = rideNp(r), f = r.ftp || ftp, ifv = np / f, tss = rideTss(r, ftp);
+  const hrs = r.samples.map((x) => x.hr ?? 0).filter((v) => v > 0);
+  const cads = r.samples.map((x) => x.cadence ?? 0).filter((v) => v > 0);
+  let climb = 0;
+  for (let i = 1; i < r.samples.length; i++) climb += Math.max(0, (r.samples[i].ele ?? 0) - (r.samples[i - 1].ele ?? 0));
+  const spd = r.durationS ? (r.distanceM / r.durationS) * 3.6 : 0;
+  const kpi = (l: string, v: string) => `<div><i>${l}</i><b>${v}</b></div>`;
+  const z = zoneTimes([r], ftp), zt = z.reduce((a, b) => a + b, 0) || 1;
+  const recs = newRecords(r, all.filter((x) => x !== r && x.id !== r.id));
+  const prev = all.filter((x) => x.name === r.name && x.startedAt < r.startedAt).pop();
+  const delta = (a: number, b: number, unit: string, better: 'up' | 'down' = 'up', dec = 0) => {
+    const d = a - b;
+    const good = better === 'up' ? d >= 0 : d <= 0;
+    return `<b class="${Math.abs(d) < 10 ** -dec ? '' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(dec)} ${unit}</b>`;
+  };
+  return `<div class="rep-head"><h3>${r.name}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
+    <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1)} km`)}${kpi('Vitesse', `${spd.toFixed(1)} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
+    ${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2))}${kpi('TSS', String(tss))}
+    ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} kJ`)}</div>
+    <canvas class="rep-chart" data-ride="1"></canvas>
+    <div class="legend"><span style="--c:#2b8cff">Puissance (couleur = zone)</span><span style="--c:#ff4d6d">FC</span><span style="--c:#ffffff33">Relief</span></div>
+    <div class="rep-sec">Temps par zone</div>
+    <div class="rep-zones">${ZONES.map((zz, k) => z[k] ? `<div class="zrow"><span>${zz.name}</span><i><em style="--c:${zz.color};width:${(z[k] / zt) * 100}%"></em></i><span>${fmtMin(z[k] / 60)}</span></div>` : '').join('')}</div>
+    <div class="rep-sec">Meilleurs efforts</div>
+    <div class="rep-recs">${recs.filter((x) => x.w > 0).map((x) => `<span class="${x.all ? 'all' : x.d90 ? 'd90' : ''}">${x.all ? '🏆 ' : x.d90 ? '⭐ ' : ''}${durLabel(x.s)} : <b>${x.w} W</b></span>`).join('') || '<span>Sortie trop courte</span>'}</div>
+    ${recs.some((x) => x.all) ? '<p class="hint">🏆 record absolu · ⭐ meilleur depuis 90 jours</p>' : recs.some((x) => x.d90) ? '<p class="hint">⭐ meilleur depuis 90 jours</p>' : ''}
+    ${prev ? `<div class="rep-cmp">Par rapport à la dernière fois (${new Date(prev.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}) : temps ${delta(r.durationS / 60, prev.durationS / 60, 'min', 'down', 1)}, puissance ${delta(r.avgPower, prev.avgPower, 'W')}, vitesse ${delta(spd, prev.durationS ? (prev.distanceM / prev.durationS) * 3.6 : 0, 'km/h', 'up', 1)}</div>` : ''}`;
+}
+function drawReports(root: HTMLElement, r: Ride) {
+  requestAnimationFrame(() => root.querySelectorAll<HTMLCanvasElement>('canvas[data-ride]').forEach((c) => drawRide(c, r, ftp)));
+}
+let openedRide: Ride | null = null;
+function openRide(r: Ride, all: Ride[]) {
+  openedRide = r;
+  $('ride-body').innerHTML = rideReport(r, all);
+  $('ride-sheet').classList.remove('hidden');
+  drawReports($('ride-body'), r);
+}
+$('close-ride').onclick = () => $('ride-sheet').classList.add('hidden');
+$('ride-sheet').onclick = (e) => { if (e.target === $('ride-sheet')) $('ride-sheet').classList.add('hidden'); };
+$('ride-fit').onclick = () => { const r = openedRide; if (r) import('./fit').then((m) => m.shareOrDownloadFit(r)).catch((e) => alert(`Export impossible : ${e.message}`)); };
+$('ride-del').onclick = async () => { const r = openedRide; if (r && confirm('Supprimer cette sortie ?')) { await deleteRide(r.id!); $('ride-sheet').classList.add('hidden'); renderHistory(); } };
 
 // ---- Parcours ----
 // ---- Profil ----
