@@ -2,7 +2,10 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Route, positionAt } from './route';
-import { RiderOverlay } from './avatar';
+import { RiderOverlay, Kit } from './avatar';
+import type { World3D } from './world3d';
+
+export type View = 'auto' | '3d' | 'streetview' | '2d';
 
 let mapsPromise: Promise<void> | undefined;
 
@@ -31,9 +34,80 @@ export class Scenery {
   private myD = 0;
   readonly overlay: RiderOverlay;
 
+  private world?: World3D;
+  private worldRoute?: Route;
+  private key = '';
+  view: View = (localStorage.getItem('view') as View) || 'auto';
+  routeMode = false;
+
   constructor(private sceneEl: HTMLElement, private svEl: HTMLElement, overlayEl: HTMLCanvasElement,
-    private mapEl: HTMLElement, private profileEl: HTMLCanvasElement) {
+    private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
+  }
+
+  setKit(k: Kit) {
+    this.overlay.kit = k;
+    this.world?.setKit({ ...k, stripe: k.stripe?.startsWith('rgba') ? '#ffffff' : k.stripe });
+  }
+
+  /** Cadence et vitesse pour animer le cycliste (2D et 3D). */
+  motion(cadence: number, speedKmh: number) {
+    this.overlay.cadence = cadence;
+    this.overlay.speedKmh = speedKmh;
+    if (this.world) this.world.cadence = cadence;
+  }
+
+  setView(v: View) {
+    this.view = v;
+    localStorage.setItem('view', v);
+    this.applyView();
+  }
+
+  setRouteMode(on: boolean) {
+    this.routeMode = on;
+    this.applyView();
+  }
+
+  /** Vue réellement affichée : hors parcours, toujours la route dessinée. */
+  get effectiveView(): '3d' | 'streetview' | '2d' {
+    if (!this.routeMode || !this.route) return '2d';
+    if (this.view === 'auto') return this.key ? 'streetview' : '3d';
+    if (this.view === 'streetview' && !this.key) return '3d';
+    return this.view;
+  }
+
+  private async applyView() {
+    const v = this.effectiveView;
+    this.svEl.classList.toggle('hidden', v !== 'streetview');
+    this.worldEl.classList.toggle('hidden', v !== '3d');
+    this.overlay.enabled = v !== '3d';
+    this.overlay.drawRoad = v === '2d';
+    if (v !== '3d') this.world?.stop();
+    if (v === 'streetview' && !this.pano) {
+      try {
+        await loadGoogleMaps(this.key);
+        const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
+        this.pano ??= new StreetViewPanorama(this.svEl, {
+          addressControl: false, linksControl: false, panControl: false, zoomControl: false,
+          fullscreenControl: true, motionTracking: false, clickToGo: false, showRoadLabels: false,
+        });
+        this.lastPanoD = -1e9;
+        this.update(this.myD);
+      } catch (e) {
+        this.svEl.textContent = (e as Error).message;
+        this.overlay.drawRoad = true;
+      }
+    }
+    if (v === '3d' && this.route) {
+      if (!this.world) {
+        const { World3D } = await import('./world3d');
+        this.world = new World3D(this.worldEl);
+        this.world.setKit({ ...this.overlay.kit, stripe: this.overlay.kit.stripe?.startsWith('rgba') ? '#ffffff' : this.overlay.kit.stripe });
+      }
+      if (this.worldRoute !== this.route) { this.world.build(this.route); this.worldRoute = this.route; }
+      this.world.d = this.myD;
+      this.world.start();
+    }
   }
 
   async setRoute(route: Route, googleKey: string) {
@@ -56,28 +130,17 @@ export class Scenery {
     this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#2bb3ff', fillOpacity: 1 }).addTo(this.map);
     setTimeout(() => this.map?.invalidateSize(), 50);
 
-    // Street View
-    this.svEl.classList.toggle('hidden', !googleKey);
-    this.overlay.drawRoad = !googleKey;
-    if (googleKey) {
-      try {
-        await loadGoogleMaps(googleKey);
-        const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
-        this.pano ??= new StreetViewPanorama(this.svEl, {
-          addressControl: false, linksControl: false, panControl: false, zoomControl: false,
-          fullscreenControl: true, motionTracking: false, clickToGo: false, showRoadLabels: false,
-        });
-      } catch (e) {
-        this.svEl.textContent = (e as Error).message;
-        this.overlay.drawRoad = true;
-      }
-    }
+    if (googleKey !== this.key) this.pano = undefined;
+    this.key = googleKey;
+    this.myD = 0;
+    await this.applyView();
     this.update(0);
   }
 
   update(d: number) {
     if (!this.route) return;
     this.myD = d;
+    if (this.world) this.world.d = d;
     const p = positionAt(this.route, d);
     this.marker?.setLatLng([p.lat, p.lon]);
     if (this.map && !this.map.getBounds().pad(-0.1).contains([p.lat, p.lon])) this.map.panTo([p.lat, p.lon]);
@@ -115,6 +178,7 @@ export class Scenery {
     }
     for (const [id, m] of this.others) if (!seen.has(id)) { m.remove(); this.others.delete(id); }
     this.otherDs = list;
+    if (this.world) this.world.otherStates = list;
     this.overlay.others = list.map((o) => ({ name: o.name, gapM: o.d - this.myD }));
   }
 

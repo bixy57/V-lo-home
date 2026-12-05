@@ -33,6 +33,7 @@
 
       <section id="scene" class="scene">
         <div id="streetview" class="streetview hidden"></div>
+        <canvas id="world3d" class="world3d hidden"></canvas>
         <canvas id="overlay" class="overlay"></canvas>
 
         <div class="hud">
@@ -172,6 +173,12 @@
       <div class="panel">
         <h3>Réglages</h3>
         <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
+        <label class="col">Vue pendant les parcours <select id="view-select">
+          <option value="auto">Automatique (Street View si clé, sinon 3D)</option>
+          <option value="3d">Monde 3D</option>
+          <option value="streetview">Street View</option>
+          <option value="2d">Route dessinée (économie de batterie)</option>
+        </select></label>
         <label class="col">Clé Google Maps (Street View) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
         <p class="hint">Sans clé, le cycliste roule sur une route dessinée. La clé reste sur ce téléphone.</p>
       </div>

@@ -18,6 +18,8 @@ export class RiderOverlay {
   speedKmh = 0;
   kit: Kit = { base: '#ff7a1a', stripe: 'rgba(255,255,255,.3)', pattern: 'band', helmet: '#f7f7f7' };
   drawRoad = true;
+  /** faux quand le monde 3D s'affiche à la place */
+  enabled = true;
   /** position verticale du sol (fraction de la hauteur), remontée quand un bandeau couvre le bas */
   groundFrac = 0.97;
   others: OtherRider[] = [];
@@ -38,6 +40,7 @@ export class RiderOverlay {
     const w = c.clientWidth * dpr, h = c.clientHeight * dpr;
     if (!w || !h) return;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    if (!this.enabled) { this.ctx.clearRect(0, 0, w, h); return; }
     this.angle += (this.cadence / 60) * 2 * Math.PI * dt;
     this.travelled += (this.speedKmh / 3.6) * dt;
     const ctx = this.ctx;

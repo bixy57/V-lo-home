@@ -42,7 +42,7 @@ let profile = loadProfile();
 let massKg = totalMass(profile);
 let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
-const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'));
+const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
 
 // ---- Appareils ----
 function setStatus() {
@@ -414,7 +414,7 @@ function applyKit() {
   const p = loadProgress();
   const j = JERSEYS.find((x) => x.id === p.jersey) ?? JERSEYS[0];
   const h = HELMETS.find((x) => x.id === p.helmet) ?? HELMETS[0];
-  scenery.overlay.kit = { base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color };
+  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color });
 }
 function renderProgress() {
   const p = loadProgress();
@@ -478,6 +478,7 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
     scenery.overlay.groundFrac = mode === 'ftp' ? 0.72 : mode === 'workout' || mode === 'route' ? 0.8 : 0.97;
+    scenery.setRouteMode(mode === 'route');
     renderGear();
     renderPowerUp();
     renderDraft();
@@ -676,8 +677,7 @@ function render() {
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
-  scenery.overlay.cadence = running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0;
-  scenery.overlay.speedKmh = running ? speed ?? 0 : 0;
+  scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
   if (mode === 'route' && route) {
     const p = positionAt(route, routeD);
@@ -813,6 +813,9 @@ $('profile-sheet').onclick = (e) => { if (e.target === $('profile-sheet')) $('pr
 const diffInput = $<HTMLInputElement>('difficulty');
 diffInput.value = String(difficulty);
 diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
+const viewSelect = $<HTMLSelectElement>('view-select');
+viewSelect.value = scenery.view;
+viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'streetview' | '2d');
 const keyInput = $<HTMLInputElement>('gkey');
 keyInput.value = localStorage.getItem('gkey') ?? '';
 keyInput.onchange = () => { localStorage.setItem('gkey', keyInput.value.trim()); if (route) scenery.setRoute(route, keyInput.value.trim()); };

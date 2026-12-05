@@ -230,3 +230,4 @@ body.with-slope .gear-widget { bottom: 14px; }
 .sum-xp { text-align: center; font-size: 2.4rem; font-weight: 800; color: var(--warn); margin: 6px 0; }
 .sum-line { text-align: center; margin: 6px 0; }
 .sum-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
+.world3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
