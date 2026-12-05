@@ -115,7 +115,8 @@ export interface Outlook {
   raceWeightKg?: number;
 }
 
-export function outlook(input: { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean; weight?: WeightPlan }, l: Level): Outlook {
+export type OutlookInput = { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean; weight?: WeightPlan };
+export function outlook(input: OutlookInput, l: Level, quick = false): Outlook {
   // le poids du jour J change la vitesse en montée et les W/kg
   const at = (w: number): Level => { const kg = weightAt(input.weight, Math.max(0, Math.floor(w) - 1)) ?? l.massKg; return { ...l, massKg: kg, systemKg: l.systemKg - l.massKg + kg }; };
   const weeks = Math.max(0, (new Date(input.raceDate + 'T12:00:00').getTime() - Date.now()) / (7 * 864e5));
@@ -132,6 +133,7 @@ export function outlook(input: { km: number; climbM: number; targetMin: number; 
   const expected = expectedFtp(l, input.peakHours, weeks);
   const chance = chanceAt(weeks);
   let dateOk: Outlook['dateOk'] = null;
+  if (quick) return { weeks, req, expected, chance, dateOk, realisticMin: 0, enduranceGapMin: 0 };
   for (let w = 2; w <= 52; w++) {
     const c = chanceAt(w);
     if (c >= 75) {
@@ -178,3 +180,30 @@ export const fmtMin = (min: number) => {
   const h = Math.floor(min / 60), m = Math.round(min % 60);
   return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`;
 };
+
+// ---------- Volume nécessaire ----------
+/** Chances selon le volume de vélo au pic, et volume minimal pour 75 % de chances. */
+export function volumeForChance(input: OutlookInput, l: Level) {
+  const hours = [...new Set([l.hoursPerWeek, input.peakHours, 4, 6, 8, 10, 12, 14].map((h) => Math.round(h * 2) / 2).filter((h) => h >= 3 && h <= 16))].sort((a, b) => a - b);
+  const table = hours.map((h) => ({ h, chance: outlook({ ...input, peakHours: h }, l, true).chance }));
+  let need: number | null = null;
+  for (let h = 3; h <= 16; h += 0.5) if (outlook({ ...input, peakHours: h }, l, true).chance >= 75) { need = h; break; }
+  return { table, need };
+}
+
+/** Repères de volume au pic pour un triathlon (amateur qui vise de finir bien), par format. */
+export const TRI_VOLUME: Record<string, { swimKm: number; runKm: number; swimRaceKm: number; runRaceKm: number }> = {
+  S: { swimKm: 3, runKm: 20, swimRaceKm: 0.75, runRaceKm: 5 },
+  M: { swimKm: 5, runKm: 30, swimRaceKm: 1.5, runRaceKm: 10 },
+  L_70_3: { swimKm: 7, runKm: 40, swimRaceKm: 1.9, runRaceKm: 21.1 },
+  FULL: { swimKm: 10, runKm: 55, swimRaceKm: 3.8, runRaceKm: 42.2 },
+};
+
+/** « 1:55 » → secondes par 100 m */
+export function parsePace100(v: string) {
+  const m = /^(\d+)[:'h.,](\d{1,2})$/.exec(v.trim());
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  const n = Number(v);
+  return n > 30 ? n : n * 60;
+}
+export const fmtPace100 = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}/100 m`;

@@ -2,7 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
-import { Level, Outlook, outlook, WeightPlan, weightAt } from './goalfit';
+import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, fmtPace100 } from './goalfit';
 
 export interface Format {
   id: string;
@@ -42,6 +42,8 @@ export interface GoalInput {
   level?: Level;
   /** triathlon : course à pied */
   run?: { vmaKmh: number; kmPerWeek: number; sessions: number };
+  /** triathlon : natation (CSS = allure seuil en s/100 m) */
+  swim?: { cssS: number; kmPerWeek: number; sessions: number };
   /** poids actuel et poids visé (saisis dans l'appli) */
   weight?: WeightPlan;
 }
@@ -222,15 +224,46 @@ function runSession(kind: RunKind, id: string, min: number, vma: number, k: numb
   }
 }
 
+// ---- Natation (triathlon) ----
+type SwimKind = 'technique' | 'endurance' | 'css' | 'eaulibre' | 'activation';
+function swimSession(kind: SwimKind, id: string, km: number, css: number, k: number, openWater: boolean): GoalSession {
+  const easy = fmtPace100(css + 10), th = fmtPace100(css), fast = fmtPace100(css - 5);
+  const m = Math.round((km * 10 * (css + 12)) / 60 / 5) * 5; // durée ≈ distance à allure facile + pauses
+  const mk = (name: string, note: string, min = Math.max(20, m)) => ({ id, name: `🏊 ${name}`, sport: 'swim' as const, note, steps: [s('Natation (piscine)', min, 0)] });
+  const dist = `${(km * 1000).toFixed(0)} m`;
+  switch (kind) {
+    case 'technique': return mk(`Technique ${dist}`, `300 m souple, 8 × 50 m éducatifs (rattrapé, poings fermés, 3 temps), 6 × 100 m à ${easy} en soignant la glisse, 200 m calme.`);
+    case 'endurance': return mk(`Endurance ${dist}`, `400 m souple, puis blocs de 400 m à ${easy} (récup 20 s), 200 m calme. Respiration tous les 3 temps.`);
+    case 'css': { const n = 6 + Math.round(k * 6); return mk(`Seuil CSS ${n} × 100 m`, `400 m souple, ${n} × 100 m à ${th} (récup 15 s), 4 × 50 m à ${fast}, 200 m calme. Séance dure.`); }
+    case 'eaulibre': return mk(`${openWater ? 'Eau libre / combinaison' : 'Spécifique course'} ${dist}`, `${openWater ? 'En eau libre si possible, avec la combinaison : ' : ''}départs rapides 4 × 50 m, puis ${dist} quasi continus à ${easy} en levant la tête tous les 6 à 8 mouvements pour s’orienter, nage en file (aspiration).`);
+    case 'activation': return mk('Activation 20 min', `600 à 800 m souples avec 4 × 25 m vite. La veille ou l’avant-veille de la course.`, 20);
+  }
+}
+function swimWeek(phase: string): SwimKind[] {
+  switch (phase) {
+    case 'Fondamentale 1': case 'Fondamentale 2': return ['technique', 'endurance', 'technique'];
+    case 'Fondamentale 3': return ['technique', 'css', 'endurance'];
+    case 'Spécifique 1': return ['css', 'endurance', 'technique'];
+    case 'Spécifique 2': case 'Pré-compétition': return ['css', 'eaulibre', 'technique'];
+    case 'Récupération': return ['technique', 'endurance', 'technique'];
+    case 'Affûtage': return ['css', 'technique', 'technique'];
+    default: return ['activation'];
+  }
+}
+const SWIM_DAYS = [0, 3, 4];
+
 const DAY = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 export const dayName = (d?: number) => (d === undefined ? '' : DAY[d]);
 
-export type GoalSession = Workout & { day?: number; sport?: 'run' | 'race'; note?: string };
+export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race'; note?: string };
 export interface GoalWeek {
   phase: string;
   hours: number;
   /** minutes de course à pied prévues (triathlon) */
   runMin?: number;
+  /** natation : minutes et km prévus */
+  swimMin?: number;
+  swimKm?: number;
   /** poids visé en fin de semaine */
   weightKg?: number;
   startDate: string;
@@ -310,6 +343,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
   monday.setDate(monday.getDate() - dow + (dow >= 4 ? 7 : 0));
 
   let runKm = input.run?.kmPerWeek ?? 0;
+  let swimKm = input.swim?.kmPerWeek ?? 0;
   const weeks: GoalWeek[] = phases.map((phase, wi) => {
     const progress = train > 1 ? Math.min(1, wi / (train - 1)) : 1;
     let ratio = 0.6 + 0.4 * progress;
@@ -331,7 +365,12 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const hardRun = runKinds.some((k) => k === 'seuil' || k === 'vma' || k === 'allure');
     // compatibilité avec la course à pied : au plus 3 séances dures par semaine, vélo et CAP confondus
     const QUALITY: Kind[] = ['tempo', 'sweetspot', 'seuil', 'vo2', 'allure', 'force'];
-    const bikeKinds = kinds.map((k, i) => (tri && hardRun && i >= 2 && QUALITY.includes(k) ? 'endurance' : k));
+    let swimKinds: SwimKind[] = tri && input.swim ? swimWeek(phase).slice(0, phase === 'Course' ? 1 : input.swim.sessions) : [];
+    // au plus 3 séances dures par semaine, toutes disciplines confondues (la sortie longue vélo n'en compte pas)
+    let bikeKinds = kinds.map((k, i) => (tri && hardRun && i >= 2 && QUALITY.includes(k) ? 'endurance' : k)) as Kind[];
+    const hardCount = () => bikeKinds.filter((k, i) => i >= 1 && QUALITY.includes(k)).length + (hardRun ? 1 : 0) + swimKinds.filter((k) => k === 'css').length;
+    for (let i = bikeKinds.length - 1; i >= 2 && hardCount() > 3; i--) if (QUALITY.includes(bikeKinds[i])) bikeKinds = bikeKinds.map((k, j) => (j === i ? 'endurance' : k));
+    if (hardCount() > 3) swimKinds = swimKinds.map((k) => (k === 'css' ? 'endurance' : k));
     const sessions: GoalSession[] = bikeKinds.map((k, i) =>
       ({ ...build(k, `g${wi}-${i}`, Math.round((i === 0 ? firstMin : otherMin) / 5) * 5, feas.racePct, level), day: (tri ? BIKE_DAYS_TRI : BIKE_DAYS)[i] }));
     let runMin = 0;
@@ -358,13 +397,29 @@ export function generatePlan(input: GoalInput): GoalPlan {
         runMin += m;
       }
     }
+    let swimMin = 0, swimKmWeek = 0;
+    if (swimKinds.length) {
+      const sw = input.swim!;
+      const peak = Math.max(sw.kmPerWeek, TRI_VOLUME[f.id]?.swimKm ?? 5);
+      // vers le volume repère du format, +10 %/semaine au plus
+      swimKm = phase === 'Récupération' ? swimKm : wi === 0 ? Math.max(1, sw.kmPerWeek) : Math.min(swimKm * 1.1, peak);
+      const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.5 : 0.7) : phase === 'Course' ? 0.25 : 1;
+      swimKmWeek = Math.round(swimKm * factor * 10) / 10;
+      const per = swimKmWeek / swimKinds.length;
+      swimKinds.forEach((k, i) => {
+        const x = swimSession(k, `g${wi}-s${i}`, Math.max(0.8, Math.round(per * 10) / 10), sw.cssS, level, f.id !== 'S');
+        sessions.push({ ...x, day: SWIM_DAYS[i] });
+        swimMin += totalSteps(x);
+      });
+    }
     if (phase === 'Course') {
       // semaine de course : tout se cale sur le jour J
       const rd = (new Date(input.raceDate + 'T12:00:00').getDay() + 6) % 7;
-      const slots = [rd - 1, rd - 3, rd - 5, rd - 6].map((d) => Math.max(0, d));
+      const slots = [rd - 3, rd - 5, rd - 4, rd - 6].map((d) => Math.max(0, d));
       sessions.forEach((x) => {
         if (/^activation/.test(x.name.toLowerCase()) || x.name.startsWith('Activation')) x.day = Math.max(0, rd - 1);
         else if (x.sport === 'run') x.day = Math.max(0, rd - 2);
+        else if (x.sport === 'swim') x.day = Math.max(0, rd - 3);
         else x.day = slots.shift() ?? 0;
       });
       sessions.push({ id: `g${wi}-race`, name: `🏁 Jour J : ${f.label}`, sport: 'race', note: `Objectif ${fmt(input.targetMin)} sur le vélo. Pars prudemment, ${feas.racePct} % de ta FTP sur le plat${tri ? ', et garde des jambes pour courir' : ''}.`, steps: [s('Course', input.targetMin, 0)], day: rd });
@@ -373,13 +428,13 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const start = new Date(monday);
     start.setDate(monday.getDate() + wi * 7);
     const wk = input.weight && input.weight.targetKg < input.weight.startKg ? weightAt(input.weight, wi + 1, phases.length) : undefined;
-    return { phase, hours, runMin: runMin || undefined, weightKg: wk !== undefined ? Math.round(wk * 10) / 10 : undefined, startDate: start.toISOString().slice(0, 10), sessions };
+    return { phase, hours, runMin: runMin || undefined, swimMin: swimMin || undefined, swimKm: swimKmWeek || undefined, weightKg: wk !== undefined ? Math.round(wk * 10) / 10 : undefined, startDate: start.toISOString().slice(0, 10), sessions };
   });
 
   return {
     id: 'goal',
     name: `${f.label} — objectif ${fmt(input.targetMin)}`,
-    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances vélo/sem.${input.run && f.group === 'Triathlon' ? ` + ${input.run.sessions} CAP` : ''} · pic ${input.peakHours} h de vélo${feas.outlook ? ` · ${feas.outlook.chance} % de chances · FTP visée ${feas.outlook.req.ftp} W (attendue ${feas.outlook.expected.mean} W)` : ''}${feas.outlook?.raceWeightKg !== undefined && input.weight && input.weight.targetKg < input.weight.startKg ? ` · poids ${input.weight.startKg} → ${feas.outlook.raceWeightKg.toFixed(1)} kg (0,5 kg/sem. au plus)` : ''}`,
+    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances vélo/sem.${input.run && f.group === 'Triathlon' ? ` + ${input.run.sessions} CAP` : ''}${input.swim && f.group === 'Triathlon' ? ` + ${input.swim.sessions} natation` : ''} · pic ${input.peakHours} h de vélo${feas.outlook ? ` · ${feas.outlook.chance} % de chances · FTP visée ${feas.outlook.req.ftp} W (attendue ${feas.outlook.expected.mean} W)` : ''}${feas.outlook?.raceWeightKg !== undefined && input.weight && input.weight.targetKg < input.weight.startKg ? ` · poids ${input.weight.startKg} → ${feas.outlook.raceWeightKg.toFixed(1)} kg (0,5 kg/sem. au plus)` : ''}`,
     input,
     feasibility: feas,
     weeks,
@@ -392,3 +447,5 @@ export function loadGoalPlan(): GoalPlan | null {
 export function saveGoalPlan(p: GoalPlan | null) {
   if (p) localStorage.setItem('goalPlan', JSON.stringify(p)); else localStorage.removeItem('goalPlan');
 }
+
+const totalSteps = (w: Workout) => Math.round(w.steps.reduce((t, x) => t + x.durationS, 0) / 60);
