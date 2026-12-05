@@ -402,3 +402,17 @@ body.immersive .scene .banner { right: 110px; }
 /* thème clair (la scène et ses compteurs restent sombres pour la lisibilité) */
 html[data-theme='light'] { --bg: #f2f4f7; --card: #ffffff; --card2: #e7ebf0; --line: #d3d9e1; --text: #17202a; --muted: #5b6878; color-scheme: light; }
 html[data-theme='light'] .scene, html[data-theme='light'] .sheet .tile { --text: #eef2f6; --muted: #aab6c2; color: var(--text); }
+
+.dev-opt { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .85rem; margin: -2px 4px 10px; }
+.dev-opt select { max-width: 60%; }
+.dev-panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; margin: -2px 0 12px; }
+.dev-panel summary { cursor: pointer; font-weight: 600; font-size: .9rem; padding: 4px 0; }
+.dev-panel label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0; font-size: .85rem; }
+.dev-panel label.col { flex-direction: column; align-items: stretch; }
+.dev-panel input[type=number] { width: 70px; }
+.icu-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.icu-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: .85rem; }
+.icu-list button { padding: 6px 10px; font-size: .8rem; }
+.diag { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .82rem; }
+.diag dt { color: var(--muted); } .diag dd { margin: 0; font-variant-numeric: tabular-nums; }
+.diag-log { max-height: 34vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: .72rem; white-space: pre-wrap; }

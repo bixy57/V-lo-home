@@ -366,6 +366,16 @@
       </div>
     </div>
 
+    <div id="diag-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Diagnostic</h2>
+        <div id="diag-body" class="diag"></div>
+        <h3 class="sheet-sub">Journal</h3>
+        <pre id="diag-log" class="diag-log"></pre>
+        <div class="url-row"><button id="diag-copy" class="secondary">Copier le diagnostic</button><button id="diag-close" class="secondary">Fermer</button></div>
+      </div>
+    </div>
+
     <div id="devices" class="sheet hidden">
       <div class="sheet-body">
         <h2 class="sheet-title">Appareils connectés</h2>
@@ -386,6 +396,27 @@
           <span class="tile-icon">❤</span>
           <span class="tile-sub">Ceinture ou montre en Bluetooth</span>
           <span id="tile-hr" class="tile-state">Rechercher</span>
+        </button>
+        <button id="btn-icu" class="tile">
+          <span class="tile-title">Intervals.icu</span>
+          <span class="tile-icon">📅</span>
+          <span class="tile-sub">Séances prévues dans ton calendrier, FTP et envoi des sorties</span>
+          <span id="tile-icu" class="tile-state">Configurer</span>
+        </button>
+        <details id="icu-panel" class="dev-panel">
+          <summary>Intervals.icu</summary>
+          <label>Identifiant athlète <input id="icu-id" type="text" placeholder="i12345" autocomplete="off" /></label>
+          <label>Clé API <input id="icu-key" type="password" placeholder="Réglages › Developer Settings" autocomplete="off" /></label>
+          <div class="url-row"><button id="icu-ftp" class="secondary">Récupérer ma FTP</button><button id="icu-plan" class="secondary">Séances prévues</button></div>
+          <label class="check"><input id="icu-auto" type="checkbox" /> Envoyer chaque sortie terminée sur Intervals.icu</label>
+          <p id="icu-msg" class="hint">Identifiant et clé : sur intervals.icu, Réglages › Developer Settings. Ils restent sur ce téléphone.</p>
+          <ul id="icu-list" class="icu-list"></ul>
+        </details>
+        <button id="btn-diag" class="tile ghosttile">
+          <span class="tile-title">Diagnostic</span>
+          <span class="tile-icon">🛠</span>
+          <span class="tile-sub">État des appareils, données reçues, commandes envoyées au home trainer</span>
+          <span class="tile-state">Ouvrir</span>
         </button>
         <button id="btn-sim" class="tile simtile">
           <span class="tile-title">Mode simulation</span>

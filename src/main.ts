@@ -1,4 +1,5 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
+import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload } from './devices';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
@@ -208,8 +209,9 @@ $('btn-trainer').onclick = async () => {
     return;
   }
   try {
-    const t = new Trainer(onData, () => { setStatus(); });
+    const t = new Trainer(onData, () => { setStatus(); diag('Home trainer : état changé'); });
     await t.connect();
+    diag(`Home trainer connecté : ${t.name}`);
     trainer = t;
     setStatus();
     applyResistance();
@@ -670,7 +672,8 @@ function applyResistance() {
   }
   if (key === lastSent) return;
   lastSent = key;
-  send()?.catch((e: Error) => console.warn('Commande refusée', e));
+  diag(`→ home trainer : ${key.startsWith('p') ? `ERG ${key.slice(1)} W` : key.startsWith('v') ? `pente équivalente (vitesses) ${key.slice(1)} %` : `simulation ${key}`}`);
+  send()?.catch((e: Error) => { console.warn('Commande refusée', e); diag(`✗ commande refusée : ${e.message}`); });
 }
 
 /**
@@ -829,6 +832,12 @@ $('btn-stop').onclick = async () => {
       samples,
     };
     await saveRide(lastRide);
+    if (icuCfg.apiKey && localStorage.getItem('icuAuto') === '1') {
+      const r = lastRide;
+      import('./fit').then((m) => icuUpload(icuCfg, m.rideToFit(r), `${r.name}.fit`))
+        .then(() => { toast('📤 Sortie envoyée sur Intervals.icu'); diag('Sortie envoyée sur Intervals.icu'); })
+        .catch((e: Error) => { toast(`Intervals.icu : envoi impossible (${e.message})`); diag(`✗ Intervals.icu : ${e.message}`); });
+    }
   } else lastRide = undefined;
   $('sum-fit').classList.toggle('hidden', !lastRide);
   const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
@@ -1636,7 +1645,8 @@ function planFor(id: string) {
   const p = PLANS.find((x) => x.id === id);
   return p ? { ...p, meta: p.weeks.map((_, i): WeekMeta => ({ title: `Semaine ${i + 1}` })) } : null;
 }
-const findWorkout = (id: string) => workoutById(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
+const icuWorkouts = new Map<string, Workout>();
+const findWorkout = (id: string) => workoutById(id) ?? icuWorkouts.get(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
 
 const planSelect = $<HTMLSelectElement>('plan-select');
 function fillPlanSelect() {
@@ -1819,3 +1829,87 @@ applyKit();
 drawWorkout();
 render();
 renderHistory();
+
+// ---- Intervals.icu ----
+const icuCfg = loadIcu();
+const icuId = $<HTMLInputElement>('icu-id'), icuKey = $<HTMLInputElement>('icu-key'), icuAuto = $<HTMLInputElement>('icu-auto');
+icuId.value = icuCfg.athleteId; icuKey.value = icuCfg.apiKey; icuAuto.checked = localStorage.getItem('icuAuto') === '1';
+const icuMsg = (t: string) => { $('icu-msg').textContent = t; };
+function renderIcuTile() { $('tile-icu').textContent = icuCfg.apiKey ? `Configuré · ${icuCfg.athleteId || 'athlète'}` : 'Configurer'; }
+renderIcuTile();
+icuId.onchange = icuKey.onchange = () => { icuCfg.athleteId = icuId.value.trim(); icuCfg.apiKey = icuKey.value.trim(); saveIcu(icuCfg); renderIcuTile(); };
+icuAuto.onchange = () => localStorage.setItem('icuAuto', icuAuto.checked ? '1' : '0');
+$('btn-icu').onclick = () => { const d = $<HTMLDetailsElement>('icu-panel'); d.open = !d.open; if (d.open) d.scrollIntoView({ behavior: 'smooth' }); };
+$('icu-ftp').onclick = async () => {
+  if (!icuCfg.apiKey) { icuMsg('Renseigne d’abord ta clé API.'); return; }
+  icuMsg('Lecture de ta FTP…');
+  try {
+    const f = await icuFtp(icuCfg);
+    if (f) { setFtp(f); icuMsg(`FTP Intervals.icu : ${f} W, reprise dans l’appli.`); diag(`FTP Intervals.icu : ${f} W`); }
+    else icuMsg('Aucune FTP vélo trouvée dans tes réglages Intervals.icu.');
+  } catch (e) { icuMsg(`Échec : ${(e as Error).message}. Si le message parle de réseau, Intervals.icu refuse peut-être les appels depuis une page web.`); diag(`✗ Intervals.icu FTP : ${(e as Error).message}`); }
+};
+$('icu-plan').onclick = async () => {
+  if (!icuCfg.apiKey) { icuMsg('Renseigne d’abord ta clé API.'); return; }
+  icuMsg('Lecture de ton calendrier…');
+  const ul = $('icu-list');
+  ul.innerHTML = '';
+  try {
+    const list = await icuPlanned(icuCfg, ftp);
+    icuMsg(list.length ? `${list.length} séance(s) prévue(s) sur 14 jours.` : 'Aucune séance vélo prévue sur les 14 prochains jours.');
+    for (const p of list) {
+      const li = document.createElement('li');
+      const day = new Date(`${p.date}T12:00`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+      li.innerHTML = `<span><b></b><br><small></small></span>`;
+      li.querySelector('b')!.textContent = p.name;
+      li.querySelector('small')!.textContent = `${day} · ${fmtTime(p.durationS)}${p.load ? ` · charge ${p.load}` : ''}`;
+      const btn = document.createElement('button');
+      btn.className = 'secondary';
+      btn.textContent = p.steps.length ? 'Rouler' : 'Sans blocs';
+      btn.disabled = !p.steps.length;
+      btn.onclick = () => {
+        const w: Workout = { id: `icu-${p.id}`, name: `📅 ${p.name}`, steps: p.steps };
+        icuWorkouts.set(w.id, w);
+        startPlanSession('', w.id);
+        planSessionKey = null;
+        $('devices').classList.add('hidden');
+      };
+      li.append(btn);
+      ul.append(li);
+    }
+  } catch (e) { icuMsg(`Échec : ${(e as Error).message}.`); diag(`✗ Intervals.icu calendrier : ${(e as Error).message}`); }
+};
+
+// ---- Diagnostic ----
+function renderDiag() {
+  const row = (k: string, v: string) => `<dt>${k}</dt><dd>${v}</dd>`;
+  const b = (x?: number, u = '') => (x === undefined ? '—' : `${Math.round(x * 10) / 10}${u}`);
+  const env = envNow();
+  $('diag-body').innerHTML = `<dl class="diag">${[
+    row('Bluetooth web', 'bluetooth' in navigator ? '✓ disponible' : '✗ indisponible (ouvre dans Chrome)'),
+    row('Home trainer', trainer?.connected ? (isSim() ? '✓ mode simulation' : `✓ ${trainer.name}`) : 'non connecté'),
+    row('Capteur de puissance', powerMeter?.connected ? `✓ ${powerMeter.name}` : 'non connecté'),
+    row('Cardio', hrStrap?.connected ? `✓ ${hrStrap.name}` : live.heartRate ? 'via le home trainer' : 'non connecté'),
+    row('Puissance reçue', `${b(live.powerW, ' W')} (moy. 3 s ${b(power3(), ' W')})`),
+    row('Cadence reçue', b(live.cadenceRpm, ' tr/min')),
+    row('Vitesse roue HT', b(live.speedKmh, ' km/h')),
+    row('Vitesse virtuelle', b(virtSpeed * 3.6, ' km/h')),
+    row('FC', b(live.heartRate, ' bpm')),
+    row('Mode', `${mode} · home trainer ${trainerMode}${gearUsed() ? ` · braquet ${gearLabel(gear)}` : ''}`),
+    row('Dernière commande', lastSent || '—'),
+    row('Physique', `masse ${massKg} kg · CdA ${lastCda.toFixed(3)} · Crr ${env.crr} · air ${env.rho.toFixed(3)} · vent ${windNow.head.toFixed(0)} km/h de face`),
+    row('Écran', `${innerWidth}×${innerHeight} · ×${devicePixelRatio}`),
+    row('Navigateur', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90)),
+  ].join('')}</dl>`;
+  $('diag-log').textContent = diagLog.slice(-60).reverse().map((l) => `${new Date(l.t).toLocaleTimeString('fr-FR')}  ${l.msg}`).join('\n') || 'Rien pour l’instant.';
+}
+let diagTimer = 0;
+$('btn-diag').onclick = () => { $('devices').classList.add('hidden'); $('diag-sheet').classList.remove('hidden'); renderDiag(); diagTimer = window.setInterval(renderDiag, 1000); };
+$('diag-close').onclick = () => { $('diag-sheet').classList.add('hidden'); clearInterval(diagTimer); };
+$('diag-copy').onclick = async () => {
+  const txt = `${$('diag-body').innerText}\n\n${$('diag-log').textContent}`;
+  try { await navigator.clipboard.writeText(txt); toast('Diagnostic copié : colle-le dans la discussion'); } catch { toast('Copie impossible'); }
+};
+window.addEventListener('error', (e) => diag(`✗ erreur : ${e.message}`));
+window.addEventListener('unhandledrejection', (e) => diag(`✗ ${String(e.reason?.message ?? e.reason)}`));
+diag('Appli démarrée');
