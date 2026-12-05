@@ -10,7 +10,8 @@ interface Sample { x: number; y: number; z: number; d: number; dirX: number; dir
 
 const STEP = 8; // m entre deux points de la route 3D
 const ROAD_W = 6.2;
-const HORIZON = '#cfe3ef';
+const HORIZON = '#d9e8f1';
+const DASH = 13; // m : marquage axial français T1 = trait de 3 m, vide de 10 m
 
 /** Bruit pseudo-aléatoire déterministe et doux (somme de sinus), pour les collines. */
 function hill(a: number, b: number) {
@@ -49,15 +50,19 @@ function speckle(ctx: CanvasRenderingContext2D, w: number, h: number, n: number,
 /** Bitume avec lignes de rive continues et axe discontinu (u : travers, v : long de la route). */
 function roadTexture() {
   return canvasTex(256, 512, (ctx) => {
-    ctx.fillStyle = '#4a4e53'; ctx.fillRect(0, 0, 256, 512);
-    speckle(ctx, 256, 512, 9000, ['#3d4146', '#575c62', '#43474c', '#62676d'], [1, 2.5]);
+    ctx.fillStyle = '#55595e'; ctx.fillRect(0, 0, 256, 512);
+    speckle(ctx, 256, 512, 16000, ['#474b50', '#62676d', '#4d5156', '#6e7378', '#3f4247'], [1, 2.2]);
+    // reprises d'enrobé et taches
+    for (let i = 0; i < 5; i++) { ctx.fillStyle = `rgba(30,32,35,${0.05 + Math.random() * 0.06})`; ctx.fillRect(30 + Math.random() * 180, Math.random() * 512, 20 + Math.random() * 60, 30 + Math.random() * 90); }
+    ctx.strokeStyle = 'rgba(25,25,28,.35)'; ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i++) { ctx.beginPath(); let x = 40 + Math.random() * 170, y = Math.random() * 512; ctx.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 18; y += 8 + Math.random() * 10; ctx.lineTo(x, y); } ctx.stroke(); }
     const g = ctx.createLinearGradient(0, 0, 256, 0);
     g.addColorStop(0.18, 'rgba(0,0,0,0)'); g.addColorStop(0.26, 'rgba(0,0,0,.12)'); g.addColorStop(0.34, 'rgba(0,0,0,0)');
     g.addColorStop(0.66, 'rgba(0,0,0,0)'); g.addColorStop(0.74, 'rgba(0,0,0,.12)'); g.addColorStop(0.82, 'rgba(0,0,0,0)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 512);
     ctx.fillStyle = '#ecebe6';
     ctx.fillRect(8, 0, 6, 512); ctx.fillRect(242, 0, 6, 512);
-    ctx.fillRect(125, 0, 6, 300);
+    ctx.fillRect(125, 0, 6, Math.round((3 / DASH) * 512));
   });
 }
 function grassTexture() {
@@ -78,11 +83,44 @@ function cloudTexture() {
   }, false);
 }
 
+const NEAR_SEGS = 22; // 220 m de détails autour du cycliste
+
+/** Deux plans croisés (touffe vue de tous les côtés). */
+function crossQuads(w: number, h: number) {
+  const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
+  const b = a.clone().rotateY(Math.PI / 2);
+  return mergeGeometries([a, b]);
+}
+function tuftTexture() {
+  const t = canvasTex(256, 192, (ctx) => {
+    for (let i = 0; i < 90; i++) {
+      const x = 20 + Math.random() * 216, h = 50 + Math.random() * 136, lean = (Math.random() - 0.5) * 60;
+      ctx.strokeStyle = ['#5c7f35', '#6f9640', '#4c6d2b', '#87a94f', '#9bb85e', '#b7c27a'][i % 6];
+      ctx.lineWidth = 2 + Math.random() * 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x, 192); ctx.quadraticCurveTo(x + lean * 0.2, 192 - h * 0.6, x + lean, 192 - h); ctx.stroke();
+    }
+  }, false);
+  return t;
+}
+function flowerTexture() {
+  return canvasTex(64, 48, (ctx) => {
+    ctx.strokeStyle = '#5f8a3a'; ctx.lineWidth = 1.5;
+    const cols = ['#f4f1e8', '#f2d34a', '#c98ad6', '#e8534a'];
+    for (let i = 0; i < 7; i++) {
+      const x = 6 + Math.random() * 52, y = 8 + Math.random() * 22;
+      ctx.beginPath(); ctx.moveTo(x, 48); ctx.lineTo(x + (Math.random() - 0.5) * 6, y); ctx.stroke();
+      ctx.fillStyle = cols[Math.floor(Math.random() * cols.length)];
+      ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+  }, false);
+}
+
 function skyDome() {
   const geo = new THREE.SphereGeometry(4000, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color('#2f6fb8') }, mid: { value: new THREE.Color('#7fb3e0') }, bottom: { value: new THREE.Color(HORIZON) }, sun: { value: new THREE.Vector3(-0.45, 0.55, 0.3).normalize() } },
+    uniforms: { top: { value: new THREE.Color('#3f82cc') }, mid: { value: new THREE.Color('#93c3ea') }, bottom: { value: new THREE.Color(HORIZON) }, sun: { value: new THREE.Vector3(-0.45, 0.55, 0.3).normalize() } },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sun; varying vec3 vDir;
       void main(){ float h = vDir.y; vec3 c = mix(bottom, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h));
@@ -149,6 +187,10 @@ export class World3D {
   private loop = false;
   private length = 0;
   private shownD = 0;
+  private pr = 1;
+  private perf = { t: 0, n: 0 };
+  private near?: THREE.InstancedMesh[];
+  private nearKey = NaN;
   d = 0;
   cadence = 0;
   speedMs = 0;
@@ -157,20 +199,22 @@ export class World3D {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    this.pr = Math.min(2, devicePixelRatio);
+    this.renderer.setPixelRatio(this.pr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(HORIZON);
-    this.scene.fog = new THREE.Fog(HORIZON, 180, 1500);
+    this.scene.fog = new THREE.FogExp2(HORIZON, 0.00105); // perspective aérienne : le lointain bleuit
     this.scene.add(skyDome());
-    this.scene.add(new THREE.HemisphereLight('#d6ecff', '#56663a', 1.25));
+    this.scene.add(new THREE.HemisphereLight('#e2f1ff', '#6b7a45', 1.45));
     this.sun = new THREE.DirectionalLight('#fff1d6', 2.6);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.radius = 3;
     const sc = this.sun.shadow.camera;
-    sc.left = -9; sc.right = 9; sc.top = 9; sc.bottom = -9; sc.near = 1; sc.far = 120;
+    sc.left = -14; sc.right = 14; sc.top = 14; sc.bottom = -14; sc.near = 1; sc.far = 120;
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun, this.sun.target);
@@ -259,7 +303,7 @@ export class World3D {
       const nx = -s.dirZ, nz = s.dirX;
       for (const [o, u] of [[-ROAD_W / 2, 0], [0, 0.5], [ROAD_W / 2, 1]] as const) {
         rp.push(s.x + nx * o, s.y + 0.02, s.z + nz * o);
-        ruv.push(u, s.d / 14);
+        ruv.push(u, s.d / DASH);
       }
       if (i > 0) { const a = (i - 1) * 3, b = i * 3; ri.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2); }
     });
@@ -405,6 +449,18 @@ export class World3D {
     };
     if (!loop) { archAt(S[Math.min(2, S.length - 1)], 'DÉPART'); archAt(S[S.length - 1], 'ARRIVÉE'); }
 
+    // ---- Détails proches (touffes d'herbe, fleurs, cailloux) : recyclés autour du cycliste ----
+    this.near?.forEach((m) => { this.scene.remove(m); m.geometry.dispose(); });
+    const grassMat = new THREE.MeshStandardMaterial({ map: tuftTexture(), alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, vertexColors: false });
+    const tuft = new THREE.InstancedMesh(crossQuads(0.7, 0.42), grassMat, NEAR_SEGS * 34);
+    const flowerMat = new THREE.MeshStandardMaterial({ map: flowerTexture(), alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1 });
+    const flowers = new THREE.InstancedMesh(crossQuads(0.45, 0.3), flowerMat, NEAR_SEGS * 6);
+    const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: '#9a958a', roughness: 1, flatShading: true }), NEAR_SEGS * 4);
+    this.near = [tuft, flowers, stones];
+    for (const m of this.near) { m.frustumCulled = false; m.receiveShadow = true; this.scene.add(m); }
+    tuft.castShadow = false;
+    this.nearKey = NaN;
+
     if (!this.me) { this.me = createRider(this.kit); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
@@ -415,6 +471,53 @@ export class World3D {
     if (this.me) { this.scene.remove(this.me.group); this.me.dispose(); }
     this.me = createRider(k);
     this.scene.add(this.me.group);
+  }
+
+  /** Replace les détails proches tous les 10 m : positions déterministes, donc rien ne « saute ». */
+  private updateNear() {
+    if (!this.near) return;
+    const seg0 = Math.floor((this.shownD - 30) / 10);
+    if (seg0 === this.nearKey) return;
+    this.nearKey = seg0;
+    const [tuft, flowers, stones] = this.near;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
+    const tint = new THREE.Color();
+    let nt = 0, nf = 0, ns = 0;
+    for (let j = 0; j < NEAR_SEGS; j++) {
+      const seg = seg0 + j;
+      const n = (k: number, salt: number) => rand(seg * 97.13 + k * 7.31 + salt);
+      const put = (mesh: THREE.InstancedMesh, i: number, k: number, salt: number, oMin: number, oMax: number, size: number) => {
+        const d = seg * 10 + n(k, salt) * 10;
+        const side = n(k, salt + 1) < 0.5 ? -1 : 1;
+        const o = side * (oMin + n(k, salt + 2) ** 1.6 * (oMax - oMin));
+        const p = this.at(d);
+        v.set(p.x - p.dirZ * o, p.y + terrainH(this.wrap(d), o) - 0.02, p.z + p.dirX * o);
+        q.setFromAxisAngle(up, n(k, salt + 3) * 6.28);
+        const s = size * (0.6 + n(k, salt + 4) * 0.9);
+        sc.set(s, s * (0.8 + n(k, salt + 5) * 0.5), s);
+        m4.compose(v, q, sc);
+        mesh.setMatrixAt(i, m4);
+        return n(k, salt + 6);
+      };
+      for (let k = 0; k < 34; k++) {
+        const r = put(tuft, nt, k, 1, ROAD_W / 2 + 0.7, 16, 1);
+        tuft.setColorAt(nt++, tint.setHSL(0.2 + r * 0.08, 0.35 + r * 0.2, 0.62 + r * 0.25));
+      }
+      for (let k = 0; k < 6; k++) put(flowers, nf++, k, 51, ROAD_W / 2 + 1.2, 12, 1);
+      for (let k = 0; k < 4; k++) put(stones, ns++, k, 91, ROAD_W / 2 + 0.25, ROAD_W / 2 + 1.4, 1);
+    }
+    for (const m of this.near) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+
+  /** Résolution adaptative : vise 55–60 images/s sur téléphone en baissant la définition si besoin. */
+  private adapt(dt: number) {
+    this.perf.t += dt; this.perf.n++;
+    if (this.perf.t < 2) return;
+    const fps = this.perf.n / this.perf.t;
+    this.perf = { t: 0, n: 0 };
+    const max = Math.min(2, devicePixelRatio);
+    const next = fps < 42 ? Math.max(0.75, this.pr - 0.25) : fps > 57 && this.pr < max ? Math.min(max, this.pr + 0.25) : this.pr;
+    if (next !== this.pr) { this.pr = next; this.renderer.setPixelRatio(next); }
   }
 
   private wrap(d: number) { return this.loop && this.length ? ((d % this.length) + this.length) % this.length : d; }
@@ -464,6 +567,8 @@ export class World3D {
     if (Math.abs(this.d - this.shownD) > 30) this.shownD = this.d;
     else this.shownD += (this.d - this.shownD) * Math.min(1, dt * 1.5);
     const myLane = 1.2;
+    this.updateNear();
+    this.adapt(dt);
     const p = this.place(this.me, this.shownD, myLane);
     this.me.update(dt, this.cadence, this.speedMs, p.slope * 100);
 

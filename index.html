@@ -40,19 +40,23 @@
         <div class="hud">
           <div class="card stats">
             <div><small>Temps</small><b id="m-time">0:00</b></div>
-            <div><small>Distance</small><b><span id="m-dist">0.00</span> <i>km</i></b></div>
-            <div><small>Vitesse</small><b><span id="m-speed">--</span> <i>km/h</i></b></div>
-            <div><small>Énergie</small><b><span id="m-kcal">0</span> <i>kcal</i></b></div>
+            <div><small>Distance</small><b><span id="m-dist">0.00</span><i>km</i></b></div>
+            <div><small>Vitesse</small><b><span id="m-speed">--</span><i>km/h</i></b></div>
+            <div><small>Moyenne</small><b><span id="m-avgspd">0.0</span><i>km/h</i></b></div>
+            <div><small>Dénivelé +</small><b><span id="m-climb">0</span><i>m</i></b></div>
+            <div><small>TSS</small><b id="m-tss">0</b></div>
+            <div><small>Énergie</small><b><span id="m-kcal">0</span><i>kcal</i></b></div>
+            <div><small>NP</small><b><span id="m-np">--</span><i>W</i></b></div>
           </div>
 
           <div class="card power">
             <div class="zones" id="zones">
-              <span></span><span></span><span></span><span></span><span></span><span></span>
+              <span>Z1</span><span>Z2</span><span>Z3</span><span>Z4</span><span>Z5</span><span>Z6</span>
             </div>
             <div class="power-row">
-              <div class="side"><small>FC</small><b id="m-hr">--</b><i>bpm</i></div>
-              <div class="main"><b id="m-power">--</b><i>W · <span id="m-wkg">--</span> W/kg</i></div>
-              <div class="side"><small>Cadence</small><b id="m-cadence">--</b><i>rpm</i></div>
+              <div class="side"><small>FC · bpm</small><b id="m-hr">--</b><em id="mm-hr">moy – · max –</em></div>
+              <div class="main"><b id="m-power">--</b><i>W · <span id="m-wkg">--</span> W/kg</i><em id="mm-power">moy – · max –</em></div>
+              <div class="side"><small>Cadence · rpm</small><b id="m-cadence">--</b><em id="mm-cad">moy – · max –</em></div>
             </div>
           </div>
 

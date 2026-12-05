@@ -44,6 +44,22 @@ let virtSpeed = 0; // vitesse virtuelle (m/s)
 let profile = loadProfile();
 let massKg = totalMass(profile);
 let energyKj = 0;
+/** Statistiques de la sortie : D+, puissance normalisée (NP), TSS, moyennes et max. */
+const st = { climb: 0, np30: [] as number[], np4: 0, npN: 0, pSum: 0, pMax: 0, pN: 0, hSum: 0, hMax: 0, hN: 0, cSum: 0, cMax: 0, cN: 0, lastEle: NaN };
+function resetStats() { Object.assign(st, { climb: 0, np30: [], np4: 0, npN: 0, pSum: 0, pMax: 0, pN: 0, hSum: 0, hMax: 0, hN: 0, cSum: 0, cMax: 0, cN: 0, lastEle: NaN }); }
+function tickStats(ele: number | undefined, grade: number) {
+  const p = live.powerW ?? 0, h = live.heartRate, c = live.cadenceRpm;
+  st.np30.push(p); if (st.np30.length > 30) st.np30.shift();
+  if (st.np30.length === 30) { const a = st.np30.reduce((x, y) => x + y, 0) / 30; st.np4 += a ** 4; st.npN++; }
+  st.pSum += p; st.pN++; st.pMax = Math.max(st.pMax, p);
+  if (h) { st.hSum += h; st.hN++; st.hMax = Math.max(st.hMax, h); }
+  if (c && c > 0) { st.cSum += c; st.cN++; st.cMax = Math.max(st.cMax, c); }
+  if (ele !== undefined) { if (!Number.isNaN(st.lastEle)) st.climb += Math.max(0, ele - st.lastEle); st.lastEle = ele; }
+  else if (grade > 0) st.climb += (virtSpeed * grade) / 100;
+}
+const npOf = () => (st.npN ? Math.round((st.np4 / st.npN) ** 0.25) : st.pN ? Math.round(st.pSum / st.pN) : 0);
+/** TSS = durée × NP × IF / (FTP × 3600) × 100. */
+const tssOf = () => { const np = npOf(); return Math.round(((elapsed * np * (np / ftp)) / (ftp * 3600)) * 100); };
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 let phys = loadPhys();
 let windCfg = loadWind();
@@ -68,6 +84,8 @@ scenery.onSvGap = (gap, keyProblem) => {
   toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Clé Google refusée : vue 3D. Touche « 📷 Street View ⟳ » pour le détail.' : '📷 Pas de photo ici : vue 3D en attendant');
   renderSvStatus();
 };
+// les widgets se placent juste sous les compteurs, quelle que soit leur hauteur
+new ResizeObserver(([e]) => $('scene').style.setProperty('--hud-h', `${Math.round(e.contentRect.height)}px`)).observe(document.querySelector('.hud')!);
 function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
 setInterval(renderSvStatus, 2000);
 $('sv-status').onclick = () => {
@@ -429,7 +447,8 @@ function resetBots() {
     { id: 'bot-3', name: `Noa · ${(myWkg * 0.85).toFixed(1)} W/kg`, wkg: myWkg * 0.85, d: routeD + 150, v: 9 },
   ];
 }
-const gearUsed = () => mode === 'slope' || mode === 'route' || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined);
+/** Vitesses virtuelles : seulement quand le home trainer simule la route (pas en ERG, où il impose la puissance). */
+const gearUsed = () => ((mode === 'slope' || mode === 'route') && trainerMode === 'sim') || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined);
 /** Dérailleur arrière : +1 = pignon plus petit (plus dur). */
 function shift(delta: number) {
   gear = { ...gear, rear: Math.max(0, Math.min(CASSETTE.length - 1, gear.rear + delta)) };
@@ -730,6 +749,7 @@ $('btn-start').onclick = async () => {
     routeD = 0;
     virtSpeed = 0;
     energyKj = 0;
+    resetStats();
     powerUps.reset();
     resetBots();
     draftS = 0;
@@ -789,6 +809,7 @@ $('btn-stop').onclick = async () => {
 };
 
 let lastCda = 0.32;
+let lastAutoShift = 0;
 /** Pente ressentie actuelle (route, pente simulée ou test FTP libre). */
 function currentGrade() {
   return mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
@@ -817,6 +838,17 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
   if (auto && gearUsed()) {
     // cadence du pilote automatique selon le rapport engagé
     live.cadenceRpm = (live.powerW ?? 0) < 10 ? 0 : Math.min(130, Math.round((virtSpeed * 60) / gearDevelopment(gear)));
+    // le pilote change de vitesse comme un cycliste : il garde une cadence de 80 à 95 tr/min
+    const c = live.cadenceRpm;
+    if (c > 0 && elapsed - lastAutoShift >= 2) {
+      if (c < 78) {
+        if (gear.rear > 0) { lastAutoShift = elapsed; shift(-1); }
+        else if (gear.front === 1) { lastAutoShift = elapsed; gear = { front: 0, rear: Math.min(CASSETTE.length - 1, 5) }; afterShift(); }
+      } else if (c > 98) {
+        if (gear.front === 0 && gear.rear >= 7) { lastAutoShift = elapsed; gear = { front: 1, rear: 3 }; afterShift(); }
+        else if (gear.rear < CASSETTE.length - 1) { lastAutoShift = elapsed; shift(1); }
+      }
+    }
   }
   if (trainer instanceof SimulatedTrainer && trainer.simMode === 'manual' && gearUsed()) {
     // simulation manuelle : la puissance découle de la cadence, du rapport et de la pente
@@ -887,6 +919,7 @@ setInterval(() => {
     hr: live.heartRate,
     distance: Math.round(distance),
   });
+  tickStats(pos?.ele, currentGrade());
   if (mode === 'workout' && !stepAt(workout, elapsed)) {
     $('wk-step').textContent = 'Séance terminée 🎉';
   }
@@ -923,7 +956,8 @@ function render() {
   if (showProfile) drawHudProfile();
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
-  const speed = running || mode === 'route' || gearUsed() ? virtSpeed * 3.6 : live.speedKmh !== undefined ? live.speedKmh : undefined;
+  // vitesse = celle du cycliste virtuel, calculée depuis la puissance (aussi en ERG, comme sur une route plate)
+  const speed = virtSpeed * 3.6;
   scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
@@ -939,6 +973,14 @@ function render() {
   $('m-kcal').textContent = String(Math.round(energyKj));
   $('m-wkg').textContent = live.powerW !== undefined ? (live.powerW / profile.weightKg).toFixed(1) : '--';
   $('m-dist').textContent = (distance / 1000).toFixed(2);
+  $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1) : '0.0';
+  $('m-climb').textContent = String(Math.round(st.climb));
+  $('m-tss').textContent = String(tssOf());
+  $('m-np').textContent = st.pN ? String(npOf()) : '--';
+  const mm = (sum: number, n: number, max: number) => (n ? `moy ${Math.round(sum / n)} · max ${Math.round(max)}` : 'moy – · max –');
+  $('mm-power').textContent = mm(st.pSum, st.pN, st.pMax);
+  $('mm-hr').textContent = mm(st.hSum, st.hN, st.hMax);
+  $('mm-cad').textContent = mm(st.cSum, st.cN, st.cMax);
   $('erg-target').textContent = String(ergTarget);
   $('slope-target').textContent = slope.toFixed(1);
   if (mode === 'workout') {
@@ -1115,6 +1157,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((b) => (b.o
   lastSent = '';
   setStatus();
   applyResistance();
+  renderGear();
   if (trainerMode !== 'sim') toast(`Mode ${trainerMode === 'erg' ? 'ERG' : 'ERG + pente'} : cible ${ergTarget} W (réglable dans l'onglet ERG). En parcours, la vitesse dépend toujours de ta puissance et de la pente.`);
 }));
 const delayInput = $<HTMLInputElement>('climb-delay');

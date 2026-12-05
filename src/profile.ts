@@ -23,7 +23,7 @@ export const POSITIONS: Record<Position, { name: string; k: number }> = {
   aero: { name: 'Prolongateurs (CLM)', k: 0.78 },
 };
 export const SURFACES: Record<Surface, { name: string; crr: number }> = {
-  road: { name: 'Bonne route, pneus 28 mm', crr: 0.004 },
+  road: { name: 'Bonne route, pneus 28 mm', crr: 0.0045 },
   rough: { name: 'Route dégradée', crr: 0.006 },
   gravel: { name: 'Chemin / gravel', crr: 0.009 },
 };
@@ -52,10 +52,14 @@ export function saveProfile(p: Profile) {
 
 export const totalMass = (p: Profile) => p.weightKg + p.bikeKg;
 
-/** Surface frontale (formule de Bassett) × Cd ≈ 0,95 aux cocottes, réduit selon la position. */
+/**
+ * Surface frontale (formule de Bassett) × Cd ≈ 1,05 aux cocottes (vélo + cycliste en tenue, mesures en soufflerie),
+ * soit ≈ 0,35 m² pour 72 kg / 1,78 m ; réduit selon la position.
+ * Calage : à plat, sans vent, 84 kg → ≈ 25 km/h à 100 W, 33 km/h à 200 W, 38 km/h à 300 W.
+ */
 export function cdaOf(p: Profile) {
   const area = 0.0293 * (p.heightCm / 100) ** 0.725 * p.weightKg ** 0.425 + 0.0604;
-  return Math.round(area * 0.95 * POSITIONS[p.position ?? 'hoods'].k * 1000) / 1000;
+  return Math.round(area * 1.05 * POSITIONS[p.position ?? 'hoods'].k * 1000) / 1000;
 }
 
 /** FC max mesurée, sinon estimation de Tanaka (208 − 0,7 × âge). */
