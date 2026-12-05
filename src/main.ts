@@ -19,7 +19,7 @@ import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './f
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
-import { Level, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, parsePace100, steadySpeed } from './goalfit';
+import { Level, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -1999,7 +1999,7 @@ function goalInput(): GoalInput {
   };
   aimInfo = null;
   if (gIn('g-aim').checked && inp.raceDate && inp.targetMin >= 10) {
-    aimInfo = aimVolume({ km: inp.distanceKm ?? f.bikeKm, climbM: inp.climbM ?? f.climbM, targetMin: inp.targetMin, raceDate: inp.raceDate, peakHours: inp.peakHours, triathlon: f.group === 'Triathlon', weight: inp.weight }, level);
+    aimInfo = aimVolume({ km: inp.distanceKm ?? f.bikeKm, climbM: inp.climbM ?? f.climbM, targetMin: inp.targetMin, raceDate: inp.raceDate, peakHours: inp.peakHours, triathlon: f.group === 'Triathlon', weight: inp.weight, formatId: inp.formatId }, level);
     inp.peakHours = Math.max(3, aimInfo.peak);
     inp.aim = true;
     gIn('g-hours').value = String(inp.peakHours);
@@ -2056,12 +2056,15 @@ function updateVerdict() {
 /** Volume théorique pour réussir, par discipline, comparé au volume actuel, et chances selon le volume de vélo. */
 function volumeHtml(inp: GoalInput, lv: Level) {
   const f = FORMATS.find((x) => x.id === inp.formatId)!;
-  const oin = { km: inp.distanceKm ?? f.bikeKm, climbM: inp.climbM ?? f.climbM, targetMin: inp.targetMin, raceDate: inp.raceDate, peakHours: inp.peakHours, triathlon: f.group === 'Triathlon', weight: inp.weight };
+  const oin = { km: inp.distanceKm ?? f.bikeKm, climbM: inp.climbM ?? f.climbM, targetMin: inp.targetMin, raceDate: inp.raceDate, peakHours: inp.peakHours, triathlon: f.group === 'Triathlon', weight: inp.weight, formatId: inp.formatId };
   const v = volumeForChance(oin, lv);
   const kmh = steadySpeed(lv.ftp * 0.68, 0, lv) * 3.6 * 0.9; // allure d'endurance dehors, relances comprises
-  const bikePeak = v.need ?? 16;
+  const fm = FORMAT_MIN[f.id];
+  const bikePeak = Math.max(v.need ?? 16, fm?.bikeH ?? 0);
   const row = (sport: string, now: string, peak: string, avg: string) => `<tr><td>${sport}</td><td>${now}</td><td><b>${peak}</b></td><td>${avg}</td></tr>`;
+  const longNeed = Math.max(fm?.longMin ?? 0, Math.min(inp.targetMin * 0.85, 300));
   let rows = row('🚴 Vélo', `${lv.hoursPerWeek} h`, v.need ? `${bikePeak} h · ${Math.round(bikePeak * kmh)} km` : '> 16 h', v.need ? `${Math.round(bikePeak * 0.75 * 2) / 2} h · ${Math.round(bikePeak * 0.75 * kmh)} km` : '—');
+  rows += row('↳ Sortie longue', `${fmtMin(lv.longestMin)}`, fmtMin(longNeed), '—');
   let totalPeak = bikePeak, totalNow = lv.hoursPerWeek;
   if (f.group === 'Triathlon' && inp.run && inp.swim) {
     const tv = TRI_VOLUME[f.id];
@@ -2072,10 +2075,14 @@ function volumeHtml(inp: GoalInput, lv: Level) {
     rows += row('🏊 Natation', `${inp.swim.kmPerWeek} km`, `${swimPeak} km · ${fmtMin(swimH(swimPeak) * 60)}`, `${Math.round(swimPeak * 0.75 * 10) / 10} km`);
     totalPeak += runH(runPeak) + swimH(swimPeak);
     totalNow += runH(inp.run.kmPerWeek) + swimH(inp.swim.kmPerWeek);
-    rows += row('Total', fmtMin(totalNow * 60), v.need ? fmtMin(totalPeak * 60) : '—', v.need ? fmtMin(totalPeak * 0.75 * 60) : '—');
+    const tp = Math.max(totalPeak, fm?.totalH ?? 0);
+    rows += row('Total', fmtMin(totalNow * 60), v.need ? fmtMin(tp * 60) : `> ${fmtMin(tp * 60)}`, v.need ? fmtMin(tp * 0.75 * 60) : '—');
   }
   const chances = v.table.map((t) => `${String(t.h).replace('.', ',')} h : <b>${t.chance} %</b>`).join(' · ');
-  return `<h4 class="g-sub">Volume pour réussir (3 chances sur 4)</h4>
+  const warn: string[] = [];
+  if (fm && inp.peakHours < fm.bikeH) warn.push(`${String(inp.peakHours).replace('.', ',')} h de vélo au pic, c’est trop peu pour ce format : compte au moins ${fm.bikeH} h, avec une sortie longue de ${fmtMin(longNeed)}.`);
+  if (!lv.hoursPerWeek) warn.push('Ton volume de vélo actuel est à 0 h : l’appli ne voit que les sorties faites sur le home trainer. Indique ton vrai volume (sorties dehors comprises) dans « Vélo actuellement ».');
+  return `${warn.length ? `<div class="warn">${warn.map((w) => `⚠️ ${w}`).join('<br>')}</div>` : ''}<h4 class="g-sub">Volume pour réussir (3 chances sur 4)</h4>
     <table class="vol"><tr><th></th><th>Actuel</th><th>Au pic</th><th>Moyenne</th></tr>${rows}</table>
     <small>Chances selon tes heures de vélo au pic : ${chances}.${f.group === 'Triathlon' ? ' Les repères CAP et natation sont ceux qu’il faut pour finir bien le format, sans te griller pour le vélo.' : ''}</small>`;
 }

@@ -63,7 +63,7 @@ export const PLANS: Plan[] = [
     name: 'Reprise en 6 semaines',
     description: '3 séances par semaine pour (re)construire une base solide.',
     weeks: [
-      ['ftp-ramp', 'endurance45', 'recup30'],
+      ['ftp-ramp', 'endurance45', 'endurance60'],
       ['endurance45', 'tempo3x12', 'endurance60'],
       ['endurance60', 'sweetspot3x10', 'endurance60'],
       ['recup30', 'tempo3x12', 'endurance45'],

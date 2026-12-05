@@ -115,7 +115,7 @@ export interface Outlook {
   raceWeightKg?: number;
 }
 
-export type OutlookInput = { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean; weight?: WeightPlan };
+export type OutlookInput = { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean; weight?: WeightPlan; formatId?: string };
 export function outlook(input: OutlookInput, l: Level, quick = false): Outlook {
   // le poids du jour J change la vitesse en montée et les W/kg
   const at = (w: number): Level => { const kg = weightAt(input.weight, Math.max(0, Math.floor(w) - 1)) ?? l.massKg; return { ...l, massKg: kg, systemKg: l.systemKg - l.massKg + kg }; };
@@ -125,9 +125,13 @@ export function outlook(input: OutlookInput, l: Level, quick = false): Outlook {
     const e = expectedFtp(l, input.peakHours, w);
     const req = requiredFtp(input.km, input.climbM, input.targetMin, at(w), input.triathlon);
     // l'endurance aussi : sans sorties assez longues, la fin de course coûte cher
-    const longNeed = Math.min(input.targetMin * 0.85, 300);
-    const enduranceOk = Math.min(1, (l.longestMin + w * 12) / longNeed);
-    const p = phi((e.mean - req.ftp) / e.sigma) * (0.75 + 0.25 * enduranceOk);
+    // la FTP ne suffit pas : il faut aussi le volume et l'endurance (sortie longue) que demande la durée de l'épreuve
+    const fm = FORMAT_MIN[input.formatId ?? ''];
+    const longNeed = Math.max(fm?.longMin ?? 0, Math.min(input.targetMin * 0.85, 300));
+    const longReach = Math.min(longRideFor(input.peakHours, longNeed), Math.max(l.longestMin, 45) + w * 15);
+    const enduranceOk = Math.min(1, longReach / longNeed);
+    const volumeOk = fm ? Math.min(1, input.peakHours / fm.bikeH) : 1;
+    const p = phi((e.mean - req.ftp) / e.sigma) * (0.45 + 0.55 * enduranceOk ** 1.5) * (0.4 + 0.6 * volumeOk ** 1.5);
     return Math.round(Math.max(1, Math.min(99, p * 100)));
   };
   const expected = expectedFtp(l, input.peakHours, weeks);
@@ -191,12 +195,25 @@ export function volumeForChance(input: OutlookInput, l: Level) {
   return { table, need };
 }
 
+/** Volume minimal au pic pour préparer sérieusement chaque format (vélo, sortie longue, total toutes disciplines). */
+export const FORMAT_MIN: Record<string, { bikeH: number; longMin: number; totalH: number }> = {
+  S: { bikeH: 3, longMin: 75, totalH: 5 },
+  M: { bikeH: 4, longMin: 120, totalH: 7 },
+  L_70_3: { bikeH: 5, longMin: 180, totalH: 10 },
+  FULL: { bikeH: 8, longMin: 300, totalH: 14 },
+  CYCLO_S: { bikeH: 6, longMin: 180, totalH: 6 },
+  CYCLO_M: { bikeH: 8, longMin: 240, totalH: 8 },
+  CYCLO_L: { bikeH: 9, longMin: 300, totalH: 9 },
+};
+/** Sortie longue la plus longue que le plan peut caser avec ce volume de vélo au pic. */
+export const longRideFor = (peakHours: number, longNeed: number) => Math.min(longNeed, Math.max(45, peakHours * 60 * 0.62));
+
 /** Repères de volume au pic pour un triathlon (amateur qui vise de finir bien), par format. */
 export const TRI_VOLUME: Record<string, { swimKm: number; runKm: number; swimRaceKm: number; runRaceKm: number }> = {
-  S: { swimKm: 3, runKm: 20, swimRaceKm: 0.75, runRaceKm: 5 },
-  M: { swimKm: 5, runKm: 30, swimRaceKm: 1.5, runRaceKm: 10 },
-  L_70_3: { swimKm: 7, runKm: 40, swimRaceKm: 1.9, runRaceKm: 21.1 },
-  FULL: { swimKm: 10, runKm: 55, swimRaceKm: 3.8, runRaceKm: 42.2 },
+  S: { swimKm: 3.5, runKm: 18, swimRaceKm: 0.75, runRaceKm: 5 },
+  M: { swimKm: 5, runKm: 25, swimRaceKm: 1.5, runRaceKm: 10 },
+  L_70_3: { swimKm: 7.5, runKm: 32, swimRaceKm: 1.9, runRaceKm: 21.1 },
+  FULL: { swimKm: 10, runKm: 45, swimRaceKm: 3.8, runRaceKm: 42.2 },
 };
 
 /** « 1:55 » → secondes par 100 m */
@@ -218,15 +235,15 @@ export function aimVolume(input: OutlookInput, l: Level) {
   const max = Math.max(...pts.map((p) => p.c));
   const need = pts.find((p) => p.c >= 75)?.h ?? null;
   const plateau = pts.find((p) => p.c >= max - 1)!.h;
-  const hours = need ?? plateau;
+  const hours = Math.max(need ?? plateau, FORMAT_MIN[input.formatId ?? '']?.bikeH ?? 0);
   const weeks = Math.max(1, (new Date(input.raceDate + 'T12:00:00').getTime() - Date.now()) / (7 * 864e5));
   // semaines de construction (hors affûtage et course), dont 1 sur 4 allégée
   const build = Math.max(0, Math.floor(weeks) - 3);
-  const reach = Math.max(2, l.hoursPerWeek) * Math.pow(1.1, Math.round(build * 0.75) + 1);
+  const reach = Math.max(2, l.hoursPerWeek) * Math.pow(1.07, Math.round(build * 0.75) + 1);
   const peak = Math.min(hours, Math.round(reach * 2) / 2);
   const warnings: string[] = [];
   if (!need) warnings.push(`Le gain plafonne vers ${String(plateau).replace('.', ',')} h/sem. de vélo d’ici la date (${max} % au mieux) : plus d’heures n’apporteraient presque rien, c’est la date ou l’objectif qu’il faut changer.`);
-  if (reach < hours) warnings.push(`À +10 %/semaine depuis tes ${String(l.hoursPerWeek).replace('.', ',')} h actuelles, tu ne monteras qu’à ${String(peak).replace('.', ',')} h au pic avant l’affûtage.`);
+  if (reach < hours) warnings.push(`À +7 à 10 %/semaine depuis tes ${String(l.hoursPerWeek).replace('.', ',')} h actuelles, tu ne monteras qu’à ${String(peak).replace('.', ',')} h au pic avant l’affûtage.`);
   if (hours > 12) warnings.push(`${String(hours).replace('.', ',')} h de vélo par semaine, c’est un gros volume pour un amateur : sommeil, récupération et vie de famille doivent suivre, sinon risque de surmenage.`);
   const o = outlook({ ...input, peakHours: peak }, l);
   return { hours, peak, need, plateau, maxChance: max, chance: o.chance, dateOk: o.dateOk, warnings };

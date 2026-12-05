@@ -2,7 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
-import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, fmtPace100 } from './goalfit';
+import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, FORMAT_MIN, fmtPace100 } from './goalfit';
 
 export interface Format {
   id: string;
@@ -89,11 +89,12 @@ function sustainableForDuration(minutes: number, base: number) {
 export function assess(input: GoalInput): Feasibility {
   const f = FORMATS.find((x) => x.id === input.formatId)!;
   if (input.level) {
-    const o = outlook({ km: input.distanceKm ?? f.bikeKm, climbM: input.climbM ?? f.climbM, targetMin: input.targetMin, raceDate: input.raceDate, peakHours: input.peakHours, triathlon: f.group === 'Triathlon', weight: input.weight }, input.level);
+    const o = outlook({ km: input.distanceKm ?? f.bikeKm, climbM: input.climbM ?? f.climbM, targetMin: input.targetMin, raceDate: input.raceDate, peakHours: input.peakHours, triathlon: f.group === 'Triathlon', weight: input.weight, formatId: f.id }, input.level);
     const verdict: Verdict = o.chance >= 90 && o.req.ftp <= input.level.ftp ? 'deja_atteint' : o.chance >= 60 ? 'atteignable' : o.chance >= 30 ? 'ambitieux' : 'hors_portee';
     // blocs « allure course » : calés sur la FTP attendue le jour J, sans dépasser ce qui est tenable
     const requiredPct = Math.round((o.req.cruiseW / o.expected.mean) * 100);
-    return { requiredW: o.req.cruiseW, requiredPct, sustainablePct: o.req.pct, verdict, racePct: Math.max(55, Math.min(requiredPct, o.req.pct)), outlook: o };
+    // même si l'objectif est facile, on s'entraîne à l'intensité réelle de la course (pas plus de 8 points sous ce qui est tenable)
+    return { requiredW: o.req.cruiseW, requiredPct, sustainablePct: o.req.pct, verdict, racePct: Math.max(o.req.pct - 8, Math.min(requiredPct, o.req.pct)), outlook: o };
   }
   const km = input.distanceKm ?? f.bikeKm;
   const climb = input.climbM ?? f.climbM;
@@ -234,7 +235,7 @@ function swimSession(kind: SwimKind, id: string, km: number, css: number, k: num
   const mk = (name: string, note: string, min = Math.max(20, m)) => ({ id, name: `🏊 ${name}`, sport: 'swim' as const, note, steps: [s('Natation (piscine)', min, 0)] });
   const dist = `${(km * 1000).toFixed(0)} m`;
   switch (kind) {
-    case 'technique': return mk(`Technique ${dist}`, `300 m souple, 8 × 50 m éducatifs (rattrapé, poings fermés, 3 temps), 6 × 100 m à ${easy} en soignant la glisse, 200 m calme.`);
+    case 'technique': { const m = km * 1000, warm = Math.max(200, Math.round((m * 0.25) / 50) * 50), edu = Math.max(4, Math.round((m * 0.3) / 50)), reps = Math.max(2, Math.round((m - warm - edu * 50 - 200) / 100)); return mk(`Technique ${dist}`, `${warm} m souple, ${edu} × 50 m éducatifs (rattrapé, poings fermés, 3 temps), ${reps} × 100 m à ${easy} en soignant la glisse, 200 m calme.`); }
     case 'endurance': return mk(`Endurance ${dist}`, `400 m souple, puis blocs de 400 m à ${easy} (récup 20 s), 200 m calme. Respiration tous les 3 temps.`);
     case 'css': { const n = 6 + Math.round(k * 6); return mk(`Seuil CSS ${n} × 100 m`, `400 m souple, ${n} × 100 m à ${th} (récup 15 s), 4 × 50 m à ${fast}, 200 m calme. Séance dure.`); }
     case 'eaulibre': return mk(`${openWater ? 'Eau libre / combinaison' : 'Spécifique course'} ${dist}`, `${openWater ? 'En eau libre si possible, avec la combinaison : ' : ''}départs rapides 4 × 50 m, puis ${dist} quasi continus à ${easy} en levant la tête tous les 6 à 8 mouvements pour s’orienter, nage en file (aspiration).`);
@@ -346,6 +347,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
 
   let runKm = input.run?.kmPerWeek ?? 0;
   let buildH = input.level?.hoursPerWeek ?? input.peakHours;
+  let lastBuildMin = 0;
   let swimKm = input.swim?.kmPerWeek ?? 0;
   const weeks: GoalWeek[] = phases.map((phase, wi) => {
     const progress = train > 1 ? Math.min(1, wi / (train - 1)) : 1;
@@ -359,15 +361,20 @@ export function generatePlan(input: GoalInput): GoalPlan {
       const want = input.peakHours * (phase === 'Récupération' || phase === 'Affûtage' || phase === 'Course' ? ratio : 1);
       if (phase === 'Récupération') hours = Math.round(buildH * 0.6 * 2) / 2;
       else if (phase === 'Affûtage' || phase === 'Course') hours = Math.round(Math.min(want, buildH * ratio) * 2) / 2;
-      else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * 1.1) : Math.min(want, buildH * 1.1); hours = Math.round(buildH * 2) / 2; }
+      else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * 1.07) : Math.min(want, buildH * 1.07); hours = Math.floor(buildH * 2) / 2; } // +7 % visé : avec les arrondis des séances, la charge réelle reste sous +10 %
     }
-    const n = phase === 'Course' ? Math.min(3, input.sessionsPerWeek) : input.sessionsPerWeek;
-    const kinds = weekKinds(phase, short).slice(0, n);
+    let n = phase === 'Course' ? Math.min(3, input.sessionsPerWeek) : input.sessionsPerWeek;
+    let kinds = weekKinds(phase, short).slice(0, n);
     // la sortie longue prend ~35 % du volume, le reste est partagé
     const totalMin = hours * 60;
     const longShare = kinds[0] === 'longue' || kinds[0] === 'simulation' ? 0.35 : 1 / n;
-    const firstMin = Math.min(240, Math.max(45, totalMin * longShare));
-    const otherMin = n > 1 ? Math.min(120, Math.max(40, (totalMin - firstMin) / (n - 1))) : 0;
+    // sortie longue : elle grandit vers la durée qu'exige le format (3 h pour un 70.3…), dans la limite de 55 % du volume
+    const longNeed = Math.max(FORMAT_MIN[f.id]?.longMin ?? 0, Math.min(input.targetMin * 0.85, 300));
+    const isLong = kinds[0] === 'longue' || kinds[0] === 'simulation';
+    const firstMin = Math.min(isLong ? 330 : 240, Math.max(45, totalMin * longShare, isLong && /Fondamentale|Spécifique|Pré/.test(phase) ? Math.min(totalMin * 0.62, longNeed * (0.55 + 0.45 * progress)) : 0));
+    // petit volume : moins de séances mais utiles (pas de séances de 30 min pour remplir)
+    if (phase !== 'Course') { n = Math.max(2, Math.min(n, 1 + Math.floor((totalMin - firstMin) / 45))); kinds = kinds.slice(0, n); }
+    const otherMin = n > 1 ? Math.min(120, Math.max(30, (totalMin - firstMin) / (n - 1))) : 0; // le total de la semaine reste celui prévu
     // la difficulté des blocs suit l'avancée du plan ; l'affûtage garde l'intensité mais réduit le volume
     const level = phase === 'Affûtage' ? 0.3 : phase === 'Récupération' ? 0 : progress;
     const tri = f.group === 'Triathlon' && !!input.run;
@@ -381,19 +388,29 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const hardCount = () => bikeKinds.filter((k, i) => i >= 1 && QUALITY.includes(k)).length + (hardRun ? 1 : 0) + swimKinds.filter((k) => k === 'css').length;
     for (let i = bikeKinds.length - 1; i >= 2 && hardCount() > 3; i--) if (QUALITY.includes(bikeKinds[i])) bikeKinds = bikeKinds.map((k, j) => (j === i ? 'endurance' : k));
     if (hardCount() > 3) swimKinds = swimKinds.map((k) => (k === 'css' ? 'endurance' : k));
-    const sessions: GoalSession[] = bikeKinds.map((k, i) =>
-      ({ ...build(k, `g${wi}-${i}`, Math.round((i === 0 ? firstMin : otherMin) / 5) * 5, feas.racePct, level), day: (tri ? BIKE_DAYS_TRI : BIKE_DAYS)[i] }));
+    const mkBike = (other: number) => bikeKinds.map((k, i) =>
+      ({ ...build(k, `g${wi}-${i}`, Math.round((i === 0 ? firstMin : other) / 5) * 5, feas.racePct, level), day: (tri ? BIKE_DAYS_TRI : BIKE_DAYS)[i] }) as GoalSession);
+    const sumMin = (l: GoalSession[]) => l.reduce((t, x) => t + x.steps.reduce((a, st) => a + st.durationS, 0), 0) / 60;
+    // charge réelle : pas plus que prévu, et jamais plus de +10 % par rapport à la dernière semaine de construction
+    const isBuild = !/Récupération|Affûtage|Course/.test(phase);
+    const cap = Math.min(totalMin * 1.03, isBuild && lastBuildMin ? lastBuildMin * 1.1 : Infinity);
+    let other = otherMin, sessions = mkBike(other);
+    for (let t = 0; t < 4 && n > 1 && sumMin(sessions) > cap && other > 30; t++) {
+      other = Math.max(30, other - (sumMin(sessions) - cap) / (n - 1));
+      sessions = mkBike(other);
+    }
+    if (isBuild) lastBuildMin = sumMin(sessions);
     let runMin = 0;
     if (tri) {
       const run = input.run!;
       // volume de course : +7 %/semaine au plus pendant la construction, allégé en récupération et à l'affûtage
       const runPeak = input.aim ? Math.max(run.kmPerWeek, TRI_VOLUME[f.id]?.runKm ?? 30) : run.kmPerWeek * 1.8;
-      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * (input.aim ? 1.1 : 1.07), runPeak);
+      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * 1.07, runPeak);
       const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.45 : 0.6) : phase === 'Course' ? 0.3 : 1;
       const weekMin = ((runKm * factor) / (run.vmaKmh * 0.7)) * 60;
       const longCap = LONG_RUN_CAP[f.id] ?? 90;
       const n = runKinds.length;
-      const longMin = runKinds[0] === 'longue' ? Math.min(longCap, Math.max(30, weekMin * 0.4)) : 0;
+      const longMin = runKinds[0] === 'longue' ? Math.min(longCap, Math.max(30, weekMin * (f.id === 'L_70_3' || f.id === 'FULL' ? 0.45 : 0.4))) : 0;
       const other = n > (longMin ? 1 : 0) ? Math.max(25, (weekMin - longMin) / (n - (longMin ? 1 : 0))) : 0;
       const racePace = f.id === 'S' ? 90 : f.id === 'M' ? 85 : f.id === 'L_70_3' ? 78 : 72;
       runKinds.forEach((k, i) => {
@@ -413,7 +430,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
       const sw = input.swim!;
       const peak = Math.max(sw.kmPerWeek, TRI_VOLUME[f.id]?.swimKm ?? 5);
       // vers le volume repère du format, +10 %/semaine au plus
-      swimKm = phase === 'Récupération' ? swimKm : wi === 0 ? Math.max(1, sw.kmPerWeek) : Math.min(swimKm * 1.1, peak);
+      swimKm = phase === 'Récupération' ? swimKm : wi === 0 ? Math.max(1, sw.kmPerWeek) : Math.min(swimKm * 1.08, peak);
       const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.5 : 0.7) : phase === 'Course' ? 0.25 : 1;
       swimKmWeek = Math.round(swimKm * factor * 10) / 10;
       const per = swimKmWeek / swimKinds.length;
