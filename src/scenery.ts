@@ -246,10 +246,14 @@ export class Scenery {
     ctx.fillStyle = '#ff7a1a';
     ctx.fill();
     ctx.restore();
-    ctx.fillStyle = '#3ad07a';
-    for (const o of this.otherDs) {
-      const px = x(o.d);
-      ctx.fillRect(px - dpr, 0, 2 * dpr, h);
-    }
+    // coureurs sur le profil : pastille à leur couleur de maillot
+    const dot = (dist: number, color: string, r: number) => {
+      const e = positionAt(route, dist).ele;
+      ctx.beginPath(); ctx.arc(x(dist), y(e) - r, r, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+      ctx.lineWidth = dpr; ctx.strokeStyle = '#fff'; ctx.stroke();
+    };
+    for (const o of this.otherDs) dot(Math.min(route.lengthM, o.d), o.kit?.base ?? '#3ad07a', 3.5 * dpr);
+    dot(d, '#ff6a13', 5 * dpr);
   }
 }

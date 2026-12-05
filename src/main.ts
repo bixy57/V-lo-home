@@ -5,6 +5,7 @@ import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { kitFor } from './rider3d';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
@@ -1049,27 +1050,41 @@ if (!mp.available) {
 }
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now() })) : [];
-  const others = [...mp.active(), ...botRiders];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
+  const others = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders];
   scenery.setOthers(others);
   const ul = $('mp-list');
   ul.innerHTML = '';
-  if (!mp.joined && !botRiders.length) return;
-  const all = [...others.map((o) => ({ ...o, me: false })), { id: mp.id, name: playerName(), d: routeD, power: live.powerW ?? 0, speed: virtSpeed * 3.6, me: true }]
+  const board = $('race-board');
+  board.classList.toggle('hidden', mode !== 'route' || !others.length);
+  document.body.classList.toggle('racing', mode === 'route' && others.length > 0);
+  if (mode !== 'route' || !others.length) return;
+  mp.kit = scenery.overlay.kit;
+  const all = [...others.map((o) => ({ ...o, me: false })), { id: mp.id, name: 'Toi', d: routeD, power: live.powerW ?? 0, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit }]
     .sort((a, b) => b.d - a.d);
   const meIdx = all.findIndex((r) => r.me);
-  for (const r of all.slice(Math.max(0, meIdx - 2), meIdx + 2)) {
+  $('race-pos').innerHTML = `<b>${meIdx + 1}<sup>${meIdx ? 'e' : 'er'}</sup></b> / ${all.length}`;
+  // tête de course + les coureurs autour de moi
+  const shown = new Set<number>([0, ...[-2, -1, 0, 1, 2].map((k) => meIdx + k).filter((i) => i >= 0 && i < all.length)]);
+  const ref = Math.max(3, virtSpeed);
+  let prev = -1;
+  for (const i of [...shown].sort((a, b) => a - b)) {
+    if (prev >= 0 && i > prev + 1) { const gap = document.createElement('li'); gap.className = 'sep'; gap.textContent = '⋯'; ul.append(gap); }
+    prev = i;
+    const r = all[i];
     const li = document.createElement('li');
     if (r.me) li.className = 'me';
-    const gap = Math.round(r.d - routeD);
-    const name = document.createElement('span');
-    name.textContent = r.name;
-    const info = document.createElement('span');
-    info.textContent = r.me ? `${(r.d / 1000).toFixed(2)} km` : `${gap >= 0 ? '+' : ''}${gap} m · ${Math.round(r.power)} W`;
-    li.append(name, info);
+    const pos = document.createElement('em'); pos.textContent = String(i + 1);
+    const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = r.kit?.base ?? '#888';
+    const name = document.createElement('span'); name.textContent = r.name.split(' · ')[0];
+    const info = document.createElement('b');
+    const sec = Math.round((r.d - routeD) / ref);
+    info.textContent = r.me ? `${(r.d / 1000).toFixed(1)} km` : sec === 0 ? 'roue' : `${sec > 0 ? '+' : '−'}${fmtGap(Math.abs(sec))}`;
+    li.append(pos, dot, name, info);
     ul.append(li);
   }
 }
+function fmtGap(s: number) { return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; }
 setInterval(renderRiders, 1000);
 
 // ---- Plans d'entraînement ----

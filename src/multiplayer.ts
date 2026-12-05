@@ -9,6 +9,7 @@ export interface RiderState {
   d: number; // distance sur le parcours (m)
   power: number;
   speed: number; // km/h
+  kit?: { base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron'; helmet?: string };
   at: number; // horodatage de réception
 }
 
@@ -55,8 +56,10 @@ export class Multiplayer {
     this.channel = ch;
   }
 
+  kit?: RiderState['kit'];
+
   send(name: string, d: number, power: number, speed: number) {
-    this.channel?.send({ type: 'broadcast', event: 'pos', payload: { id: this.id, name, d, power, speed } });
+    this.channel?.send({ type: 'broadcast', event: 'pos', payload: { id: this.id, name, d, power, speed, kit: this.kit } });
   }
 
   async leave() {
@@ -69,6 +72,8 @@ export class Multiplayer {
   /** Coureurs actifs (vus dans les 30 dernières secondes). */
   active() {
     const now = Date.now();
-    return [...this.riders.values()].filter((r) => now - r.at < 30000);
+    // entre deux messages, on prolonge la position avec la dernière vitesse connue (max 3 s)
+    return [...this.riders.values()].filter((r) => now - r.at < 30000)
+      .map((r) => ({ ...r, d: r.d + (r.speed / 3.6) * Math.min(3, (now - r.at) / 1000) }));
   }
 }
