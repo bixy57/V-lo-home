@@ -213,7 +213,7 @@ export class World3D {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(62, 1, 0.1, 6000);
   private samples: Sample[] = [];
-  private me?: Rider3D;
+  me?: Rider3D;
   private others = new Map<string, Other>();
   private worldGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
@@ -223,7 +223,7 @@ export class World3D {
   private running = false;
   private loop = false;
   private length = 0;
-  private shownD = 0;
+  shownD = 0;
   private pr = 1;
   private perf = { t: 0, n: 0 };
   private near?: THREE.InstancedMesh[];
@@ -586,7 +586,7 @@ export class World3D {
     this.running = true;
     const loop = (now: number) => {
       if (!this.running) return;
-      this.frame(Math.min(0.1, (now - this.last) / 1000));
+      this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.last = now;
       requestAnimationFrame(loop);
     };
@@ -716,7 +716,7 @@ export class RiderStage {
     this.running = true;
     const loop = (now: number) => {
       if (!this.running) return;
-      this.frame(Math.min(0.1, (now - this.last) / 1000));
+      this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.last = now;
       requestAnimationFrame(loop);
     };

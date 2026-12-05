@@ -149,6 +149,8 @@ export interface Rider3D {
   label?: THREE.Sprite;
   update(dt: number, cadence: number, speedMs: number, gradePct: number): void;
   dispose(): void;
+  /** Angles cumulés (rad) du pédalier et des roues : sert aux mesures de cohérence. */
+  angles(): { crank: number; wheel: number };
 }
 
 export function createRider(kit: Kit, opts: { frame?: string; name?: string } = {}): Rider3D {
@@ -334,7 +336,7 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     });
     jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
   };
-  return { group, body, label, update, dispose };
+  return { group, body, label, update, dispose, angles: () => ({ crank: crankA, wheel: wheelA }) };
 }
 
 /** Couleur de maillot stable pour un identifiant (adversaires). */

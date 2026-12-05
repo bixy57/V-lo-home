@@ -194,8 +194,18 @@ $('close-devices').onclick = () => $('devices').classList.add('hidden');
 $('devices').onclick = (e) => { if (e.target === $('devices')) $('devices').classList.add('hidden'); };
 const selectMode = (m: Mode) => (document.querySelector(`.tab[data-mode="${m}"]`) as HTMLButtonElement).click();
 
+/**
+ * Cadence du cycliste simulé (sans vitesses virtuelles) : un vrai cycliste change de braquet mais
+ * mouline plus vite quand il va vite. 10 km/h → ≈ 63 tr/min, 30 km/h → ≈ 84, 50 km/h → ≈ 105.
+ */
+function simCadence() {
+  const kmh = virtSpeed * 3.6;
+  if ((live.powerW ?? 0) < 3 || kmh < 2) return 0;
+  return Math.round(Math.min(118, 52 + kmh * 1.06));
+}
 function onData(d: BikeData) {
   if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
+  if (isSim() && !gearUsed()) d.cadenceRpm = simCadence();
   Object.assign(live, d);
   if (d.powerW !== undefined) pushPower(d.powerW);
   if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1) : '--';
@@ -325,11 +335,14 @@ function renderSim() {
   $('sim-cad-v').textContent = `${s.manualCadence} rpm`;
   const geared = gearUsed() && s.simMode === 'manual';
   $('sim-power').closest('.sim-row')!.classList.toggle('hidden', !!geared);
+  $('sim-cad').closest('.sim-row')!.classList.toggle('hidden', !gearUsed()); // sans braquet, la cadence suit la vitesse
   const note = $('sim-note');
-  note.classList.toggle('hidden', currentErgTarget() === undefined && !gearUsed());
+  note.classList.toggle('hidden', false);
   note.textContent = currentErgTarget() !== undefined ? 'En ERG et en séance, la puissance suit la cible, comme un vrai home trainer.'
-    : s.simMode === 'manual' ? `Puissance calculée selon ta cadence, ton braquet ${gearLabel(gear)} et la pente : ${s.manualPower} W.`
-    : `Le pilote garde sa puissance ; sa cadence dépend du braquet (${gearLabel(gear)}).`;
+    : s.simMode === 'manual' && gearUsed() ? `Puissance calculée selon ta cadence, ton braquet ${gearLabel(gear)} et la pente : ${s.manualPower} W.`
+    : s.simMode === 'manual' ? 'Puissance au curseur ; la vitesse en découle (pente, poids, air) et la cadence suit la vitesse.'
+    : gearUsed() ? `Le pilote garde sa puissance ; sa cadence dépend du braquet (${gearLabel(gear)}).`
+    : 'La cadence du cycliste suit sa vitesse (≈ 63 tr/min à 10 km/h, 105 à 50 km/h).';
 }
 setInterval(renderSim, 1500);
 setTimeout(renderSim, 0);
@@ -469,7 +482,8 @@ function resetBots() {
   ];
 }
 /** Vitesses virtuelles : seulement quand le home trainer simule la route (pas en ERG, où il impose la puissance). */
-const gearUsed = () => ((mode === 'slope' || mode === 'route') && trainerMode === 'sim') || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined);
+const virtualGears = () => localStorage.getItem('virtualGears') === '1';
+const gearUsed = () => virtualGears() && (((mode === 'slope' || mode === 'route') && trainerMode === 'sim') || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined));
 /** Dérailleur arrière : +1 = pignon plus petit (plus dur). */
 function shift(delta: number) {
   gear = { ...gear, rear: Math.max(0, Math.min(CASSETTE.length - 1, gear.rear + delta)) };
@@ -898,6 +912,7 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
     virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, grade, rider, 0.25);
     dist += virtSpeed * 0.25;
   }
+  if (isSim() && !gearUsed()) live.cadenceRpm = simCadence();
   if (auto && gearUsed()) {
     // cadence du pilote automatique selon le rapport engagé
     live.cadenceRpm = (live.powerW ?? 0) < 10 ? 0 : Math.min(130, Math.round((virtSpeed * 60) / gearDevelopment(gear)));
@@ -1199,6 +1214,9 @@ function readPhys() {
 }
 Object.values(PH).forEach((el) => (el.onchange = readPhys));
 fillPhys();
+const vgBox = $<HTMLInputElement>('ph-vgears');
+vgBox.checked = virtualGears();
+vgBox.onchange = () => { localStorage.setItem('virtualGears', vgBox.checked ? '1' : '0'); lastSent = ''; renderGear(); renderSim(); applyResistance(); };
 const WI = { kmh: $<HTMLInputElement>('w-kmh'), from: $<HTMLInputElement>('w-from'), heading: $<HTMLInputElement>('w-heading'), gust: $<HTMLInputElement>('w-gust'), veer: $<HTMLInputElement>('w-veer') };
 function fillWind() {
   WI.kmh.value = String(windCfg.kmh); WI.from.value = String(windCfg.fromDeg); WI.heading.value = String(windCfg.headingDeg);
@@ -1913,3 +1931,19 @@ $('diag-copy').onclick = async () => {
 window.addEventListener('error', (e) => diag(`✗ erreur : ${e.message}`));
 window.addEventListener('unhandledrejection', (e) => diag(`✗ ${String(e.reason?.message ?? e.reason)}`));
 diag('Appli démarrée');
+
+// ---- Mesures de cohérence (?mesure dans l'adresse) : fixe une vitesse stable en mode simulation ----
+if (location.search.includes('mesure')) {
+  (window as unknown as { __velo: unknown }).__velo = {
+    /** vitesse stable : on met le cycliste à cette vitesse et on lui donne exactement la puissance qui la maintient à plat */
+    hold(kmh: number) {
+      const v = kmh / 3.6, env = envNow();
+      virtSpeed = v;
+      if (trainer instanceof SimulatedTrainer) {
+        trainer.simMode = 'manual';
+        trainer.manualPower = Math.round((roadForce(v, 0, massKg, lastCda, env.crr, env.rho, env.wind) * v) / env.eta);
+      }
+    },
+    state: () => ({ speed: $('m-speed').textContent, cadence: $('m-cadence').textContent, power: $('m-power').textContent, virt: virtSpeed * 3.6, cad: live.cadenceRpm }),
+  };
+}
