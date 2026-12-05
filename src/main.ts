@@ -17,7 +17,7 @@ import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFr
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
-import { LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
+import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
 import { Level, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, parsePace100, steadySpeed } from './goalfit';
 
@@ -2522,3 +2522,50 @@ $('wke-save').onclick = () => {
   toast(`Séance enregistrée : ${escHtml(w.name)}`);
 };
 renderMyWorkouts();
+
+// ---- Boucles depuis mon point de départ (position gardée sur le téléphone) ----
+let homeKm = Number(localStorage.getItem('homeKm')) || 25;
+function renderHome() {
+  const h = loadHome();
+  $('home-set').classList.toggle('hidden', !!h);
+  $('home-on').classList.toggle('hidden', !h);
+  if (!h) return;
+  $('home-label').textContent = h.label;
+  const box = $('home-km');
+  box.innerHTML = '';
+  for (const km of HOME_KMS) {
+    const b = document.createElement('button');
+    b.className = km === homeKm ? 'on' : '';
+    b.textContent = `${km} km`;
+    b.onclick = () => { homeKm = km; localStorage.setItem('homeKm', String(km)); renderHome(); };
+    box.append(b);
+  }
+  $<HTMLSelectElement>('home-dir').value = localStorage.getItem('homeDir') ?? '0';
+}
+$<HTMLSelectElement>('home-dir').onchange = () => localStorage.setItem('homeDir', $<HTMLSelectElement>('home-dir').value);
+$('home-rot').onclick = () => { const s = $<HTMLSelectElement>('home-dir'); s.value = String((Number(s.value) + 3) % 8); localStorage.setItem('homeDir', s.value); };
+$('home-change').onclick = (e) => { e.preventDefault(); saveHome(null); renderHome(); };
+$('home-find').onclick = async () => {
+  const q = $<HTMLInputElement>('home-q').value.trim();
+  if (!q) return;
+  $('home-find').textContent = '…';
+  try { saveHome(await geocode(q)); $<HTMLInputElement>('home-q').value = ''; renderHome(); }
+  catch (e) { alert(`Adresse : ${(e as Error).message}`); }
+  finally { $('home-find').textContent = 'Chercher'; }
+};
+$('home-gps').onclick = () => {
+  if (!navigator.geolocation) { alert('Pas de GPS disponible.'); return; }
+  navigator.geolocation.getCurrentPosition(
+    (p) => { saveHome({ lat: Math.round(p.coords.latitude * 1e4) / 1e4, lon: Math.round(p.coords.longitude * 1e4) / 1e4, label: 'Ma position' }); renderHome(); },
+    (err) => alert(`Position indisponible : ${err.message}`), { enableHighAccuracy: true, timeout: 15000 });
+};
+$('home-go').onclick = async () => {
+  const h = loadHome();
+  if (!h) return;
+  const r = homeLoop(h, homeKm, Number($<HTMLSelectElement>('home-dir').value));
+  $('minimap').classList.remove('hidden');
+  $('home-go').textContent = 'Calcul en cours…';
+  try { await loadRoute(() => fetchLibraryGpx(r), r.name); }
+  finally { $('home-go').textContent = 'Calculer la boucle'; }
+};
+renderHome();

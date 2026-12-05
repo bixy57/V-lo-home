@@ -94,6 +94,45 @@ const ONE_WAY: LibraryRoute[] = [
 const L = (id: string, name: string, region: string, terrain: LibraryRoute['terrain'], description: string, via: [number, number][]): LibraryRoute =>
   ({ id, name, region, terrain, description, via, loop: true });
 
+/**
+ * Points de passage d'une boucle d'environ `km` depuis un départ : hexagone sur un cercle qui passe par le départ,
+ * décalé dans la direction `bearingDeg` (0 = nord, 90 = est). Les routes font ~30 % de plus que les lignes droites.
+ */
+export function loopVia(lat: number, lon: number, km: number, bearingDeg: number): [number, number][] {
+  const r = km / 7.8;
+  const b = (bearingDeg * Math.PI) / 180;
+  const kx = 111.32 * Math.cos((lat * Math.PI) / 180), ky = 110.54;
+  const cx = Math.sin(b) * r, cy = Math.cos(b) * r; // centre du cercle (km, par rapport au départ)
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = b + Math.PI + (i * Math.PI) / 3; // i = 0 : le départ
+    const x = cx + Math.sin(a) * r, y = cy + Math.cos(a) * r;
+    pts.push([Math.round((lat + y / ky) * 1e5) / 1e5, Math.round((lon + x / kx) * 1e5) / 1e5]);
+  }
+  pts[0] = [lat, lon];
+  return pts;
+}
+
+/** Boucles autour d'une commune (départ au centre du village). */
+const around = (key: string, town: string, lat: number, lon: number, list: { km: number; deg: number; terrain: 'plat' | 'vallonné'; desc: string }[]): LibraryRoute[] =>
+  list.map((x) => ({ id: `t-${key}-${x.km}`, name: `${town} · boucle ${x.km} km`, region: 'Moselle', terrain: x.terrain, description: x.desc, via: loopVia(lat, lon, x.km, x.deg), loop: true, lengthKm: x.km }));
+
+/** Boucles au départ de Cuvry et de Freyming-Merlebach (centres des communes). */
+const TOWNS: LibraryRoute[] = [
+  ...around('cuvry', 'Cuvry', 49.0425, 6.1705, [
+    { km: 15, deg: 100, terrain: 'plat', desc: 'Petit tour vers la Seille, roulant : idéal pour une séance courte.' },
+    { km: 25, deg: 260, terrain: 'vallonné', desc: 'Vers les côtes de Moselle : quelques bosses courtes.' },
+    { km: 40, deg: 135, terrain: 'plat', desc: 'Plateau de la Seille vers Verny et Louvigny, longues lignes droites.' },
+    { km: 60, deg: 235, terrain: 'vallonné', desc: 'La longue : côtes de Moselle et vallon de Gorze.' },
+  ]),
+  ...around('freyming', 'Freyming-Merlebach', 49.1495, 6.8165, [
+    { km: 15, deg: 0, terrain: 'vallonné', desc: 'Tour du Warndt : ça monte et descend sans arrêt.' },
+    { km: 25, deg: 190, terrain: 'plat', desc: 'Vers le plateau lorrain, roulant.' },
+    { km: 40, deg: 60, terrain: 'vallonné', desc: 'Vers Forbach et la frontière sarroise, terrain cassant.' },
+    { km: 60, deg: 215, terrain: 'plat', desc: 'La longue : plateau vers Saint-Avold et Faulquemont.' },
+  ]),
+];
+
 /** Boucles réelles : départ et arrivée au même endroit. */
 const LOOPS: LibraryRoute[] = [
   L('b-malzeville', 'Plateau de Malzéville', 'Meurthe-et-Moselle', 'vallonné', 'Sortie de Nancy par le plateau, retour par Seichamps.',
@@ -147,8 +186,8 @@ const VIRTUAL: LibraryRoute[] = [
     virtual: (t) => ({ r: 1 + 0.3 * Math.sin(3 * t * 6.283) + 0.2 * Math.cos(4 * t * 6.283 + 2), ele: 320 + 260 * bump(t, 0.3, 0.07) + 340 * bump(t, 0.68, 0.08) + 30 * Math.sin(t * 40) }) },
 ];
 
-export const LIBRARY: LibraryRoute[] = [...VIRTUAL, ...LOOPS, ...ONE_WAY.map((r) => ({ ...r, terrain: r.terrain ?? (/col|ballon|planche|donon|hohneck/i.test(r.name) ? 'montagne' as const : 'vallonné' as const) }))]
-  .map((r) => ({ ...r, dept: r.virtual ? 'Boucles imaginaires' : DEPT[r.id] ?? r.region }));
+export const LIBRARY: LibraryRoute[] = [...VIRTUAL, ...TOWNS, ...LOOPS, ...ONE_WAY.map((r) => ({ ...r, terrain: r.terrain ?? (/col|ballon|planche|donon|hohneck/i.test(r.name) ? 'montagne' as const : 'vallonné' as const) }))]
+  .map((r) => ({ ...r, dept: r.virtual ? 'Boucles imaginaires' : r.id.startsWith('t-') ? 'Moselle (57)' : DEPT[r.id] ?? r.region }));
 
 const CLIMB = 'route-climb:';
 /** Dénivelé positif connu (m) : calculé pour les boucles imaginaires, mémorisé après le premier calcul pour les autres. */
@@ -214,4 +253,25 @@ export async function fetchLibraryGpx(r: LibraryRoute): Promise<string> {
   if (!gpx.includes('<trkpt')) throw new Error('Parcours introuvable');
   try { localStorage.setItem(CACHE + r.id, gpx); } catch { /* cache plein : tant pis */ }
   return named(gpx);
+}
+
+// ---------- Mon point de départ (gardé seulement sur le téléphone) ----------
+export interface HomeStart { lat: number; lon: number; label: string }
+const HOME = 'homeStart';
+export const loadHome = (): HomeStart | null => { try { return JSON.parse(localStorage.getItem(HOME) ?? 'null'); } catch { return null; } };
+export const saveHome = (h: HomeStart | null) => (h ? localStorage.setItem(HOME, JSON.stringify(h)) : localStorage.removeItem(HOME));
+export const HOME_KMS = [15, 25, 40, 60];
+const DIRS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
+/** Boucle depuis mon point de départ, dans une des 8 directions. */
+export function homeLoop(h: HomeStart, km: number, dir: number): LibraryRoute {
+  const deg = (dir % 8) * 45;
+  return { id: `home-${km}-${deg}-${h.lat.toFixed(4)}-${h.lon.toFixed(4)}`, name: `Depuis chez moi · ${km} km vers le ${DIRS[dir % 8]}`, region: 'Mon départ', description: '', via: loopVia(h.lat, h.lon, km, deg), loop: true, lengthKm: km };
+}
+/** Adresse → position (OpenStreetMap Nominatim), appelé depuis le téléphone. */
+export async function geocode(q: string): Promise<HomeStart> {
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=fr,de,lu,be,ch&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'fr' } });
+  if (!res.ok) throw new Error(`recherche impossible (${res.status})`);
+  const r = (await res.json()) as { lat: string; lon: string; display_name: string }[];
+  if (!r.length) throw new Error('adresse introuvable');
+  return { lat: Number(r[0].lat), lon: Number(r[0].lon), label: r[0].display_name.split(',').slice(0, 2).join(',') };
 }

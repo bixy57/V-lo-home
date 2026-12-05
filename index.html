@@ -214,6 +214,21 @@
           <p id="ev-created" class="summary"></p>
         </details>
       </div>
+      <div class="panel" id="home-panel">
+        <h3>Boucles depuis chez moi</h3>
+        <div id="home-set">
+          <p class="hint">Ton point de départ reste uniquement sur ce téléphone.</p>
+          <div class="url-row"><input id="home-q" type="text" placeholder="Adresse ou commune" autocomplete="street-address" /><button id="home-find" class="secondary">Chercher</button></div>
+          <button id="home-gps" class="ghost" style="width:100%;margin-top:8px">📍 Utiliser ma position GPS</button>
+        </div>
+        <div id="home-on" class="hidden">
+          <p class="hint">Départ : <b id="home-label"></b> · <a href="#" id="home-change">changer</a></p>
+          <div class="lib-filters" id="home-km"></div>
+          <label>Direction <select id="home-dir"><option value="0">Nord</option><option value="1">Nord-est</option><option value="2">Est</option><option value="3">Sud-est</option><option value="4">Sud</option><option value="5">Sud-ouest</option><option value="6">Ouest</option><option value="7">Nord-ouest</option></select>
+            <button id="home-rot" class="ghost" type="button">↻ Autre</button></label>
+          <button id="home-go" class="big">Calculer la boucle</button>
+        </div>
+      </div>
       <div class="panel">
         <h3>Bibliothèque de parcours</h3>
         <div id="lib-filters" class="lib-filters">
