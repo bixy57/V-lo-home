@@ -38,12 +38,13 @@ export function trainerGrade(o: { gradePct: number; vVirt: number; vReal: number
 // ---- Aspiration ----
 /** Réduction de traînée selon l'écart (m) avec le cycliste devant : jusqu'à −35 % collé, rien au-delà de 12 m. */
 export function draftFactor(gapsAheadM: number[]): number {
-  const g = gapsAheadM.filter((d) => d > 0.5 && d < 12).sort((a, b) => a - b)[0];
+  // Valeurs de soufflerie : collé à 0,5 m ≈ −45 % de traînée, 2 m ≈ −33 %, 5 m ≈ −20 %, plus rien vers 15 m.
+  const g = gapsAheadM.filter((d) => d > 0.3 && d < 15).sort((a, b) => a - b)[0];
   if (g === undefined) return 0;
-  const base = g <= 2 ? 0.35 : 0.35 * (1 - (g - 2) / 10);
-  // un petit bonus si plusieurs coureurs sont devant (effet peloton)
-  const pack = gapsAheadM.filter((d) => d > 0.5 && d < 20).length;
-  return Math.min(0.45, base + (pack - 1) * 0.04);
+  const base = g <= 0.5 ? 0.45 : 0.45 * Math.exp(-(g - 0.5) / 4.6);
+  // au cœur d'un peloton on gagne encore : jusqu'à −60 %
+  const pack = gapsAheadM.filter((d) => d > 0.3 && d < 25).length;
+  return Math.min(0.6, base + Math.min(4, pack - 1) * 0.04);
 }
 
 // ---- Bonus temporaires ----

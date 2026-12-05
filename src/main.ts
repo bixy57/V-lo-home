@@ -165,7 +165,7 @@ $('btn-calib').onclick = async () => {
   const onEvent = (e: CalibrationEvent) => {
     if (e.kind === 'speedUp') calibUi('Accélère !', e.lowKmh ? `Monte entre ${Math.round(e.lowKmh)} et ${Math.round(e.highKmh ?? e.lowKmh + 5)} km/h et tiens la vitesse.` : 'Pédale fort jusqu’à ce que l’appli te dise d’arrêter.');
     else if (e.kind === 'stopPedaling') calibUi('Arrête de pédaler', 'Laisse la roue ralentir toute seule, sans toucher aux pédales.');
-    else if (e.kind === 'success') { calibrating = false; lastSent = ''; calibUi('Étalonnage réussi ✓', 'Ton home trainer est prêt.', 'ok'); applyResistance(); }
+    else if (e.kind === 'success') { localStorage.setItem('lastCalib', String(Date.now())); calibrating = false; lastSent = ''; calibUi('Étalonnage réussi ✓', 'Ton home trainer est prêt.', 'ok'); applyResistance(); }
     else { calibrating = false; calibUi('Échec', e.message, 'err'); }
   };
   try {
@@ -179,6 +179,20 @@ $('calib-cancel').onclick = async () => {
   if (calibrating) { await trainer?.cancelCalibration().catch(() => {}); calibrating = false; lastSent = ''; applyResistance(); }
   $('calib-panel').classList.add('hidden');
 };
+
+/** Rappel d'étalonnage : jamais fait ou plus de 14 jours. À faire après 10 min d'échauffement. */
+function calibReminder() {
+  const last = Number(localStorage.getItem('lastCalib') ?? 0);
+  const days = last ? Math.floor((Date.now() - last) / 864e5) : -1;
+  if (days >= 0 && days < 14) return;
+  toast(`🎯 ${days < 0 ? 'Home trainer jamais étalonné dans l’appli' : `Dernier étalonnage il y a ${days} jours`} : fais-le après 10 min d’échauffement (Appareils › Étalonnage).`, true);
+}
+let calibNagged = false;
+setInterval(() => {
+  if (calibNagged || !running || elapsed < 600 || isSim() || !trainer?.connected) return;
+  const last = Number(localStorage.getItem('lastCalib') ?? 0);
+  if (!last || Date.now() - last > 14 * 864e5) { calibNagged = true; toast('🎯 Tu es chaud : c’est le bon moment pour étalonner (mets en pause, Appareils › Étalonnage).', true); }
+}, 5000);
 
 // ---- Navigation ----
 type Page = 'ride' | 'workouts' | 'route' | 'plan' | 'history';
@@ -206,6 +220,7 @@ function simCadence() {
 function onData(d: BikeData) {
   if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
   if (isSim() && !gearUsed()) d.cadenceRpm = simCadence();
+  if (d.powerW !== undefined && !isSim()) d.powerW = corrected(d.powerW);
   Object.assign(live, d);
   if (d.powerW !== undefined) pushPower(d.powerW);
   if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1) : '--';
@@ -222,6 +237,7 @@ $('btn-trainer').onclick = async () => {
     const t = new Trainer(onData, () => { setStatus(); diag('Home trainer : état changé'); });
     await t.connect();
     diag(`Home trainer connecté : ${t.name}`);
+    calibReminder();
     trainer = t;
     setStatus();
     applyResistance();
@@ -246,8 +262,8 @@ $('btn-pm').onclick = async () => {
   if (powerMeter?.connected) { powerMeter.disconnect(); powerMeter = undefined; setStatus(); return; }
   try {
     const pm = new PowerMeter((m) => {
-      live.powerW = m.powerW;
-      pushPower(m.powerW);
+      live.powerW = corrected(m.powerW);
+      pushPower(live.powerW);
       if (m.cadenceRpm !== undefined) { pmCadence = true; live.cadenceRpm = m.cadenceRpm; }
       render();
     });
@@ -661,7 +677,8 @@ let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected || calibrating) return;
   const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope);
-  const target = currentErgTarget() ?? freeErgTarget();
+  const rawTarget = currentErgTarget() ?? freeErgTarget();
+  const target = rawTarget === undefined ? undefined : trainerTarget(antiSpiral(rawTarget));
   let key: string, send: () => Promise<unknown> | undefined;
   if (target !== undefined) {
     key = `p${target}`;
@@ -700,9 +717,28 @@ function smoothGrade(target: number) {
   const dt = Math.min(2, (now - gSmoothT) / 1000);
   gSmoothT = now;
   if (gSmooth === undefined || mode === 'slope') gSmooth = target;
-  else gSmooth += Math.max(-1.5 * dt, Math.min(1.5 * dt, target - gSmooth));
+  else gSmooth += Math.max(-3 * dt, Math.min(3 * dt, target - gSmooth)); // 3 %/s : un passage de 0 à 2 % prend < 0,7 s
   return Math.round(gSmooth * 10) / 10;
 }
+
+/**
+ * Anti-spirale ERG : si la cadence s'effondre, un ERG classique durcit (même puissance à cadence plus basse
+ * = plus de couple) jusqu'à bloquer les jambes. Sous 60 tr/min on allège la cible, puis on la rend
+ * progressivement quand la cadence revient.
+ */
+let ergRelief = 1;
+function antiSpiral(target: number) {
+  if (isSim()) return target;
+  const cad = live.cadenceRpm ?? 90;
+  const want = cad >= 60 || cad === 0 && (live.powerW ?? 0) === 0 ? 1 : Math.max(0.4, (cad - 25) / 35);
+  ergRelief = want < ergRelief ? want : Math.min(want, ergRelief + 0.05); // relâche tout de suite, reprend doucement
+  if (ergRelief < 0.97) $('erg-relief').classList.remove('hidden'); else $('erg-relief').classList.add('hidden');
+  return Math.round((target * ergRelief) / 5) * 5;
+}
+/** Correction de puissance (%) : on demande au home trainer la cible dans SON échelle. */
+const powerOffset = () => Number(localStorage.getItem('powerOffset') ?? 0);
+const trainerTarget = (w: number) => Math.round(w / (1 + powerOffset() / 100));
+const corrected = (w: number) => Math.round(w * (1 + powerOffset() / 100));
 
 /** En parcours ou en pente libre, l'ERG peut remplacer la simulation (choix « Mode du home trainer »). */
 function freeErgTarget(): number | undefined {
@@ -714,9 +750,12 @@ function freeErgTarget(): number | undefined {
 }
 
 /** Pente envoyée au home trainer, atténuée selon la difficulté choisie (descentes écrêtées). */
+let tickAt = performance.now();
+/** Position estimée maintenant (la distance n'avance qu'une fois par seconde) : la pente part sans attendre. */
+const routeDNow = () => (route ? Math.min(route.lengthM, routeD + (running ? virtSpeed * Math.min(1.2, (performance.now() - tickAt) / 1000) : 0)) : 0);
 function routeGrade() {
   if (!route) return 0;
-  const g = positionAt(route, routeD).grade * (difficulty / 100);
+  const g = positionAt(route, routeDNow()).grade * (difficulty / 100);
   return Math.round(Math.max(-5, g) * 10) / 10;
 }
 
@@ -936,8 +975,11 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
   return dist;
 }
 
+// la résistance est recalculée 4 fois par seconde (une commande n'est envoyée que si elle change de 0,1 %)
+setInterval(() => { if (running && (mode === 'route' || mode === 'slope')) applyResistance(); }, 250);
 setInterval(() => {
   if (!running) return;
+  tickAt = performance.now();
   elapsed += 1;
   energyKj += (live.powerW ?? 0) / 1000;
   tickFtpTest();
@@ -951,8 +993,10 @@ setInterval(() => {
     for (const b of bots) {
       const g = positionAt(route, b.d).grade;
       const watts = b.wkg * profile.weightKg * (g > 3 ? 1.08 : g < -2 ? 0.5 : 1);
+      // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
+      const bd = draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
-        b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * 0.8, crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
+        b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
         b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
       }
     }
@@ -1210,6 +1254,9 @@ function readPhys() {
 }
 Object.values(PH).forEach((el) => (el.onchange = readPhys));
 fillPhys();
+const offInput = $<HTMLInputElement>('ph-offset');
+offInput.value = String(powerOffset());
+offInput.onchange = () => { const v = Math.max(-15, Math.min(15, Number(offInput.value.replace(',', '.')) || 0)); localStorage.setItem('powerOffset', String(v)); offInput.value = String(v); lastSent = ''; applyResistance(); };
 const vgBox = $<HTMLInputElement>('ph-vgears');
 vgBox.checked = virtualGears();
 vgBox.onchange = () => { localStorage.setItem('virtualGears', vgBox.checked ? '1' : '0'); lastSent = ''; renderGear(); renderSim(); applyResistance(); };
@@ -1942,6 +1989,13 @@ if (location.search.includes('mesure')) {
     },
     slope(g: number) { slope = g; applyResistance(); render(); },
     power(w: number) { if (trainer instanceof SimulatedTrainer) { trainer.simMode = 'manual'; trainer.manualPower = w; } },
+    /** journal horodaté des pentes envoyées au home trainer */
+    sent: [] as { t: number; g: number }[],
+    hookTrainer() {
+      const self = (window as unknown as { __velo: { sent: { t: number; g: number }[] } }).__velo;
+      if (trainer instanceof SimulatedTrainer) { const orig = trainer.setSimulation.bind(trainer); trainer.setSimulation = async (g: number) => { self.sent.push({ t: performance.now(), g }); return orig(g); }; }
+    },
+    gradeAtMe: () => (route ? positionAt(route, routeDNow()).grade : 0),
     state: () => ({ speed: $('m-speed').textContent, cadence: $('m-cadence').textContent, power: $('m-power').textContent, virt: virtSpeed * 3.6, cad: live.cadenceRpm }),
   };
 }
