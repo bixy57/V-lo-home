@@ -2,6 +2,7 @@ import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, Calibr
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload } from './devices';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
+import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
@@ -797,13 +798,28 @@ $('mode-slope').querySelectorAll<HTMLButtonElement>('[data-delta]').forEach((b) 
 });
 
 const select = $<HTMLSelectElement>('workout-select');
-for (const w of WORKOUTS) {
-  const o = document.createElement('option');
-  o.value = w.id;
-  o.textContent = `${w.name} (${fmtTime(totalDuration(w))})`;
-  select.append(o);
+function fillWorkoutSelect(keep = select.value || workout.id) {
+  const plan = [...select.querySelectorAll('option.plan-opt')];
+  select.innerHTML = '';
+  plan.forEach((o) => select.append(o));
+  const group = (label: string, list: Workout[]) => {
+    if (!list.length) return;
+    const g = document.createElement('optgroup');
+    g.label = label;
+    for (const w of list) {
+      const o = document.createElement('option');
+      o.value = w.id;
+      o.textContent = `${w.name} (${fmtTime(totalDuration(w))})`;
+      g.append(o);
+    }
+    select.append(g);
+  };
+  group('Mes séances', loadCustom());
+  group('Bibliothèque', WORKOUTS);
+  if (select.querySelector(`option[value="${CSS.escape(keep)}"]`)) select.value = keep;
 }
-select.onchange = () => { workout = WORKOUTS.find((w) => w.id === select.value) ?? findWorkout(select.value)!; drawWorkout(); render(); };
+fillWorkoutSelect(WORKOUTS[0].id);
+select.onchange = () => { workout = findWorkout(select.value) ?? WORKOUTS[0]; drawWorkout(); render(); };
 
 const ftpInput = $<HTMLInputElement>('ftp');
 ftpInput.value = String(ftp);
@@ -813,6 +829,7 @@ function setFtp(v: number) {
   $('chip-ftp').textContent = `FTP ${ftp} W`;
   $<HTMLInputElement>('ph-ftp').value = String(ftp);
   $<HTMLInputElement>('p-ftp').value = String(ftp);
+  wkInfo();
   if (profile.ftp !== ftp) { profile.ftp = ftp; saveProfile(profile); }
   drawWorkout();
   applyResistance();
@@ -1182,8 +1199,26 @@ function drawHudProfile() {
 
 function drawWorkout() {
   for (const id of ['wk-chart', 'wk-preview']) drawWorkoutOn($<HTMLCanvasElement>(id));
+  wkInfo();
 }
-function drawWorkoutOn(c: HTMLCanvasElement) {
+/** Durée et TSS prévus d'une séance (à la FTP actuelle). */
+function wkStats(w: Workout) {
+  let tss = 0;
+  for (const st of w.steps) {
+    const ifq = (st.from * st.from + st.from * st.to + st.to * st.to) / 3 / 10000; // moyenne de IF² sur une rampe
+    tss += (st.durationS * ifq * 100) / 3600;
+  }
+  const t = totalDuration(w);
+  const kj = w.steps.reduce((a, st) => a + (st.durationS * ftp * (st.from + st.to)) / 200 / 1000, 0);
+  return { t, tss: Math.round(tss), kj: Math.round(kj) };
+}
+function wkInfo() {
+  const el = document.getElementById('wk-info');
+  if (!el) return;
+  const k = wkStats(workout);
+  el.textContent = `${fmtTime(k.t)} · TSS prévu ≈ ${k.tss} · ${k.kj} kJ à FTP ${ftp} W`;
+}
+function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor = true) {
   if (!c.clientWidth) return;
   const w = (c.width = c.clientWidth * devicePixelRatio);
   const h = (c.height = c.clientHeight * devicePixelRatio);
@@ -1201,10 +1236,12 @@ function drawWorkoutOn(c: HTMLCanvasElement) {
     ctx.moveTo(x0, h); ctx.lineTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x1, h); ctx.fill();
     t += st.durationS;
   }
+  if (!cursor) return;
   const x = (elapsed / total) * w;
   ctx.fillStyle = '#fff';
   ctx.fillRect(x - devicePixelRatio, 0, 2 * devicePixelRatio, h);
 }
+function currentWorkout() { return workout; }
 
 async function renderHistory() {
   const ul = $('history');
@@ -1585,7 +1622,10 @@ if (new URLSearchParams(location.search).has('shared')) {
     const f = await c.match('shared.gpx');
     const t = await c.match('shared.txt');
     await c.delete('shared.gpx'); await c.delete('shared.txt');
-    if (f) {
+    if (f && /\.(zwo|erg|mrc)$/i.test(decodeURIComponent(f.headers.get('X-Name') ?? ''))) {
+      showPage('workouts');
+      await importWorkoutFiles([new File([await f.text()], decodeURIComponent(f.headers.get('X-Name')!))]);
+    } else if (f) {
       const name = decodeURIComponent(f.headers.get('X-Name') ?? 'Parcours').replace(/\.gpx$/i, '');
       const xml = await f.text();
       showPage('route');
@@ -1753,7 +1793,7 @@ function planFor(id: string) {
   return p ? { ...p, meta: p.weeks.map((_, i): WeekMeta => ({ title: `Semaine ${i + 1}` })) } : null;
 }
 const icuWorkouts = new Map<string, Workout>();
-const findWorkout = (id: string) => workoutById(id) ?? icuWorkouts.get(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
+const findWorkout = (id: string): Workout | undefined => workoutById(id) ?? loadCustom().find((w) => w.id === id) ?? icuWorkouts.get(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
 
 const planSelect = $<HTMLSelectElement>('plan-select');
 function fillPlanSelect() {
@@ -2045,3 +2085,189 @@ if (location.search.includes('mesure')) {
     state: () => ({ speed: $('m-speed').textContent, cadence: $('m-cadence').textContent, power: $('m-power').textContent, virt: virtSpeed * 3.6, cad: live.cadenceRpm }),
   };
 }
+
+// ---- Mes séances : liste, éditeur, import/export ----
+const escHtml = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const fmtDur = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+function parseDur(v: string) {
+  v = v.trim().replace(',', '.');
+  if (!v) return 0;
+  if (v.includes(':')) { const [m, sec] = v.split(':'); return Math.max(0, Math.round(Number(m || 0) * 60 + Number(sec || 0))); }
+  return Math.max(0, Math.round(Number(v) * 60)) || 0;
+}
+const zoneColor = (pct: number) => (pct < 60 ? '#3a6ea5' : pct < 76 ? '#3ad07a' : pct < 91 ? '#e6c229' : pct < 106 ? '#ff7a1a' : '#e5484d');
+
+function renderMyWorkouts() {
+  const ul = $('my-wk');
+  const list = loadCustom();
+  ul.innerHTML = list.length ? '' : '<li class="hint">Aucune séance perso. Crée-en une ou importe un fichier .zwo, .erg ou .mrc.</li>';
+  for (const w of list) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span><b></b><br><small></small></span><span class="wk-btns"></span>';
+    li.querySelector('b')!.textContent = w.name;
+    const k = wkStats(w);
+    li.querySelector('small')!.textContent = `${fmtTime(k.t)} · TSS ≈ ${k.tss} · ${w.blocks.length} bloc${w.blocks.length > 1 ? 's' : ''}`;
+    const btns = li.querySelector('.wk-btns')!;
+    const mk = (txt: string, cls: string, fn: () => void, title = '') => {
+      const b = document.createElement('button');
+      b.className = cls; b.textContent = txt; b.title = title; b.onclick = fn; btns.append(b);
+    };
+    mk('▶', 'secondary', () => { fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
+    mk('✎', 'ghost', () => openEditor(w), 'Modifier');
+    mk('⤓', 'ghost', () => downloadZwo(w), 'Exporter .zwo');
+    mk('🗑', 'ghost', () => {
+      if (!confirm(`Supprimer « ${w.name} » ?`)) return;
+      saveCustom(loadCustom().filter((x) => x.id !== w.id));
+      if (workout.id === w.id) workout = WORKOUTS[0];
+      fillWorkoutSelect(workout.id); renderMyWorkouts(); drawWorkout();
+    }, 'Supprimer');
+    ul.append(li);
+  }
+}
+
+function storeCustom(w: CustomWorkout) {
+  const list = loadCustom();
+  const i = list.findIndex((x) => x.id === w.id);
+  if (i >= 0) list[i] = w; else list.unshift(w);
+  saveCustom(list);
+  fillWorkoutSelect(w.id);
+  workout = w;
+  renderMyWorkouts();
+  drawWorkout();
+}
+
+function downloadZwo(w: Workout) {
+  const blob = new Blob([toZwo(w as CustomWorkout)], { type: 'application/xml' });
+  const name = `${w.name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'seance'}.zwo`;
+  const file = new File([blob], name, { type: 'application/xml' });
+  if (navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file], title: w.name }).catch(() => {}); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function importWorkoutFiles(files: File[]) {
+  const ok: string[] = [], bad: string[] = [];
+  let last: CustomWorkout | null = null;
+  for (const f of files) {
+    try {
+      const w = importWorkoutFile(f.name, await f.text(), ftp);
+      const list = loadCustom();
+      list.unshift(w);
+      saveCustom(list);
+      ok.push(w.name); last = w;
+    } catch (e) { bad.push(`${f.name} : ${(e as Error).message}`); }
+  }
+  if (last) { fillWorkoutSelect(last.id); workout = last; drawWorkout(); }
+  renderMyWorkouts();
+  if (ok.length) toast(`Importé : ${escHtml(ok.join(', '))}`);
+  if (bad.length) alert(`Import impossible\n${bad.join('\n')}`);
+}
+$<HTMLInputElement>('wk-file').onchange = (e) => {
+  const input = e.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  if (files.length) importWorkoutFiles(files);
+};
+$('wk-zwo').onclick = () => downloadZwo(workout);
+$('wk-copy').onclick = () => {
+  const w = workout as Partial<CustomWorkout> & Workout;
+  openEditor(w.custom ? (w as CustomWorkout) : makeCustom(`${w.name.replace(/^[📅🎯] /u, '')} (perso)`, stepsToBlocks(w.steps), ''));
+};
+$('wk-new').onclick = () => openEditor(makeCustom('', [
+  { kind: 'ramp', label: 'Échauffement', durationS: 600, from: 45, to: 70 },
+  { kind: 'reps', label: '', reps: 4, onS: 240, onPct: 100, offS: 120, offPct: 55 },
+  { kind: 'ramp', label: 'Retour au calme', durationS: 300, from: 55, to: 40 },
+], ''));
+
+// Éditeur
+let edBlocks: Block[] = [];
+let edId = '';
+function openEditor(w: CustomWorkout) {
+  edId = w.id;
+  edBlocks = structuredClone(w.blocks);
+  $<HTMLInputElement>('wke-name').value = w.name;
+  $('wk-editor').classList.remove('hidden');
+  renderEditor();
+}
+function edPreview() {
+  const w = makeCustom($<HTMLInputElement>('wke-name').value, edBlocks, edId || 'tmp');
+  const c = $<HTMLCanvasElement>('wke-preview');
+  if (w.steps.length) drawWorkoutOn(c, w, false); else c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+  const k = wkStats(w);
+  $('wke-sum').textContent = w.steps.length ? `${fmtTime(k.t)} · TSS prévu ≈ ${k.tss} · ${k.kj} kJ à FTP ${ftp} W` : 'Ajoute au moins un bloc.';
+  return w;
+}
+function renderEditor() {
+  const ol = $('wke-blocks');
+  ol.innerHTML = '';
+  edBlocks.forEach((b, i) => {
+    const li = document.createElement('li');
+    const title = b.kind === 'steady' ? 'Palier' : b.kind === 'ramp' ? 'Rampe' : 'Intervalles';
+    li.style.setProperty('--zc', zoneColor(b.kind === 'steady' ? b.pct : b.kind === 'ramp' ? Math.max(b.from, b.to) : b.onPct));
+    li.innerHTML = `<div class="wke-head"><b>${i + 1}. ${title}</b><button class="ghost" data-a="up" title="Monter">↑</button><button class="ghost" data-a="down" title="Descendre">↓</button><button class="ghost" data-a="dup" title="Dupliquer">⧉</button><button class="ghost" data-a="del" title="Supprimer">✕</button></div><div class="wke-row"></div>`;
+    const row = li.querySelector('.wke-row')!;
+    const field = (key: string, value: string, kind: 'dur' | 'pct' | 'n' | 'lbl', pre = '', post = '') => {
+      if (pre) row.append(pre);
+      const inp = document.createElement('input');
+      inp.value = value;
+      inp.dataset.k = key;
+      if (kind === 'lbl') { inp.className = 'lbl'; inp.placeholder = 'Nom (facultatif)'; inp.maxLength = 30; }
+      else inp.inputMode = kind === 'dur' ? 'decimal' : 'numeric';
+      inp.oninput = () => {
+        const v = inp.value;
+        const bb = edBlocks[i] as Record<string, unknown>;
+        if (kind === 'lbl') bb[key] = v;
+        else if (kind === 'dur') bb[key] = parseDur(v);
+        else bb[key] = Math.max(kind === 'n' ? 1 : 0, Math.min(kind === 'n' ? 50 : 300, Math.round(Number(v) || 0)));
+        edPreview();
+      };
+      inp.onchange = () => renderEditor();
+      row.append(inp);
+      if (post) row.append(post);
+    };
+    if (b.kind === 'steady') { field('durationS', fmtDur(b.durationS), 'dur', '', 'min à'); field('pct', String(b.pct), 'pct', '', '%'); }
+    else if (b.kind === 'ramp') { field('durationS', fmtDur(b.durationS), 'dur', '', 'min de'); field('from', String(b.from), 'pct', '', '% à'); field('to', String(b.to), 'pct', '', '%'); }
+    else {
+      field('reps', String(b.reps), 'n', '', '×');
+      field('onS', fmtDur(b.onS), 'dur', '', 'à'); field('onPct', String(b.onPct), 'pct', '', '%, récup');
+      field('offS', fmtDur(b.offS), 'dur', '', 'à'); field('offPct', String(b.offPct), 'pct', '', '%');
+    }
+    field('label', b.label, 'lbl');
+    li.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((btn) => {
+      btn.onclick = () => {
+        const a = btn.dataset.a;
+        if (a === 'del') edBlocks.splice(i, 1);
+        else if (a === 'dup') edBlocks.splice(i + 1, 0, structuredClone(b));
+        else {
+          const j = a === 'up' ? i - 1 : i + 1;
+          if (j < 0 || j >= edBlocks.length) return;
+          [edBlocks[i], edBlocks[j]] = [edBlocks[j], edBlocks[i]];
+        }
+        renderEditor();
+      };
+    });
+    ol.append(li);
+  });
+  edPreview();
+}
+$('wk-editor').querySelectorAll<HTMLButtonElement>('[data-add]').forEach((b) => {
+  b.onclick = () => {
+    const k = b.dataset.add;
+    edBlocks.push(k === 'steady' ? { kind: 'steady', label: '', durationS: 300, pct: 75 }
+      : k === 'ramp' ? { kind: 'ramp', label: '', durationS: 300, from: 60, to: 90 }
+      : { kind: 'reps', label: '', reps: 5, onS: 60, onPct: 120, offS: 60, offPct: 50 });
+    renderEditor();
+    $('wke-blocks').lastElementChild?.scrollIntoView({ block: 'nearest' });
+  };
+});
+$<HTMLInputElement>('wke-name').oninput = () => edPreview();
+$('wke-cancel').onclick = () => $('wk-editor').classList.add('hidden');
+$('wke-save').onclick = () => {
+  const w = makeCustom($<HTMLInputElement>('wke-name').value, edBlocks, edId || undefined);
+  if (!w.steps.length) { alert('Ajoute au moins un bloc avec une durée.'); return; }
+  storeCustom(w);
+  $('wk-editor').classList.add('hidden');
+  toast(`Séance enregistrée : ${escHtml(w.name)}`);
+};
+renderMyWorkouts();

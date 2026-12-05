@@ -181,7 +181,17 @@
         <label>FTP <input id="ftp" type="number" min="50" max="600" step="5" /> W</label>
         <label class="col">Séance <select id="workout-select"></select></label>
         <canvas id="wk-preview" class="preview"></canvas>
+        <p id="wk-info" class="hint"></p>
         <button id="ride-workout" class="big">▶ Rouler cette séance</button>
+        <div class="wk-actions"><button id="wk-copy" class="ghost">✎ Copier et modifier</button><button id="wk-zwo" class="ghost">⤓ Exporter .zwo</button></div>
+      </div>
+      <div class="panel">
+        <h3>Mes séances</h3>
+        <div class="wk-actions">
+          <button id="wk-new" class="secondary">＋ Créer une séance</button>
+          <label class="file-btn ghost">📂 Importer .zwo / .erg / .mrc<input id="wk-file" type="file" accept=".zwo,.erg,.mrc,text/xml,text/plain" multiple hidden /></label>
+        </div>
+        <ul id="my-wk" class="seg-list"></ul>
       </div>
     </main>
 
@@ -381,6 +391,24 @@
         <p id="ftp-wkg" class="hint"></p>
         <button id="ftp-ok" class="big">OK</button>
         <p class="hint">Tu ne la connais pas ? Lance l’onglet « Test FTP » sur l’écran Rouler.</p>
+      </div>
+    </div>
+
+    <div id="wk-editor" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Éditeur de séance</h2>
+        <label class="col wk-name">Nom <input id="wke-name" type="text" maxlength="60" placeholder="Ma séance" /></label>
+        <canvas id="wke-preview" class="preview"></canvas>
+        <p id="wke-sum" class="hint"></p>
+        <ol id="wke-blocks" class="wke-blocks"></ol>
+        <div class="wk-actions wke-add">
+          <button data-add="steady" class="ghost">＋ Palier</button>
+          <button data-add="ramp" class="ghost">＋ Rampe</button>
+          <button data-add="reps" class="ghost">＋ Intervalles</button>
+        </div>
+        <p class="hint">Durées en minutes (« 3 », « 1:30 » ou « 0:30 »), puissances en % de ta FTP.</p>
+        <button id="wke-save" class="big">Enregistrer</button>
+        <button id="wke-cancel" class="big ghost">Annuler</button>
       </div>
     </div>
 

@@ -26,6 +26,10 @@
           "name": "gpx",
           "accept": [
             ".gpx",
+            ".zwo",
+            ".erg",
+            ".mrc",
+            "text/plain",
             "application/gpx+xml",
             "application/xml",
             "text/xml",
