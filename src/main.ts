@@ -636,6 +636,7 @@ setInterval(() => {
     }
   } else {
     distance += (live.speedKmh ?? 0) / 3.6;
+    scenery.freeRide(distance);
   }
   samples.push({
     lat: pos?.lat,
@@ -678,6 +679,7 @@ function render() {
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
+  scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
   if (mode === 'route' && route) {
@@ -1047,7 +1049,7 @@ if (!mp.available) {
 }
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: b.v * 3.6, at: Date.now() })) : [];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now() })) : [];
   const others = [...mp.active(), ...botRiders];
   scenery.setOthers(others);
   const ul = $('mp-list');

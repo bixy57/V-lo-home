@@ -115,3 +115,21 @@ function eleAt(route: Route, d: number) {
   const k = b.d > a.d ? (d - a.d) / (b.d - a.d) : 0;
   return a.ele + (b.ele - a.ele) * k;
 }
+
+/** Boucle virtuelle presque plate (~6 km) pour rouler en ERG, en pente simulée ou en séance. */
+export function virtualLoop(): Route {
+  const lat0 = 48.69, lon0 = 6.18, kx = 111320 * Math.cos((lat0 * Math.PI) / 180), kz = 110540;
+  const pts: RoutePoint[] = [];
+  const N = 600;
+  let d = 0;
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const r = 900 + 180 * Math.sin(3 * a) + 90 * Math.cos(5 * a + 1);
+    const x = Math.cos(a) * r * 1.2, z = Math.sin(a) * r;
+    const p = { lat: lat0 + z / kz, lon: lon0 + x / kx, ele: 220 + 4 * Math.sin(2 * a) + 2 * Math.sin(7 * a), d: 0 };
+    if (pts.length) d += haversine(pts[pts.length - 1], p);
+    p.d = d;
+    pts.push(p);
+  }
+  return { name: 'Boucle virtuelle', points: pts, lengthM: d, climbM: 0 };
+}

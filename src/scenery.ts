@@ -1,9 +1,9 @@
 // Vue du parcours : Street View (si clé Google), mini-carte OpenStreetMap et profil d'altitude.
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Route, positionAt } from './route';
+import { Route, positionAt, virtualLoop } from './route';
 import { RiderOverlay, Kit } from './avatar';
-import type { World3D } from './world3d';
+import type { World3D, RiderStage } from './world3d';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
 
@@ -29,13 +29,19 @@ export class Scenery {
   private lastPanoD = -1e9;
   private route?: Route;
   private others = new Map<string, L.CircleMarker>();
-  private otherDs: { name: string; d: number }[] = [];
+  private otherDs: { id: string; name: string; d: number; speed?: number; kit?: Kit }[] = [];
 
   private myD = 0;
   readonly overlay: RiderOverlay;
 
   private world?: World3D;
   private worldRoute?: Route;
+  private stage?: RiderStage;
+  private stageEl: HTMLCanvasElement;
+  private freeRoute?: Route;
+  private freeD = 0;
+  private grade = 0;
+  private speed = 0;
   private key = '';
   view: View = (localStorage.getItem('view') as View) || 'auto';
   routeMode = false;
@@ -43,18 +49,32 @@ export class Scenery {
   constructor(private sceneEl: HTMLElement, private svEl: HTMLElement, overlayEl: HTMLCanvasElement,
     private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
+    this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
+    setTimeout(() => this.applyView(), 0);
   }
 
   setKit(k: Kit) {
     this.overlay.kit = k;
-    this.world?.setKit({ ...k, stripe: k.stripe?.startsWith('rgba') ? '#ffffff' : k.stripe });
+    this.world?.setKit(k);
+    this.stage?.setKit(k);
   }
 
   /** Cadence et vitesse pour animer le cycliste (2D et 3D). */
   motion(cadence: number, speedKmh: number) {
     this.overlay.cadence = cadence;
     this.overlay.speedKmh = speedKmh;
-    if (this.world) this.world.cadence = cadence;
+    this.speed = speedKmh / 3.6;
+    if (this.world) { this.world.cadence = cadence; this.world.speedMs = this.speed; }
+    if (this.stage) { this.stage.cadence = cadence; this.stage.speedMs = this.speed; this.stage.grade = this.grade; }
+  }
+
+  /** Pente ressentie (%), pour la posture du cycliste par-dessus Street View. */
+  setGrade(g: number) { this.grade = g; }
+
+  /** Hors parcours : le cycliste roule sur une boucle virtuelle en 3D. */
+  freeRide(distanceM: number) {
+    this.freeD = distanceM;
+    if (this.world && !this.routeMode) this.world.d = distanceM;
   }
 
   setView(v: View) {
@@ -70,7 +90,8 @@ export class Scenery {
 
   /** Vue réellement affichée : hors parcours, toujours la route dessinée. */
   get effectiveView(): '3d' | 'streetview' | '2d' {
-    if (!this.routeMode || !this.route) return '2d';
+    if (this.view === '2d') return '2d';
+    if (!this.routeMode || !this.route) return '3d';
     if (this.view === 'auto') return this.key ? 'streetview' : '3d';
     if (this.view === 'streetview' && !this.key) return '3d';
     return this.view;
@@ -80,32 +101,44 @@ export class Scenery {
     const v = this.effectiveView;
     this.svEl.classList.toggle('hidden', v !== 'streetview');
     this.worldEl.classList.toggle('hidden', v !== '3d');
-    this.overlay.enabled = v !== '3d';
-    this.overlay.drawRoad = v === '2d';
+    const sv = v === 'streetview';
+    this.stageEl.classList.toggle('hidden', !sv);
+    this.overlay.enabled = v === '2d';
+    this.overlay.drawRoad = true;
     if (v !== '3d') this.world?.stop();
-    if (v === 'streetview' && !this.pano) {
-      try {
-        await loadGoogleMaps(this.key);
-        const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
-        this.pano ??= new StreetViewPanorama(this.svEl, {
-          addressControl: false, linksControl: false, panControl: false, zoomControl: false,
-          fullscreenControl: true, motionTracking: false, clickToGo: false, showRoadLabels: false,
-        });
-        this.lastPanoD = -1e9;
-        this.update(this.myD);
-      } catch (e) {
-        this.svEl.textContent = (e as Error).message;
-        this.overlay.drawRoad = true;
+    if (!sv) this.stage?.stop();
+    if (sv) {
+      if (!this.stage) {
+        const { RiderStage } = await import('./world3d');
+        this.stage = new RiderStage(this.stageEl, this.overlay.kit);
+      }
+      this.stage.start();
+      if (!this.pano) {
+        try {
+          await loadGoogleMaps(this.key);
+          const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
+          this.pano ??= new StreetViewPanorama(this.svEl, {
+            addressControl: false, linksControl: false, panControl: false, zoomControl: false,
+            fullscreenControl: true, motionTracking: false, clickToGo: false, showRoadLabels: false,
+          });
+          this.lastPanoD = -1e9;
+          this.update(this.myD);
+        } catch (e) {
+          this.svEl.textContent = (e as Error).message;
+        }
       }
     }
-    if (v === '3d' && this.route) {
+    if (v === '3d') {
+      const target = this.routeMode && this.route ? this.route : (this.freeRoute ??= virtualLoop());
       if (!this.world) {
         const { World3D } = await import('./world3d');
         this.world = new World3D(this.worldEl);
-        this.world.setKit({ ...this.overlay.kit, stripe: this.overlay.kit.stripe?.startsWith('rgba') ? '#ffffff' : this.overlay.kit.stripe });
+        (window as unknown as { __world: unknown }).__world = this.world;
+        this.world.setKit(this.overlay.kit);
       }
-      if (this.worldRoute !== this.route) { this.world.build(this.route); this.worldRoute = this.route; }
-      this.world.d = this.myD;
+      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; }
+      this.world.d = target === this.freeRoute ? this.freeD : this.myD;
+      this.world.otherStates = target === this.freeRoute ? [] : this.otherDs;
       this.world.start();
     }
   }
@@ -161,7 +194,7 @@ export class Scenery {
   }
 
   /** Affiche les autres cyclistes sur la carte et le profil. */
-  setOthers(list: { id: string; name: string; d: number }[]) {
+  setOthers(list: { id: string; name: string; d: number; speed?: number; kit?: Kit }[]) {
     if (!this.route || !this.map) return;
     const seen = new Set<string>();
     for (const o of list) {
@@ -178,7 +211,8 @@ export class Scenery {
     }
     for (const [id, m] of this.others) if (!seen.has(id)) { m.remove(); this.others.delete(id); }
     this.otherDs = list;
-    if (this.world) this.world.otherStates = list;
+    if (this.world && this.routeMode) this.world.otherStates = list;
+    if (this.stage) this.stage.otherStates = list.map((o) => ({ id: o.id, name: o.name, gap: o.d - this.myD, kit: o.kit }));
     this.overlay.others = list.map((o) => ({ name: o.name, gapM: o.d - this.myD }));
   }
 
