@@ -480,3 +480,4 @@ html[data-theme='light'] .scene, html[data-theme='light'] .sheet .tile { --text:
 .verdict table.vol b { font-size: .85rem; }
 .plan-week li.swim span { color: #8ee6d4; }
 .verdict small b { font-size: inherit; }
+.verdict .warn { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,122,26,.14); color: #ffc08f; font-size: .85rem; }

@@ -44,6 +44,8 @@ export interface GoalInput {
   run?: { vmaKmh: number; kmPerWeek: number; sessions: number };
   /** triathlon : natation (CSS = allure seuil en s/100 m) */
   swim?: { cssS: number; kmPerWeek: number; sessions: number };
+  /** « Viser l'objectif » : on monte vers le volume nécessaire, +10 %/semaine au plus */
+  aim?: boolean;
   /** poids actuel et poids visé (saisis dans l'appli) */
   weight?: WeightPlan;
 }
@@ -343,6 +345,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
   monday.setDate(monday.getDate() - dow + (dow >= 4 ? 7 : 0));
 
   let runKm = input.run?.kmPerWeek ?? 0;
+  let buildH = input.level?.hoursPerWeek ?? input.peakHours;
   let swimKm = input.swim?.kmPerWeek ?? 0;
   const weeks: GoalWeek[] = phases.map((phase, wi) => {
     const progress = train > 1 ? Math.min(1, wi / (train - 1)) : 1;
@@ -350,7 +353,14 @@ export function generatePlan(input: GoalInput): GoalPlan {
     if (phase === 'Récupération') ratio = 0.6;
     if (phase === 'Affûtage') ratio = wi === phases.length - 2 ? 0.45 : 0.65;
     if (phase === 'Course') ratio = 0.25;
-    const hours = Math.round(input.peakHours * ratio * 2) / 2;
+    let hours = Math.round(input.peakHours * ratio * 2) / 2;
+    if (input.aim) {
+      // montée prudente : +10 %/semaine au plus depuis ton volume actuel, semaines allégées à 60 %
+      const want = input.peakHours * (phase === 'Récupération' || phase === 'Affûtage' || phase === 'Course' ? ratio : 1);
+      if (phase === 'Récupération') hours = Math.round(buildH * 0.6 * 2) / 2;
+      else if (phase === 'Affûtage' || phase === 'Course') hours = Math.round(Math.min(want, buildH * ratio) * 2) / 2;
+      else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * 1.1) : Math.min(want, buildH * 1.1); hours = Math.round(buildH * 2) / 2; }
+    }
     const n = phase === 'Course' ? Math.min(3, input.sessionsPerWeek) : input.sessionsPerWeek;
     const kinds = weekKinds(phase, short).slice(0, n);
     // la sortie longue prend ~35 % du volume, le reste est partagé
@@ -377,7 +387,8 @@ export function generatePlan(input: GoalInput): GoalPlan {
     if (tri) {
       const run = input.run!;
       // volume de course : +7 %/semaine au plus pendant la construction, allégé en récupération et à l'affûtage
-      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * 1.07, run.kmPerWeek * 1.8);
+      const runPeak = input.aim ? Math.max(run.kmPerWeek, TRI_VOLUME[f.id]?.runKm ?? 30) : run.kmPerWeek * 1.8;
+      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * (input.aim ? 1.1 : 1.07), runPeak);
       const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.45 : 0.6) : phase === 'Course' ? 0.3 : 1;
       const weekMin = ((runKm * factor) / (run.vmaKmh * 0.7)) * 60;
       const longCap = LONG_RUN_CAP[f.id] ?? 90;

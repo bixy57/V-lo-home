@@ -207,3 +207,27 @@ export function parsePace100(v: string) {
   return n > 30 ? n : n * 60;
 }
 export const fmtPace100 = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}/100 m`;
+
+/**
+ * « Viser l'objectif » : volume de vélo au pic à prévoir (celui des 75 %, sinon celui où le gain plafonne),
+ * ce qu'une montée à +10 %/semaine permet d'atteindre, les alertes, et la date où ce volume suffit.
+ */
+export function aimVolume(input: OutlookInput, l: Level) {
+  const pts: { h: number; c: number }[] = [];
+  for (let h = 3; h <= 16; h += 0.5) pts.push({ h, c: outlook({ ...input, peakHours: h }, l, true).chance });
+  const max = Math.max(...pts.map((p) => p.c));
+  const need = pts.find((p) => p.c >= 75)?.h ?? null;
+  const plateau = pts.find((p) => p.c >= max - 1)!.h;
+  const hours = need ?? plateau;
+  const weeks = Math.max(1, (new Date(input.raceDate + 'T12:00:00').getTime() - Date.now()) / (7 * 864e5));
+  // semaines de construction (hors affûtage et course), dont 1 sur 4 allégée
+  const build = Math.max(0, Math.floor(weeks) - 3);
+  const reach = Math.max(2, l.hoursPerWeek) * Math.pow(1.1, Math.round(build * 0.75) + 1);
+  const peak = Math.min(hours, Math.round(reach * 2) / 2);
+  const warnings: string[] = [];
+  if (!need) warnings.push(`Le gain plafonne vers ${String(plateau).replace('.', ',')} h/sem. de vélo d’ici la date (${max} % au mieux) : plus d’heures n’apporteraient presque rien, c’est la date ou l’objectif qu’il faut changer.`);
+  if (reach < hours) warnings.push(`À +10 %/semaine depuis tes ${String(l.hoursPerWeek).replace('.', ',')} h actuelles, tu ne monteras qu’à ${String(peak).replace('.', ',')} h au pic avant l’affûtage.`);
+  if (hours > 12) warnings.push(`${String(hours).replace('.', ',')} h de vélo par semaine, c’est un gros volume pour un amateur : sommeil, récupération et vie de famille doivent suivre, sinon risque de surmenage.`);
+  const o = outlook({ ...input, peakHours: peak }, l);
+  return { hours, peak, need, plateau, maxChance: max, chance: o.chance, dateOk: o.dateOk, warnings };
+}
