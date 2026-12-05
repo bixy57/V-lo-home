@@ -86,6 +86,25 @@ scenery.onSvGap = (gap, keyProblem) => {
 };
 // les widgets se placent juste sous les compteurs, quelle que soit leur hauteur
 new ResizeObserver(([e]) => $('scene').style.setProperty('--hud-h', `${Math.round(e.contentRect.height)}px`)).observe(document.querySelector('.hud')!);
+// ---- Plein écran immersif : la scène prend tout l'écran, l'écran reste allumé ----
+async function setImmersive(on: boolean) {
+  document.body.classList.toggle('immersive', on);
+  $('imm-pause').classList.toggle('hidden', !on);
+  try {
+    if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    if (!on && document.fullscreenElement) await document.exitFullscreen();
+  } catch { /* plein écran refusé : la scène occupe quand même toute la page */ }
+  if (on) wakeLock ??= await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
+  requestAnimationFrame(() => scenery.refresh());
+}
+$('imm-toggle').onclick = () => setImmersive(false);
+$('btn-full').onclick = () => setImmersive(true);
+$('imm-pause').onclick = () => { $('btn-start').click(); };
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('immersive')) setImmersive(false); });
+setInterval(() => {
+  $('imm-pause').textContent = running ? '❚❚' : '▶';
+  document.body.classList.toggle('route-mode', mode === 'route');
+}, 500);
 function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
 setInterval(renderSvStatus, 2000);
 $('sv-status').onclick = () => {

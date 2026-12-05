@@ -384,3 +384,11 @@ body.no-trainer .scene { height: calc(100svh - 300px); }
 .zones { margin-bottom: 0; }
 .power { padding-top: 3px !important; padding-bottom: 3px !important; }
 .stats { gap: 1px 6px; }
+
+/* ---- Plein écran immersif ---- */
+.imm-ctrl { display: none; }
+body.immersive .imm-ctrl { display: flex; position: absolute; right: 8px; bottom: 8px; gap: 6px; z-index: 6; }
+.imm-btn { width: 44px; height: 44px; border-radius: 12px; padding: 0; background: var(--hud); color: #fff; border: 1px solid rgba(255,255,255,.15); font-size: 16px; backdrop-filter: blur(6px); }
+body.immersive .scene { position: fixed; inset: 0; width: 100vw; height: 100dvh !important; min-height: 0; border-radius: 0; border: 0; z-index: 60; }
+body.immersive .scene .banner { right: 110px; }
+.controls { grid-template-columns: 1.4fr 1fr 56px; }
