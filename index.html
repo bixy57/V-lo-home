@@ -55,9 +55,10 @@
             </div>
             <div class="power-row">
               <div class="side"><small>FC · bpm</small><b id="m-hr">--</b><em id="mm-hr">moy – · max –</em></div>
-              <div class="main"><b id="m-power">--</b><i>W · <span id="m-wkg">--</span> W/kg</i><em id="mm-power">moy – · max –</em></div>
+              <div class="main"><div class="pw-line"><b id="m-power">--</b><span class="wkg"><b id="m-wkg">--</b><i>W/kg</i></span></div><i class="pw-unit">W · moy. 3 s</i><em id="mm-power">moy – · max –</em></div>
               <div class="side"><small>Cadence · rpm</small><b id="m-cadence">--</b><em id="mm-cad">moy – · max –</em></div>
             </div>
+            <canvas id="power-chart" class="power-chart"></canvas>
           </div>
 
           <div class="card grade">

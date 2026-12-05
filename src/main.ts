@@ -45,6 +45,9 @@ let virtSpeed = 0; // vitesse virtuelle (m/s)
 let profile = loadProfile();
 let massKg = totalMass(profile);
 let energyKj = 0;
+let virtEle = 200; // altitude virtuelle (mode Pente) pour le .fit
+let laps: number[] = []; // instants (s) de début de tour
+let lapStep = -1;
 /** Statistiques de la sortie : D+, puissance normalisée (NP), TSS, moyennes et max. */
 const st = { climb: 0, np30: [] as number[], np4: 0, npN: 0, pSum: 0, pMax: 0, pN: 0, hSum: 0, hMax: 0, hN: 0, cSum: 0, cMax: 0, cN: 0, lastEle: NaN };
 function resetStats() { Object.assign(st, { climb: 0, np30: [], np4: 0, npN: 0, pSum: 0, pMax: 0, pN: 0, hSum: 0, hMax: 0, hN: 0, cSum: 0, cMax: 0, cN: 0, lastEle: NaN }); }
@@ -824,6 +827,7 @@ $('btn-start').onclick = async () => {
     routeD = 0;
     virtSpeed = 0;
     energyKj = 0;
+    virtEle = 200; laps = [0]; lapStep = -1;
     resetStats();
     powerUps.reset();
     resetBots();
@@ -883,6 +887,9 @@ $('btn-stop').onclick = async () => {
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
       samples,
+      laps: [...new Set(laps)].sort((a, b) => a - b),
+      ftp,
+      kcal: Math.round(energyKj),
     };
     await saveRide(lastRide);
     if (icuCfg.apiKey && localStorage.getItem('icuAuto') === '1') {
@@ -1037,7 +1044,12 @@ setInterval(() => {
     hr: live.heartRate,
     distance: Math.round(distance),
   });
-  tickStats(pos?.ele, currentGrade());
+  if (!pos) virtEle += (virtSpeed * currentGrade()) / 100;
+  // tours : un par bloc de séance, sinon tous les 5 km
+  if (mode === 'workout') { const at = stepAt(workout, elapsed); if (at && at.index !== lapStep) { if (lapStep >= 0) laps.push(elapsed); lapStep = at.index; } }
+  else if (Math.floor(distance / 5000) > Math.floor((samples[samples.length - 2]?.distance ?? 0) / 5000)) laps.push(elapsed);
+  if (!pos && samples.length) samples[samples.length - 1].ele = Math.round(virtEle * 10) / 10;
+  tickStats(pos?.ele ?? virtEle, currentGrade());
   if (mode === 'workout' && !stepAt(workout, elapsed)) {
     $('wk-step').textContent = 'Séance terminée 🎉';
   }
@@ -1089,7 +1101,8 @@ function render() {
   $('m-time').textContent = fmtTime(elapsed);
   if (mode === 'ftp') renderFtpTest();
   $('m-kcal').textContent = String(Math.round(energyKj));
-  $('m-wkg').textContent = live.powerW !== undefined ? (live.powerW / profile.weightKg).toFixed(1) : '--';
+  $('m-wkg').textContent = p3 !== undefined ? (p3 / profile.weightKg).toFixed(1) : '--';
+  drawPowerChart();
   $('m-dist').textContent = (distance / 1000).toFixed(2);
   $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1) : '0.0';
   $('m-climb').textContent = String(Math.round(st.climb));
@@ -1110,6 +1123,26 @@ function render() {
     }
     drawWorkout();
   }
+}
+
+/** Graphique de puissance en direct : 2 dernières minutes, barres colorées par zone, ligne de FTP. */
+function drawPowerChart() {
+  const c = $<HTMLCanvasElement>('power-chart');
+  if (!c.clientWidth) return;
+  const dpr = devicePixelRatio, w = (c.width = c.clientWidth * dpr), h = (c.height = c.clientHeight * dpr);
+  const ctx = c.getContext('2d')!;
+  const pts = samples.slice(-120).map((x) => x.power ?? 0);
+  const top = Math.max(ftp * 1.5, ...pts) || 1;
+  const bw = w / 120;
+  const ZC = ['#9aa4ae', '#2b7de9', '#3ad07a', '#e6c229', '#ff7a1a', '#e5484d'];
+  pts.forEach((p, i) => {
+    const pct = (p / ftp) * 100, z = pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
+    ctx.fillStyle = ZC[z];
+    const bh = (p / top) * h;
+    ctx.fillRect(w - (pts.length - i) * bw, h - bh, Math.max(1, bw - 0.5 * dpr), bh);
+  });
+  ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = dpr;
+  const fy = h - (ftp / top) * h; ctx.beginPath(); ctx.moveTo(0, fy); ctx.lineTo(w, fy); ctx.stroke();
 }
 
 /** Mini-profil des 1,5 km à venir, coloré selon la pente. */

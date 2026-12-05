@@ -20,6 +20,9 @@ export interface Ride {
   distanceM: number;
   avgPower: number;
   samples: Sample[];
+  laps?: number[]; // débuts de tour (s)
+  ftp?: number;
+  kcal?: number;
 }
 
 const DB = 'velo-maison';

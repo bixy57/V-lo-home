@@ -17,24 +17,45 @@ export function rideToFit(ride: Ride): Uint8Array {
   let climb = 0;
   for (let i = 1; i < s.length; i++) climb += Math.max(0, (s[i].ele ?? 0) - (s[i - 1].ele ?? 0));
 
-  const totals = {
-    timestamp: end,
-    startTime: start,
-    totalElapsedTime: ride.durationS,
-    totalTimerTime: ride.durationS,
-    totalDistance: ride.distanceM,
-    avgSpeed: avg(speed),
-    maxSpeed: max(speed),
-    avgPower: avg(power) !== undefined ? Math.round(avg(power)!) : undefined,
-    maxPower: max(power),
-    avgCadence: avg(cad) !== undefined ? Math.round(avg(cad)!) : undefined,
-    maxCadence: max(cad) !== undefined ? Math.round(max(cad)!) : undefined,
-    avgHeartRate: avg(hr) !== undefined ? Math.round(avg(hr)!) : undefined,
-    maxHeartRate: max(hr),
-    totalAscent: hasGps ? Math.round(climb) : undefined,
-    sport: 'cycling',
-    subSport: hasGps ? 'virtualActivity' : 'indoorCycling',
+  // puissance normalisée (moyenne glissante 30 s à la puissance 4), IF et TSS
+  const np = (() => {
+    const p = s.map((x) => x.power ?? 0);
+    if (p.length < 30) return avg(power);
+    let acc = 0, n = 0, win = 0;
+    for (let i = 0; i < p.length; i++) { win += p[i] - (i >= 30 ? p[i - 30] : 0); if (i >= 29) { acc += (win / 30) ** 4; n++; } }
+    return (acc / n) ** 0.25;
+  })();
+  const ftp = ride.ftp;
+  const ifac = np && ftp ? np / ftp : undefined;
+  const tss = np && ftp && ifac ? (ride.durationS * np * ifac) / (ftp * 3600) * 100 : undefined;
+  const kcal = ride.kcal ?? (avg(power) ? Math.round((avg(power)! * ride.durationS) / 1000) : undefined);
+
+  /** Totaux d'une portion de la sortie (tour ou séance entière). */
+  const sum = (t0: number, t1: number) => {
+    const part = s.filter((x) => x.t > t0 && x.t <= t1);
+    const n = (k: 'power' | 'cadence' | 'hr' | 'speed') => part.map((x) => x[k]).filter((v): v is number => v !== undefined);
+    const pw = n('power'), cd = n('cadence'), h = n('hr'), sp = n('speed').map((v) => v / 3.6);
+    let up = 0, down = 0;
+    for (let i = 1; i < part.length; i++) { const d = (part[i].ele ?? 0) - (part[i - 1].ele ?? 0); if (d > 0) up += d; else down -= d; }
+    const d0 = s.filter((x) => x.t <= t0).at(-1)?.distance ?? 0, d1 = part.at(-1)?.distance ?? d0;
+    const r = (v?: number) => (v === undefined ? undefined : Math.round(v));
+    return {
+      timestamp: at(t1), startTime: at(t0), totalElapsedTime: t1 - t0, totalTimerTime: t1 - t0, totalDistance: d1 - d0,
+      avgSpeed: avg(sp), maxSpeed: max(sp), avgPower: r(avg(pw)), maxPower: max(pw), avgCadence: r(avg(cd)), maxCadence: r(max(cd)),
+      avgHeartRate: r(avg(h)), maxHeartRate: max(h), totalAscent: r(up), totalDescent: r(down),
+      totalCalories: r(pw.length ? (avg(pw)! * (t1 - t0)) / 1000 : undefined),
+      sport: 'cycling', subSport: hasGps ? 'virtualActivity' : 'indoorCycling',
+    };
   };
+  const totals = {
+    ...sum(-1, ride.durationS),
+    startTime: start, totalElapsedTime: ride.durationS, totalTimerTime: ride.durationS,
+    totalCalories: kcal,
+    normalizedPower: np !== undefined ? Math.round(np) : undefined,
+    intensityFactor: ifac, trainingStressScore: tss, thresholdPower: ftp,
+  };
+  void climb; void speed; void cad; void hr;
+  const lapStarts = (ride.laps?.length ? ride.laps : [0]).filter((t) => t < ride.durationS);
 
   const e = new Encoder();
   const put = (num: number, m: Record<string, unknown>) => e.onMesg(num, m as never);
@@ -62,8 +83,11 @@ export function rideToFit(ride: Ride): Uint8Array {
   }
 
   put(Profile.MesgNum.EVENT, { timestamp: end, event: 'timer', eventType: 'stopAll' });
-  put(Profile.MesgNum.LAP, { ...totals, messageIndex: 0 });
-  put(Profile.MesgNum.SESSION, { ...totals, messageIndex: 0, firstLapIndex: 0, numLaps: 1 });
+  lapStarts.forEach((t0, i) => {
+    const t1 = lapStarts[i + 1] ?? ride.durationS;
+    put(Profile.MesgNum.LAP, { ...sum(t0, t1), messageIndex: i, event: 'lap', eventType: 'stop', lapTrigger: i === lapStarts.length - 1 ? 'sessionEnd' : 'manual' });
+  });
+  put(Profile.MesgNum.SESSION, { ...totals, messageIndex: 0, firstLapIndex: 0, numLaps: lapStarts.length, event: 'session', eventType: 'stop', trigger: 'activityEnd' });
   put(Profile.MesgNum.ACTIVITY, {
     timestamp: end, totalTimerTime: ride.durationS, numSessions: 1, type: 'manual', event: 'activity', eventType: 'stop',
     localTimestamp: Utils.convertDateToDateTime(end) - end.getTimezoneOffset() * 60,
