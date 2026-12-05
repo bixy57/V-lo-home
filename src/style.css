@@ -231,3 +231,12 @@ body.with-slope .gear-widget { bottom: 14px; }
 .sum-line { text-align: center; margin: 6px 0; }
 .sum-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
 .world3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.ev-join { display: flex; gap: 8px; margin: 10px 0; }
+.ev-join input { flex: 1; min-width: 0; width: auto; text-transform: uppercase; letter-spacing: .2em; font-weight: 700; }
+.ev-join button { flex: none; width: auto; }
+.ev-create summary { cursor: pointer; font-weight: 600; margin: 6px 0 10px; }
+.ev-banner { position: absolute; left: 8px; right: 8px; top: 214px; background: rgba(255,106,19,.92); color: #fff; font-weight: 700; padding: 8px 12px; border-radius: 12px; text-align: center; font-size: .92rem; }
+.countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 9rem; font-weight: 900; color: #fff; text-shadow: 0 6px 30px rgba(0,0,0,.6); pointer-events: none; }
+.ev-tag { font-size: .7rem; padding: 2px 6px; border-radius: 6px; background: var(--accent); color: #fff; margin-right: 4px; }
+.ev-tag.sortie { background: var(--accent2); color: #041018; }

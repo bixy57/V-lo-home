@@ -1,0 +1,90 @@
+// Événements de groupe : sorties et courses à heure fixe, partagées par un code à 6 caractères.
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config';
+import { riderId } from './leaderboard';
+import { haversine, Route, RoutePoint } from './route';
+
+let client: SupabaseClient | undefined;
+const db = () => (client ??= createClient(SUPABASE_URL, SUPABASE_KEY));
+
+export interface VeloEvent {
+  id: string;
+  code: string;
+  title: string;
+  kind: 'sortie' | 'course';
+  start_at: string;
+  route_name: string;
+  created_by: string;
+  route_points?: [number, number, number][];
+}
+
+/** Trace allégée (un point tous les ~25 m) pour la partager. */
+function compress(route: Route): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  let last = -1e9;
+  for (const p of route.points) {
+    if (p.d - last >= 25 || p === route.points[route.points.length - 1]) {
+      out.push([Math.round(p.lat * 1e5) / 1e5, Math.round(p.lon * 1e5) / 1e5, Math.round(p.ele)]);
+      last = p.d;
+    }
+  }
+  return out;
+}
+
+export function routeFromEvent(e: VeloEvent): Route {
+  const pts: RoutePoint[] = [];
+  let climb = 0;
+  for (const [lat, lon, ele] of e.route_points ?? []) {
+    const prev = pts[pts.length - 1];
+    const d = prev ? prev.d + haversine(prev, { lat, lon }) : 0;
+    if (prev) climb += Math.max(0, ele - prev.ele);
+    pts.push({ lat, lon, ele, d });
+  }
+  return { name: e.route_name, points: pts, lengthM: pts[pts.length - 1]?.d ?? 0, climbM: Math.round(climb) };
+}
+
+const newCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+
+export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date, route: Route, by: string): Promise<VeloEvent> {
+  for (let i = 0; i < 3; i++) {
+    const { data, error } = await db().from('events').insert({
+      code: newCode(), title: title.slice(0, 60), kind, start_at: startAt.toISOString(),
+      route_name: route.name.slice(0, 80), route_points: compress(route), created_by: by.slice(0, 24) || 'Cycliste',
+    }).select('id, code, title, kind, start_at, route_name, created_by').single();
+    if (!error) return data as VeloEvent;
+    if (!error.message.includes('duplicate')) throw new Error(error.message);
+  }
+  throw new Error('Impossible de créer l’événement');
+}
+
+export async function upcomingEvents(): Promise<VeloEvent[]> {
+  const since = new Date(Date.now() - 2 * 3600_000).toISOString();
+  const { data, error } = await db().from('events')
+    .select('id, code, title, kind, start_at, route_name, created_by')
+    .eq('is_public', true).gte('start_at', since).order('start_at').limit(20);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as VeloEvent[];
+}
+
+export async function eventByCode(code: string): Promise<VeloEvent | null> {
+  const { data, error } = await db().from('events').select('*').eq('code', code.toUpperCase().trim()).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as VeloEvent | null;
+}
+
+export async function eventFull(id: string): Promise<VeloEvent> {
+  const { data, error } = await db().from('events').select('*').eq('id', id).single();
+  if (error) throw new Error(error.message);
+  return data as VeloEvent;
+}
+
+export async function submitResult(eventId: string, name: string, timeS: number, avgW: number) {
+  await db().from('event_results').insert({ event_id: eventId, rider_id: riderId(), rider_name: name.slice(0, 24) || 'Cycliste', time_s: Math.round(timeS), avg_watts: Math.round(avgW) });
+}
+
+export async function eventResults(eventId: string) {
+  const { data, error } = await db().from('event_results').select('rider_id, rider_name, time_s, avg_watts').eq('event_id', eventId).order('time_s').limit(100);
+  if (error) throw new Error(error.message);
+  const me = riderId();
+  return (data ?? []).map((r) => ({ name: r.rider_name as string, time: r.time_s as number, watts: r.avg_watts as number | null, me: r.rider_id === me }));
+}

@@ -64,6 +64,8 @@
         </div>
 
         <div id="seg-live" class="seg-live hidden"></div>
+        <div id="ev-banner" class="ev-banner hidden"></div>
+        <div id="countdown" class="countdown hidden"></div>
         <div id="toast" class="toast hidden"></div>
         <div id="draft-badge" class="draft-badge hidden">🌀 Dans la roue <b id="draft-pct">−0 %</b></div>
         <button id="pu-btn" class="pu-btn hidden"><span id="pu-icon">🎁</span><small id="pu-label">Bonus</small></button>
@@ -151,6 +153,22 @@
     <!-- ============ PARCOURS ============ -->
     <main id="page-route" class="page hidden">
       <h2 class="title">Parcours</h2>
+      <div class="panel">
+        <h3>Événements de groupe</h3>
+        <ul id="ev-list" class="seg-list"><li class="hint">Chargement…</li></ul>
+        <div class="ev-join">
+          <input id="ev-code" type="text" maxlength="6" placeholder="Code" autocapitalize="characters" />
+          <button id="ev-join" class="secondary">Rejoindre</button>
+        </div>
+        <details class="ev-create">
+          <summary>Créer un événement avec le parcours chargé</summary>
+          <label class="col">Titre <input id="ev-title" type="text" maxlength="60" placeholder="Sortie du dimanche" /></label>
+          <label>Type <select id="ev-kind"><option value="sortie">Sortie de groupe</option><option value="course">Course</option></select></label>
+          <label class="col">Départ <input id="ev-start" type="datetime-local" /></label>
+          <button id="ev-create" class="big">Créer et partager</button>
+          <p id="ev-created" class="summary"></p>
+        </details>
+      </div>
       <div class="panel">
         <label class="col">Bibliothèque <select id="lib-select"><option value="">— choisir un parcours —</option></select></label>
         <p id="lib-desc" class="hint"></p>

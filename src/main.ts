@@ -8,6 +8,7 @@ import { Multiplayer } from './multiplayer';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
+import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults } from './events';
 import { GEARS, NEUTRAL_GEAR, gearGradeOffset, gearDevelopment, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
@@ -823,7 +824,15 @@ keyInput.onchange = () => { localStorage.setItem('gkey', keyInput.value.trim());
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
   $('route-info').textContent = 'Chargement du parcours…';
   try {
-    route = parseGpx(await getGpx(), fallbackName);
+    await useRoute(parseGpx(await getGpx(), fallbackName));
+  } catch (err) {
+    $('route-info').textContent = `Erreur : ${(err as Error).message}`;
+  }
+}
+
+async function useRoute(r: Route) {
+  {
+    route = r;
     routeD = 0;
     virtSpeed = 0;
     resetBots();
@@ -833,9 +842,147 @@ async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
     await scenery.setRoute(route, keyInput.value.trim());
     applyResistance();
     render();
-  } catch (err) {
-    $('route-info').textContent = `Erreur : ${(err as Error).message}`;
   }
+}
+
+// ---- Événements de groupe ----
+let currentEvent: VeloEvent | null = null;
+let eventStarted = false;
+let eventFinished = false;
+let eventPower = { sum: 0, n: 0 };
+const fmtWhen = (iso: string) => new Date(iso).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+async function renderEvents() {
+  const ul = $('ev-list');
+  try {
+    const evs = await upcomingEvents();
+    ul.innerHTML = evs.length ? '' : '<li class="hint">Aucun événement prévu. Crée le premier !</li>';
+    for (const e of evs) {
+      const li = document.createElement('li');
+      const sp = document.createElement('span');
+      sp.innerHTML = `<i class="ev-tag ${e.kind}">${e.kind === 'course' ? 'Course' : 'Sortie'}</i>`;
+      sp.append(`${fmtWhen(e.start_at)} · ${e.title} · ${e.route_name}`);
+      const b = document.createElement('button');
+      b.textContent = currentEvent?.id === e.id ? 'Inscrit ✓' : 'Rejoindre';
+      b.onclick = () => joinEvent(e);
+      li.append(sp, b);
+      ul.append(li);
+    }
+  } catch (e) {
+    ul.innerHTML = `<li class="hint">Événements indisponibles (${(e as Error).message})</li>`;
+  }
+}
+
+async function joinEvent(e: VeloEvent) {
+  try {
+    const full = e.route_points ? e : await eventFull(e.id);
+    await useRoute(routeFromEvent(full));
+    currentEvent = full;
+    eventStarted = false;
+    eventFinished = false;
+    mpRoom.value = `evt-${full.code}`;
+    if (mp.available) { await mp.join(`evt-${full.code.toLowerCase()}`, playerName()); $('mp-join').textContent = 'Quitter le salon'; }
+    selectMode('route');
+    showPage('ride');
+    tickEvent();
+    renderEvents();
+  } catch (err) {
+    alert(`Impossible de rejoindre : ${(err as Error).message}`);
+  }
+}
+
+$('ev-join').onclick = async () => {
+  const code = $<HTMLInputElement>('ev-code').value.trim().toUpperCase();
+  if (code.length !== 6) { alert('Le code fait 6 caractères.'); return; }
+  const e = await eventByCode(code).catch(() => null);
+  if (!e) { alert('Aucun événement avec ce code.'); return; }
+  joinEvent(e);
+};
+
+const evStart = $<HTMLInputElement>('ev-start');
+{
+  const d = new Date(Date.now() + 3600_000);
+  d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
+  evStart.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+$('ev-create').onclick = async () => {
+  if (!route) { alert('Charge d’abord un parcours (bibliothèque ou GPX).'); return; }
+  const start = new Date(evStart.value);
+  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60000) { alert('Choisis une heure de départ à venir.'); return; }
+  try {
+    const kind = $<HTMLSelectElement>('ev-kind').value as 'sortie' | 'course';
+    const e = await createEvent($<HTMLInputElement>('ev-title').value.trim() || (kind === 'course' ? 'Course' : 'Sortie de groupe'), kind, start, route, playerName());
+    const url = `${location.origin}${location.pathname}?event=${e.code}`;
+    $('ev-created').innerHTML = `Code : <b>${e.code}</b> · départ ${fmtWhen(e.start_at)}<br><span class="hint">${url}</span>`;
+    if (navigator.share) navigator.share({ title: e.title, text: `Rejoins-moi sur Vélo Maison : ${e.title}, ${fmtWhen(e.start_at)}. Code ${e.code}`, url }).catch(() => {});
+    await joinEvent({ ...e, route_points: undefined });
+  } catch (err) {
+    alert(`Création impossible : ${(err as Error).message}`);
+  }
+};
+
+/** Compte à rebours, départ automatique et arrivée. */
+function tickEvent() {
+  const banner = $('ev-banner');
+  const cd = $('countdown');
+  if (!currentEvent || mode !== 'route') { banner.classList.add('hidden'); cd.classList.add('hidden'); return; }
+  const startMs = Date.parse(currentEvent.start_at);
+  const dt = Math.ceil((startMs - Date.now()) / 1000);
+  if (!eventStarted && dt > 0) {
+    banner.classList.remove('hidden');
+    banner.textContent = `${currentEvent.kind === 'course' ? '🏁 Course' : '🚴 Sortie'} « ${currentEvent.title} » · départ dans ${fmtTime(dt)} · ${mp.active().length + 1} inscrit(s)`;
+    cd.classList.toggle('hidden', dt > 10);
+    cd.textContent = String(dt);
+    return;
+  }
+  if (!eventStarted) {
+    eventStarted = true;
+    cd.textContent = 'Partez !';
+    cd.classList.remove('hidden');
+    setTimeout(() => cd.classList.add('hidden'), 1500);
+    routeD = 0; virtSpeed = 0; eventPower = { sum: 0, n: 0 };
+    if (running) { running = false; $('btn-stop').click(); }
+    if (!running) $('btn-start').click();
+  }
+  if (eventStarted && !eventFinished && route) {
+    if (running) { eventPower.sum += live.powerW ?? 0; eventPower.n++; }
+    const t = Math.max(0, Math.round((Date.now() - startMs) / 1000));
+    banner.classList.remove('hidden');
+    banner.textContent = `${currentEvent.kind === 'course' ? '🏁' : '🚴'} ${currentEvent.title} · ${fmtTime(t)} · ${((route.lengthM - routeD) / 1000).toFixed(1)} km restants`;
+    if (routeD >= route.lengthM - 1) {
+      eventFinished = true;
+      const ev = currentEvent;
+      submitResult(ev.id, playerName(), t, eventPower.n ? eventPower.sum / eventPower.n : 0)
+        .catch(() => {})
+        .finally(() => showEventResults(ev));
+    }
+  }
+}
+setInterval(tickEvent, 1000);
+
+async function showEventResults(e: VeloEvent) {
+  $('board-title').textContent = `Résultats · ${e.title}`;
+  const ol = $('board');
+  ol.innerHTML = '<li><span>Chargement…</span></li>';
+  $('board-sheet').classList.remove('hidden');
+  try {
+    const rows = await eventResults(e.id);
+    ol.innerHTML = '';
+    for (const r of rows) {
+      const li = document.createElement('li');
+      if (r.me) li.className = 'me';
+      const n = document.createElement('span'); n.textContent = r.name;
+      const t = document.createElement('b'); t.textContent = `${fmtTime(r.time)}${r.watts ? ` · ${r.watts} W` : ''}`;
+      li.append(n, t);
+      ol.append(li);
+    }
+  } catch (err) { ol.innerHTML = `<li><span>${(err as Error).message}</span></li>`; }
+}
+
+renderEvents();
+{
+  const code = new URLSearchParams(location.search).get('event');
+  if (code) eventByCode(code).then((e) => e && joinEvent(e)).catch(() => {});
 }
 
 $<HTMLInputElement>('gpx').onchange = (e) => {
