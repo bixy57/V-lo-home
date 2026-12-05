@@ -116,6 +116,7 @@ function flowerTexture() {
   }, false);
 }
 
+let skyMat: THREE.ShaderMaterial;
 function skyDome() {
   const geo = new THREE.SphereGeometry(4000, 32, 16);
   const mat = new THREE.ShaderMaterial({
@@ -127,6 +128,7 @@ function skyDome() {
         float s = max(dot(vDir, sun), 0.0); c += vec3(1.0,0.92,0.75) * (pow(s, 600.0) * 1.5 + pow(s, 12.0) * 0.18);
         gl_FragColor = vec4(c, 1.0); }`,
   });
+  skyMat = mat;
   const m = new THREE.Mesh(geo, mat);
   m.renderOrder = -1;
   m.frustumCulled = false;
@@ -208,6 +210,32 @@ function houseGeo(wall: string, roof: string) {
 
 type Other = Rider3D & { shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
 
+export interface Marker { d: number; kind: 'finish' | 'sprint' | 'climb'; label: string }
+export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
+export type Weather = 'clear' | 'cloudy' | 'rain' | 'fog';
+const AMBIENCE: Record<TimeOfDay, { top: string; mid: string; bottom: string; cloud: string; sun: [number, number, number]; sunColor: string; sunI: number; hemiColor: string; hemi: number; fog: number; exposure: number }> = {
+  morning: { top: '#5a86c4', mid: '#f0c6a4', bottom: '#f6dcc2', cloud: '#ffe6d2', sun: [40, 14, 30], sunColor: '#ffd2a0', sunI: 2.0, hemiColor: '#ffe7d0', hemi: 1.2, fog: 1.3, exposure: 1.1 },
+  day: { top: '#3f82cc', mid: '#93c3ea', bottom: '#d9e8f1', cloud: '#ffffff', sun: [-30, 45, 20], sunColor: '#fff1d6', sunI: 2.6, hemiColor: '#e2f1ff', hemi: 1.45, fog: 1, exposure: 1.15 },
+  evening: { top: '#34508a', mid: '#d6a585', bottom: '#ead2bb', cloud: '#ffd2b0', sun: [-45, 11, -35], sunColor: '#ffc08a', sunI: 2.1, hemiColor: '#ffe6d0', hemi: 1.15, fog: 1.1, exposure: 1.12 },
+  night: { top: '#04081a', mid: '#0d1830', bottom: '#1b2640', cloud: '#56607a', sun: [20, 40, -30], sunColor: '#b8c8ff', sunI: 0.55, hemiColor: '#8fa8d8', hemi: 0.42, fog: 1.4, exposure: 0.95 },
+};
+const WEATHER: Record<Weather, { grey: number; sun: number; hemi: number; fog: number }> = {
+  clear: { grey: 0, sun: 1, hemi: 1, fog: 1 },
+  cloudy: { grey: 0.45, sun: 0.45, hemi: 1.1, fog: 1.4 },
+  rain: { grey: 0.7, sun: 0.3, hemi: 0.95, fog: 2.4 },
+  fog: { grey: 0.55, sun: 0.4, hemi: 1.1, fog: 5.5 },
+};
+/** Heure du jour d'après l'heure réelle (lever/coucher moyens en Lorraine selon le mois). */
+export function realTimeOfDay(d = new Date()): TimeOfDay {
+  const rise = [8.3, 7.8, 7.0, 7.0, 6.1, 5.5, 5.7, 6.4, 7.2, 8.0, 7.6, 8.2][d.getMonth()];
+  const set = [17.1, 17.9, 18.7, 20.4, 21.1, 21.6, 21.5, 20.8, 19.8, 18.7, 17.1, 16.7][d.getMonth()];
+  const h = d.getHours() + d.getMinutes() / 60;
+  if (h < rise - 0.5 || h > set + 0.6) return 'night';
+  if (h < rise + 1.2) return 'morning';
+  if (h > set - 1.3) return 'evening';
+  return 'day';
+}
+
 export class World3D {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -223,6 +251,12 @@ export class World3D {
   renderMs = 0;
   private worldGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
+  private sky!: THREE.ShaderMaterial;
+  private hemi!: THREE.HemisphereLight;
+  private cloudMat?: THREE.SpriteMaterial;
+  private rain?: THREE.LineSegments;
+  private sunDir = new THREE.Vector3(-30, 45, 20);
+  ambience: { time: TimeOfDay; weather: Weather } = { time: 'day', weather: 'clear' };
   private last = performance.now();
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -238,6 +272,7 @@ export class World3D {
   cadence = 0;
   speedMs = 0;
   kit: Kit = { base: '#ff7a1a', stripe: '#ffffff', helmet: '#f7f7f7' };
+  camMode: 'chase' | 'side' | 'drone' | 'bars' = (localStorage.getItem('camMode') as 'chase') || 'chase';
   otherStates: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[] = [];
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -251,7 +286,9 @@ export class World3D {
     this.scene.background = new THREE.Color(HORIZON);
     this.scene.fog = new THREE.FogExp2(HORIZON, 0.00105); // perspective aérienne : le lointain bleuit
     this.scene.add(skyDome());
-    this.scene.add(new THREE.HemisphereLight('#e2f1ff', '#6b7a45', 1.45));
+    this.sky = skyMat;
+    this.hemi = new THREE.HemisphereLight('#e2f1ff', '#6b7a45', 1.45);
+    this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff1d6', 2.6);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -467,7 +504,7 @@ export class World3D {
       mounts.setColorAt(k, tint.setHSL(0.57, 0.18, 0.6 + rand(k + 609) * 0.12));
     }
     this.worldGroup.add(mounts);
-    const cloudMat = new THREE.SpriteMaterial({ map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.75 });
+    const cloudMat = (this.cloudMat = new THREE.SpriteMaterial({ map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.75 }));
     for (let k = 0; k < 26; k++) {
       const a = rand(k + 701) * Math.PI * 2, r = 600 + rand(k + 703) * (rMax + 1600);
       const c = new THREE.Sprite(cloudMat);
@@ -507,8 +544,10 @@ export class World3D {
     for (const m of this.near) { m.frustumCulled = false; m.receiveShadow = true; this.scene.add(m); }
     tuft.castShadow = false;
     this.nearKey = NaN;
+    this.buildCrowd();
+    this.setMarkers(this.markers);
 
-    if (!this.me) { this.me = createRider(this.kit); this.scene.add(this.me.group); }
+    if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
   }
@@ -516,7 +555,7 @@ export class World3D {
   setKit(k: Kit) {
     this.kit = k;
     if (this.me) { this.scene.remove(this.me.group); this.me.dispose(); }
-    this.me = createRider(k);
+    this.me = createRider(k, { frame: k.frame });
     this.scene.add(this.me.group);
   }
 
@@ -602,6 +641,152 @@ export class World3D {
   }
   stop() { this.running = false; }
 
+  private markers: Marker[] = [];
+  private markerGroup = new THREE.Group();
+  private crowd?: { body: THREE.InstancedMesh; head: THREE.InstancedMesh; legs: THREE.InstancedMesh; spots: { d: number; m: THREE.Matrix4; h: THREE.Matrix4; phase: number }[] };
+
+  /** Arches (arrivée, sprint, grimpeur) avec banderoles, et spectateurs autour. */
+  setMarkers(ms: Marker[]) {
+    this.markers = ms;
+    this.markerGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
+    this.markerGroup.clear();
+    if (!this.samples.length) return;
+    if (!this.markerGroup.parent) this.scene.add(this.markerGroup);
+    const post = new THREE.CylinderGeometry(0.12, 0.14, 4.6, 8);
+    for (const mk of ms) {
+      const p = this.at(mk.d);
+      const col = mk.kind === 'finish' ? '#f2f2f2' : mk.kind === 'sprint' ? '#2fbf71' : '#e5484d';
+      const g = new THREE.Group();
+      const postMat = new THREE.MeshStandardMaterial({ color: '#2a2f36', roughness: 0.6 });
+      const half = ROAD_W / 2 + 0.5;
+      for (const side of [-1, 1]) {
+        const m = new THREE.Mesh(post, postMat);
+        m.position.set(side * half, 2.3, 0); m.castShadow = true; g.add(m);
+      }
+      const tex = canvasTex(1024, 128, (ctx) => {
+        if (mk.kind === 'finish') { for (let x = 0; x < 1024; x += 32) for (let y = 0; y < 128; y += 32) { ctx.fillStyle = ((x + y) / 32) % 2 ? '#111' : '#f5f5f5'; ctx.fillRect(x, y, 32, 32); } ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(200, 22, 624, 84); }
+        else if (mk.kind === 'climb') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1024, 128); ctx.fillStyle = '#e5484d'; for (let x = 20; x < 1024; x += 60) for (let y = 20; y < 128; y += 50) { ctx.beginPath(); ctx.arc(x + ((y / 50) % 2) * 30, y, 13, 0, 7); ctx.fill(); } ctx.fillStyle = 'rgba(160,20,30,.88)'; ctx.fillRect(200, 22, 624, 84); }
+        else { ctx.fillStyle = '#1f9d57'; ctx.fillRect(0, 0, 1024, 128); ctx.fillStyle = '#16804a'; ctx.fillRect(200, 22, 624, 84); }
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 64px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(mk.label.toUpperCase().slice(0, 22), 512, 66);
+      }, false);
+      const banner = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.4, 1.0, 0.18), [postMat, postMat, postMat, postMat, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 })]);
+      banner.position.set(0, 4.3, 0); banner.castShadow = true; g.add(banner);
+      // petites banderoles le long de la route avant la ligne
+      const flagMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.9, side: THREE.DoubleSide });
+      for (let k = 1; k <= 6; k++) {
+        const q = this.at(mk.d - k * 14);
+        for (const side of [-1, 1]) {
+          const f = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.5), flagMat);
+          const lat = side * (ROAD_W / 2 + 0.35);
+          f.position.set(q.x - q.dirZ * lat, q.y + 0.55, q.z + q.dirX * lat);
+          f.rotation.y = Math.atan2(q.dirX, q.dirZ) + Math.PI / 2;
+          this.markerGroup.add(f);
+        }
+      }
+      g.position.set(p.x, p.y, p.z);
+      // l'arche est perpendiculaire à la route : l'axe Z du groupe suit la route
+      g.lookAt(p.x + p.dirX, p.y, p.z + p.dirZ);
+      this.markerGroup.add(g);
+    }
+    this.buildCrowd();
+  }
+
+  /** Spectateurs dans les montées raides et autour des arches. */
+  private buildCrowd() {
+    if (this.crowd) { this.scene.remove(this.crowd.body, this.crowd.head, this.crowd.legs); this.crowd.body.dispose(); this.crowd.head.dispose(); this.crowd.legs.dispose(); this.crowd = undefined; }
+    const s = this.samples;
+    if (!s.length) return;
+    const spots: { d: number; lat: number }[] = [];
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i + 4 < s.length && spots.length < 360; i++) {
+      const sl = (s[i + 4].y - s[i].y) / ((s[i + 4].d - s[i].d) || 1);
+      if (sl > 0.055 && rnd() < 0.55) spots.push({ d: s[i].d, lat: (rnd() < 0.5 ? -1 : 1) * (ROAD_W / 2 + 0.9 + rnd() * 1.6) });
+    }
+    for (const mk of this.markers) for (let k = 0; k < 40 && spots.length < 420; k++) spots.push({ d: mk.d - 4 - rnd() * 90, lat: (k % 2 ? -1 : 1) * (ROAD_W / 2 + 0.9 + rnd() * 1.4) });
+    if (!spots.length) return;
+    // un spectateur : maillot (buste + bras levés), jambes, tête ; origine aux pieds
+    const cap = (r: number, l: number, x: number, y: number, rz = 0) => { const g = new THREE.CapsuleGeometry(r, l, 3, 8); g.rotateZ(rz); g.translate(x, y, 0); return g; };
+    const shirtG = mergeGeometries([cap(0.17, 0.36, 0, 1.08), cap(0.055, 0.42, -0.27, 1.5, 0.5), cap(0.055, 0.42, 0.27, 1.5, -0.5)])!;
+    const legsG = mergeGeometries([cap(0.075, 0.62, -0.09, 0.42), cap(0.075, 0.62, 0.09, 0.42)])!;
+    const headG = new THREE.SphereGeometry(0.12, 12, 10); headG.translate(0, 1.5, 0);
+    const body = new THREE.InstancedMesh(shirtG, new THREE.MeshLambertMaterial(), spots.length);
+    const legs = new THREE.InstancedMesh(legsG, new THREE.MeshLambertMaterial({ color: '#2c3440' }), spots.length);
+    const head = new THREE.InstancedMesh(headG, new THREE.MeshLambertMaterial({ color: '#e7b996' }), spots.length);
+    const cols = ['#e5484d', '#2b7de9', '#f2c94c', '#3ad07a', '#ffffff', '#ff7a1a', '#7b3fb8', '#1fb5a8'];
+    const out: { d: number; m: THREE.Matrix4; h: THREE.Matrix4; phase: number }[] = [];
+    const c = new THREE.Color();
+    const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
+    spots.forEach((sp, i) => {
+      const p = this.at(sp.d);
+      const x = p.x - p.dirZ * sp.lat, z = p.z + p.dirX * sp.lat, y = p.y + 0.05;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(p.dirX, p.dirZ) + (sp.lat > 0 ? -Math.PI / 2 : Math.PI / 2)); // face à la route
+      const sc = 0.92 + rnd() * 0.16;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, one.clone().multiplyScalar(sc));
+      body.setMatrixAt(i, m); legs.setMatrixAt(i, m); head.setMatrixAt(i, m);
+      body.setColorAt(i, c.set(cols[Math.floor(rnd() * cols.length)]));
+      out.push({ d: sp.d, m, h: m, phase: rnd() * 6 });
+    });
+    body.castShadow = legs.castShadow = true;
+    body.frustumCulled = head.frustumCulled = legs.frustumCulled = false;
+    this.scene.add(body, legs, head);
+    this.crowd = { body, head, legs, spots: out };
+  }
+
+  /** Les spectateurs proches sautillent et applaudissent quand tu passes. */
+  private animateCrowd(t: number) {
+    const cr = this.crowd;
+    if (!cr) return;
+    const tmp = new THREE.Matrix4();
+    let dirty = false;
+    cr.spots.forEach((sp, i) => {
+      const gap = Math.abs(sp.d - this.shownD);
+      if (gap > 60) return;
+      const hop = Math.max(0, Math.sin(t * 9 + sp.phase)) * 0.18 * (1 - gap / 60);
+      tmp.copy(sp.m); tmp.elements[13] += hop; cr.body.setMatrixAt(i, tmp); cr.head.setMatrixAt(i, tmp); cr.legs.setMatrixAt(i, tmp);
+      dirty = true;
+    });
+    if (dirty) { cr.body.instanceMatrix.needsUpdate = true; cr.head.instanceMatrix.needsUpdate = true; cr.legs.instanceMatrix.needsUpdate = true; }
+  }
+
+  /** Heure du jour et météo : ciel, lumières, brouillard, nuages, pluie. */
+  setAmbience(time: TimeOfDay, weather: Weather) {
+    this.ambience = { time, weather };
+    const P = AMBIENCE[time];
+    const W = WEATHER[weather];
+    const grey = new THREE.Color('#8f99a3');
+    const mixC = (c: string, k: number) => new THREE.Color(c).lerp(grey, k);
+    this.sky.uniforms.top.value = mixC(P.top, W.grey);
+    this.sky.uniforms.mid.value = mixC(P.mid, W.grey);
+    const horizon = mixC(P.bottom, W.grey * 0.8);
+    if (weather === 'fog') horizon.lerp(new THREE.Color('#d8dde0'), 0.6);
+    this.sky.uniforms.bottom.value = horizon;
+    this.sunDir.set(P.sun[0], P.sun[1], P.sun[2]).normalize().multiplyScalar(55);
+    this.sky.uniforms.sun.value = this.sunDir.clone().normalize().multiplyScalar(W.grey > 0.4 ? -1 : 1); // soleil caché par mauvais temps
+    (this.scene.background as THREE.Color).copy(horizon);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(horizon);
+    fog.density = 0.00105 * P.fog * W.fog;
+    this.hemi.color.set(P.hemiColor);
+    this.hemi.intensity = P.hemi * W.hemi;
+    this.sun.color.set(P.sunColor);
+    this.sun.intensity = P.sunI * W.sun;
+    this.renderer.toneMappingExposure = P.exposure;
+    if (this.cloudMat) { this.cloudMat.opacity = Math.min(1, 0.75 + W.grey); this.cloudMat.color = mixC(P.cloud, W.grey * 0.6); }
+    if (weather === 'rain' && !this.rain) {
+      const N = 1400, pos = new Float32Array(N * 6);
+      for (let i = 0; i < N; i++) {
+        const x = (Math.random() - 0.5) * 36, y = Math.random() * 22 - 2, z = (Math.random() - 0.5) * 36;
+        pos.set([x, y, z, x + 0.03, y + 0.45, z], i * 6);
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#c9d6e3', transparent: true, opacity: 0.45, fog: false }));
+      this.rain.frustumCulled = false;
+      this.scene.add(this.rain);
+    } else if (weather !== 'rain' && this.rain) { this.scene.remove(this.rain); this.rain.geometry.dispose(); this.rain = undefined; }
+  }
+
   private frame(dt: number) {
     if (!this.samples.length || !this.me) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
@@ -663,15 +848,32 @@ export class World3D {
 
     // soleil et ombres qui suivent le cycliste
     const rp = this.me.group.position;
-    this.sun.position.set(rp.x - 30, rp.y + 45, rp.z + 20);
+    this.sun.position.set(rp.x + this.sunDir.x, rp.y + this.sunDir.y, rp.z + this.sunDir.z);
+    this.animateCrowd(performance.now() / 1000);
+    if (this.rain) {
+      // pluie : un bloc de gouttes qui suit la caméra
+      const a = this.rain.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = a.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 1] -= 22 * dt; arr[i + 4] -= 22 * dt;
+        if (arr[i + 1] < -2) { arr[i + 1] += 22; arr[i + 4] += 22; }
+      }
+      a.needsUpdate = true;
+      this.rain.position.copy(this.camera.position);
+    }
     this.sun.target.position.copy(rp);
 
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
     const back = 3.6 - Math.min(1, this.speedMs / 14) * 0.4, height = 1.65;
     const lat = myLane * 0.75;
-    const target = new THREE.Vector3(p.x - p.dirZ * lat - p.dirX * back, p.y + height, p.z + p.dirX * lat - p.dirZ * back);
-    const ahead = this.at(this.shownD + 10);
-    const look = new THREE.Vector3(ahead.x - ahead.dirZ * myLane, ahead.y + 0.2, ahead.z + ahead.dirX * myLane);
+    // vues : poursuite (défaut), de côté, drone, à hauteur de guidon
+    const cm = this.camMode;
+    const off = (fwd: number, side: number, up: number) => new THREE.Vector3(p.x + p.dirX * fwd - p.dirZ * side, p.y + up, p.z + p.dirZ * fwd + p.dirX * side);
+    const target = cm === 'side' ? off(0.6, myLane + 4.2, 1.25) : cm === 'drone' ? off(-9, myLane * 0.5, 9.5) : cm === 'bars' ? off(0.55, myLane, 1.32)
+      : new THREE.Vector3(p.x - p.dirZ * lat - p.dirX * back, p.y + height, p.z + p.dirX * lat - p.dirZ * back);
+    const ahead = this.at(this.shownD + (cm === 'drone' ? 14 : cm === 'bars' ? 25 : 10));
+    const look = cm === 'side' ? off(0.3, myLane, 0.95) : new THREE.Vector3(ahead.x - ahead.dirZ * myLane, ahead.y + (cm === 'bars' ? 1.1 : 0.2), ahead.z + ahead.dirX * myLane);
+    this.me.group.visible = cm !== 'bars';
     // lissage relatif au cycliste : pas de retard de la caméra quand la vitesse augmente
     const base = new THREE.Vector3(p.x, p.y, p.z);
     target.sub(base); look.sub(base);
@@ -680,7 +882,7 @@ export class World3D {
     this.camPos.lerp(target, k);
     this.camLook.lerp(look, k);
     const camAbs = this.camPos.clone().add(base), lookAbs = this.camLook.clone().add(base);
-    camAbs.y = Math.max(camAbs.y, p.y + 1.2);
+    if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
     const tr = performance.now();
@@ -727,7 +929,7 @@ export class RiderStage {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), new THREE.ShadowMaterial({ opacity: 0.22 }));
     ground.rotation.x = -Math.PI / 2; ground.position.z = 60; ground.receiveShadow = true;
     this.scene.add(ground);
-    this.me = createRider(kit);
+    this.me = createRider(kit, { frame: kit.frame });
     this.scene.add(this.me.group);
     // à peu près la hauteur et l'inclinaison de la caméra Street View (≈ 2,3 m, légèrement vers le bas)
     this.camera.position.set(-0.5, 2.3, -4.8);
@@ -737,7 +939,7 @@ export class RiderStage {
 
   setKit(k: Kit) {
     this.scene.remove(this.me.group); this.me.dispose();
-    this.me = createRider(k); this.scene.add(this.me.group);
+    this.me = createRider(k, { frame: k.frame }); this.scene.add(this.me.group);
     this.me.group.position.x = -0.9;
   }
 

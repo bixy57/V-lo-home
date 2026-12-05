@@ -118,6 +118,8 @@
         </div>
 
         <button id="hud-more" class="hud-more" aria-label="Plus de compteurs">⋯</button>
+        <button id="cam-btn" class="hud-more cam-btn" aria-label="Changer de vue">🎥</button>
+        <button id="amb-btn" class="hud-more amb-btn" aria-label="Heure et météo">🌤</button>
         <div class="imm-ctrl"><button id="imm-pause" class="imm-btn hidden" aria-label="Pause">❚❚</button><button id="imm-toggle" class="imm-btn" aria-label="Quitter le plein écran">✕</button></div>
         <div id="erg-relief" class="erg-relief hidden">ERG allégé : cadence basse, relance les jambes</div>
         <div id="race-board" class="race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
@@ -234,6 +236,12 @@
         <div class="wk-actions"><button id="wk-copy" class="ghost">✎ Copier et modifier</button><button id="wk-zwo" class="ghost">⤓ Exporter .zwo</button></div>
       </div>
       <div class="panel">
+        <h3>Toutes les séances</h3>
+        <div id="wk-cats" class="chips"></div>
+        <div id="wk-durs" class="chips"></div>
+        <div id="wk-cards" class="wk-cards"></div>
+      </div>
+      <div class="panel">
         <h3>Mes séances</h3>
         <div class="wk-actions">
           <button id="wk-new" class="secondary">＋ Créer une séance</button>
@@ -298,6 +306,8 @@
         <p id="route-summary" class="summary"></p>
         <label class="col">Partenaires virtuels (départ groupé, primes, aspiration)
           <select id="bots"><option value="0">Aucun, je roule seul</option><option value="3">3 partenaires</option><option value="8">Petit groupe (8)</option><option value="19">Peloton de 20</option></select></label>
+        <label class="ghost-row"><input type="checkbox" id="ghost-on" /> 👻 Rouler contre le fantôme de ma meilleure sortie sur ce parcours</label>
+        <p id="ghost-info" class="hint"></p>
         <button id="ride-route" class="big">▶ Rouler ce parcours</button>
       </div>
       <div class="panel">
@@ -474,6 +484,7 @@
           <h3>Équipement</h3>
           <div id="kit-jerseys" class="kit-grid"></div>
           <div id="kit-helmets" class="kit-grid"></div>
+          <div id="kit-bikes" class="kit-grid"></div>
           <h3>Badges <span id="badge-count" class="hint"></span></h3>
           <div id="badges" class="badges"></div>
         </div>

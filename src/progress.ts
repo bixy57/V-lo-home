@@ -24,6 +24,7 @@ export interface Progress {
   badges: string[];
   jersey: string;
   helmet: string;
+  bike?: string;
 }
 
 const KEY = 'progress';
@@ -53,6 +54,15 @@ export const JERSEYS: Jersey[] = [
   { id: 'gres', name: 'Grès rose', level: 10, base: '#c4574a', stripe: '#f6d7c3', pattern: 'stripes' },
   { id: 'nuit', name: 'Nuit étoilée', level: 13, base: '#141b2e', stripe: '#ffd34d', pattern: 'chevron' },
   { id: 'or', name: 'Or massif', level: 18, base: '#d4a72c', stripe: '#111111', pattern: 'halves' },
+];
+export const BIKES = [
+  { id: 'carbone', name: 'Carbone', level: 1, color: '#20252c' },
+  { id: 'blanc', name: 'Blanc nacré', level: 1, color: '#e9edf1' },
+  { id: 'rouge', name: 'Rouge course', level: 3, color: '#c8262c' },
+  { id: 'bleu', name: 'Bleu électrique', level: 6, color: '#1f5fd1' },
+  { id: 'vert', name: 'Vert sapin', level: 9, color: '#1d5a35' },
+  { id: 'cuivre', name: 'Cuivre', level: 12, color: '#b4652f' },
+  { id: 'or', name: 'Or', level: 20, color: '#d9ad33' },
 ];
 export const HELMETS = [
   { id: 'blanc', name: 'Blanc', level: 1, color: '#f7f7f7' },
@@ -102,6 +112,6 @@ export function awardRide(r: RideStats): RideReward {
   p.xp += xp;
   const after = levelOf(p.xp).level;
   saveProgress(p);
-  const unlocked = [...JERSEYS, ...HELMETS].filter((e) => e.level > before && e.level <= after).map((e) => e.name);
+  const unlocked = [...JERSEYS, ...HELMETS, ...BIKES].filter((e) => e.level > before && e.level <= after).map((e) => e.name);
   return { xp, levelBefore: before, levelAfter: after, newBadges, unlocked };
 }

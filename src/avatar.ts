@@ -7,7 +7,7 @@ export interface OtherRider {
 
 const COLORS = ['#3ad07a', '#e6c229', '#c86bff', '#ff4f7b', '#2bb3ff'];
 
-export interface Kit { base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron'; helmet?: string }
+export interface Kit { base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron'; helmet?: string; frame?: string }
 
 export class RiderOverlay {
   private ctx: CanvasRenderingContext2D;

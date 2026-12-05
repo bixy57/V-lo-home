@@ -72,6 +72,27 @@ export class Scenery {
     setTimeout(() => this.applyView(), 0);
   }
 
+  /** Ambiance : heure ('auto' = heure réelle) et météo, gardées sur le téléphone. */
+  get ambience(): { time: string; weather: string } {
+    try { return { time: 'auto', weather: 'clear', ...JSON.parse(localStorage.getItem('ambience') ?? '{}') }; } catch { return { time: 'auto', weather: 'clear' }; }
+  }
+  async applyAmbience(a = this.ambience) {
+    localStorage.setItem('ambience', JSON.stringify(a));
+    if (!this.world) return;
+    const m = await import('./world3d');
+    const t = (a.time === 'auto' ? m.realTimeOfDay() : a.time) as import('./world3d').TimeOfDay;
+    this.world.setAmbience(t, a.weather as import('./world3d').Weather);
+  }
+  private markers: import('./world3d').Marker[] = [];
+  setMarkers(ms: import('./world3d').Marker[]) {
+    this.markers = ms;
+    if (this.world && this.worldRoute && this.worldRoute !== this.freeRoute) this.world.setMarkers(ms);
+  }
+  setCamMode(m: 'chase' | 'side' | 'drone' | 'bars') {
+    localStorage.setItem('camMode', m);
+    if (this.world) this.world.camMode = m;
+  }
+  get camMode() { return (localStorage.getItem('camMode') as 'chase' | 'side' | 'drone' | 'bars') || 'chase'; }
   setKit(k: Kit) {
     this.overlay.kit = k;
     this.world?.setKit(k);
@@ -167,7 +188,7 @@ export class Scenery {
         (window as unknown as { __world: unknown }).__world = this.world;
         this.world.setKit(this.overlay.kit);
       }
-      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; }
+      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? [] : this.otherDs;
       this.world.start();

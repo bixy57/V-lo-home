@@ -10,7 +10,7 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
 import { kitFor } from './rider3d';
-import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS } from './progress';
+import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults } from './events';
@@ -517,6 +517,7 @@ function resetBots() {
   lanes = new Map();
   primePts.clear();
   primes = route ? makePrimes(detectSegments(route)) : [];
+  scenery.setMarkers(route ? [...primes.map((p) => ({ d: p.atM, kind: p.kind === 'climb' ? 'climb' as const : 'sprint' as const, label: p.name })), ...(route.lengthM > 300 ? [{ d: route.lengthM - 2, kind: 'finish' as const, label: 'Arrivée' }] : [])] : []);
 }
 /** Prochaine prime devant une position. */
 const nextPrime = (d: number) => primes.find((p) => p.atM > d) ?? null;
@@ -676,7 +677,8 @@ function applyKit() {
   const p = loadProgress();
   const j = JERSEYS.find((x) => x.id === p.jersey) ?? JERSEYS[0];
   const h = HELMETS.find((x) => x.id === p.helmet) ?? HELMETS[0];
-  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color });
+  const bk = BIKES.find((x) => x.id === p.bike) ?? BIKES[0];
+  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color, frame: bk.color });
 }
 function renderProgress() {
   const p = loadProgress();
@@ -684,7 +686,7 @@ function renderProgress() {
   $('lvl').textContent = String(lv.level);
   $('xp-text').textContent = `${lv.cur} / ${lv.next} XP · ${Math.round(p.totalKm)} km au total`;
   $('xpbar').style.width = `${Math.round((lv.cur / lv.next) * 100)}%`;
-  const kits = (el: HTMLElement, items: { id: string; name: string; level: number }[], sel: string, color: (id: string) => string, key: 'jersey' | 'helmet') => {
+  const kits = (el: HTMLElement, items: { id: string; name: string; level: number }[], sel: string, color: (id: string) => string, key: 'jersey' | 'helmet' | 'bike') => {
     el.innerHTML = '';
     for (const it of items) {
       const b = document.createElement('button');
@@ -697,6 +699,7 @@ function renderProgress() {
   };
   kits($('kit-jerseys'), JERSEYS, p.jersey, (id) => { const j = JERSEYS.find((x) => x.id === id)!; return `linear-gradient(180deg, ${j.base} 55%, ${j.stripe} 55%)`; }, 'jersey');
   kits($('kit-helmets'), HELMETS, p.helmet, (id) => HELMETS.find((x) => x.id === id)!.color, 'helmet');
+  kits($('kit-bikes'), BIKES, p.bike ?? 'carbone', (id) => BIKES.find((x) => x.id === id)!.color, 'bike');
   const bd = $('badges');
   bd.innerHTML = '';
   for (const b of BADGES) {
@@ -1558,6 +1561,7 @@ async function useRoute(r: Route) {
     routeD = 0;
     virtSpeed = 0;
     resetBots();
+    void loadGhost(r);
     setupSegments();
     $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
     $('route-summary').textContent = $('route-info').textContent;
@@ -1869,7 +1873,10 @@ if (!mp.available) {
 
 function renderRiders() {
   const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
-  const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders];
+  const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
+    ? [{ id: 'ghost', name: `👻 Moi (${ghost.date})`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
+    : [];
+  const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders, ...g];
   lanes = assignLanes(raw, routeD, lanes);
   const others = raw.map((o) => ({ ...o, lane: lanes.get(o.id) }));
   scenery.setOthers(others);
@@ -2402,6 +2409,7 @@ diag('Appli démarrée');
 // ---- Mesures de cohérence (?mesure dans l'adresse) : fixe une vitesse stable en mode simulation ----
 if (location.search.includes('mesure')) {
   (window as unknown as { __velo: unknown }).__velo = {
+    ambience: (a: { time: string; weather: string }) => scenery.applyAmbience(a),
     /** vitesse stable : on met le cycliste à cette vitesse et on lui donne exactement la puissance qui la maintient à plat */
     hold(kmh: number) {
       const v = kmh / 3.6, env = envNow();
@@ -2955,3 +2963,101 @@ $('plan-icu').onclick = async () => {
   catch (e) { toast(`Intervals.icu : envoi impossible (${(e as Error).message})`, true); diag(`✗ Intervals.icu plan : ${(e as Error).message}`); }
   finally { b.disabled = false; b.textContent = '📤 Envoyer les 4 prochaines semaines sur Intervals.icu'; }
 };
+
+// ===================== Vues caméra =====================
+{
+  const CAMS = [['chase', 'Vue poursuite'], ['side', 'Vue de côté'], ['drone', 'Vue drone'], ['bars', 'Vue guidon']] as const;
+  $('cam-btn').onclick = () => {
+    const i = (CAMS.findIndex(([m]) => m === scenery.camMode) + 1) % CAMS.length;
+    scenery.setCamMode(CAMS[i][0]);
+    toast(`🎥 ${CAMS[i][1]}`);
+  };
+}
+
+// ===================== Heure du jour et météo =====================
+{
+  const TIMES = [['auto', 'Heure réelle', '🕒'], ['morning', 'Matin', '🌅'], ['day', 'Plein jour', '☀️'], ['evening', 'Coucher de soleil', '🌇'], ['night', 'Nuit', '🌙']];
+  const WEATHERS = [['clear', 'Beau temps', ''], ['cloudy', 'Nuageux', '☁️'], ['rain', 'Pluie', '🌧'], ['fog', 'Brouillard', '🌫']];
+  // un appui : heure suivante ; appui long : météo suivante
+  const b = $('amb-btn');
+  let pressT = 0, longDone = false, timer = 0;
+  const icon = () => { const a = scenery.ambience; b.textContent = (WEATHERS.find((w) => w[0] === a.weather)?.[2] || TIMES.find((t) => t[0] === a.time)?.[2]) ?? '🌤'; };
+  const next = (weather: boolean) => {
+    const a = scenery.ambience;
+    if (weather) { const i = (WEATHERS.findIndex((w) => w[0] === a.weather) + 1) % WEATHERS.length; a.weather = WEATHERS[i][0]; toast(`${WEATHERS[i][2] || '☀️'} ${WEATHERS[i][1]} (appui long : météo)`); }
+    else { const i = (TIMES.findIndex((t) => t[0] === a.time) + 1) % TIMES.length; a.time = TIMES[i][0]; toast(`${TIMES[i][2]} ${TIMES[i][1]} (appui long : météo)`); }
+    void scenery.applyAmbience(a); icon();
+  };
+  b.addEventListener('pointerdown', () => { pressT = Date.now(); longDone = false; timer = window.setTimeout(() => { longDone = true; next(true); }, 550); });
+  b.addEventListener('pointerup', () => { clearTimeout(timer); if (!longDone && Date.now() - pressT < 550) next(false); });
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+  icon();
+  // heure réelle : on remet l'ambiance à jour toutes les 10 minutes
+  setInterval(() => { if (scenery.ambience.time === 'auto') void scenery.applyAmbience(); }, 600000);
+}
+
+// ===================== Fantôme : ta meilleure sortie sur ce parcours =====================
+let ghost: { d: number[]; date: string; timeS: number } | null = null;
+async function loadGhost(r: Route) {
+  ghost = null;
+  const rides = (await listRides().catch(() => [] as Ride[])).filter((x) => x.name === r.name && x.samples.length > 60);
+  const full = rides.filter((x) => x.distanceM >= r.lengthM * 0.95);
+  // la plus rapide parmi celles qui ont fini le parcours, sinon celle qui est allée le plus loin
+  const best = full.sort((a, b) => a.durationS - b.durationS)[0] ?? rides.sort((a, b) => b.distanceM - a.distanceM)[0];
+  if (best) {
+    const d0 = best.samples[0].distance;
+    ghost = { d: best.samples.map((x) => x.distance - d0), date: new Date(best.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), timeS: best.durationS };
+  }
+  $('ghost-info').textContent = ghost ? `Fantôme : ta sortie du ${ghost.date} (${fmtTime(ghost.timeS)}${full.includes(best!) ? ', parcours complet' : `, ${(best!.distanceM / 1000).toFixed(1)} km`}).` : 'Pas encore de sortie enregistrée sur ce parcours : roule-le une fois pour créer ton fantôme.';
+  $<HTMLInputElement>('ghost-on').disabled = !ghost;
+}
+{
+  const cb = $<HTMLInputElement>('ghost-on');
+  cb.checked = localStorage.getItem('ghost') !== '0';
+  cb.onchange = () => { localStorage.setItem('ghost', cb.checked ? '1' : '0'); renderRiders(); };
+}
+
+// ===================== Séances en cartes, filtres par type et durée =====================
+{
+  const CATS = [['all', 'Toutes'], ['easy', 'Récup / endurance'], ['tempo', 'Tempo / sweet spot'], ['thr', 'Seuil'], ['vo2', 'VO2max / sprint'], ['mine', 'Mes séances']] as const;
+  const DURS = [['all', 'Toutes durées'], ['s', '< 45 min'], ['m', '45 – 75 min'], ['l', '> 75 min']] as const;
+  let cat = 'all', dur = 'all';
+  const catOf = (w: Workout) => {
+    const hard = Math.max(0, ...w.steps.filter((st) => st.durationS >= 10).map((st) => Math.max(st.from, st.to)));
+    return hard <= 78 ? 'easy' : hard <= 93 ? 'tempo' : hard <= 106 ? 'thr' : 'vo2';
+  };
+  const chips = (el: HTMLElement, list: readonly (readonly [string, string])[], get: () => string, set: (v: string) => void) => {
+    el.innerHTML = '';
+    for (const [id, label] of list) {
+      const b = document.createElement('button');
+      b.className = `chip-f${get() === id ? ' on' : ''}`; b.textContent = label;
+      b.onclick = () => { set(id); render2(); };
+      el.append(b);
+    }
+  };
+  const render2 = () => {
+    chips($('wk-cats'), CATS, () => cat, (v) => (cat = v));
+    chips($('wk-durs'), DURS, () => dur, (v) => (dur = v));
+    const mine = loadCustom();
+    const list = (cat === 'mine' ? mine : [...mine, ...WORKOUTS]).filter((w) => {
+      const m = totalDuration(w) / 60;
+      if (dur === 's' && m >= 45) return false;
+      if (dur === 'm' && (m < 45 || m > 75)) return false;
+      if (dur === 'l' && m <= 75) return false;
+      return cat === 'all' || cat === 'mine' || catOf(w) === cat;
+    });
+    const box = $('wk-cards');
+    box.innerHTML = list.length ? '' : '<p class="hint">Aucune séance avec ces filtres.</p>';
+    for (const w of list) {
+      const k = wkStats(w);
+      const card = document.createElement('button');
+      card.className = `wk-card${w.id === workout.id ? ' sel' : ''}`;
+      card.innerHTML = `<b>${w.name}</b><span class="hint">${fmtTime(k.t)} · TSS ${k.tss}</span><canvas></canvas>`;
+      card.onclick = () => { select.value = w.id; select.onchange?.(new Event('change')); render2(); $('page-workouts').scrollIntoView({ behavior: 'smooth' }); };
+      box.append(card);
+      requestAnimationFrame(() => drawWorkoutOn(card.querySelector('canvas')!, w, false));
+    }
+  };
+  render2();
+  document.querySelector<HTMLButtonElement>('.bottomnav button[data-page="workouts"]')!.addEventListener('click', () => render2());
+}
