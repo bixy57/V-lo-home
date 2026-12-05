@@ -2,7 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
-import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, FORMAT_MIN, fmtPace100 } from './goalfit';
+import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, FORMAT_MIN, fmtPace100, Since, sinceOf, restartWeeks } from './goalfit';
 
 export interface Format {
   id: string;
@@ -41,9 +41,9 @@ export interface GoalInput {
   /** niveau de départ (FTP, CTL, volume, aéro) */
   level?: Level;
   /** triathlon : course à pied */
-  run?: { vmaKmh: number; kmPerWeek: number; sessions: number };
+  run?: { vmaKmh: number; kmPerWeek: number; sessions: number; since?: Since; breakMonths?: number };
   /** triathlon : natation (CSS = allure seuil en s/100 m) */
-  swim?: { cssS: number; kmPerWeek: number; sessions: number };
+  swim?: { cssS: number; kmPerWeek: number; sessions: number; since?: Since; breakMonths?: number };
   /** « Viser l'objectif » : on monte vers le volume nécessaire, +10 %/semaine au plus */
   aim?: boolean;
   /** poids actuel et poids visé (saisis dans l'appli) */
@@ -304,6 +304,7 @@ function runWeek(phase: string, short: boolean): RunKind[] {
 /** Séances de la semaine selon la phase (ordre : de la plus importante à la moins importante). */
 function weekKinds(phase: string, short: boolean): Kind[] {
   switch (phase) {
+    case 'Reprise': return ['longue', 'endurance', 'endurance', 'recup', 'endurance', 'recup'];
     case 'Fondamentale 1': return ['longue', 'force', 'endurance', 'sprints', 'tempo', 'endurance'];
     case 'Fondamentale 2': return ['longue', 'tempo', 'force', 'endurance', 'sprints', 'endurance'];
     case 'Fondamentale 3': return ['longue', 'sweetspot', 'force', 'endurance', 'tempo', 'endurance'];
@@ -335,6 +336,10 @@ export function generatePlan(input: GoalInput): GoalPlan {
   for (let i = 0; i < peak; i++) phases.push('Pré-compétition');
   // une semaine allégée toutes les 4 semaines pendant la construction
   for (let i = 3; i < phases.length - peak; i += 4) phases[i] = 'Récupération';
+  // reprise après un arrêt ou débutant : d'abord quelques semaines d'endurance seule
+  const rw = Math.min(restartWeeks(input.level?.since, input.level?.breakMonths), Math.max(0, train - 2));
+  for (let i = 0; i < rw; i++) if (phases[i] !== 'Récupération') phases[i] = 'Reprise';
+  const bikeRamp = sinceOf(input.level?.since).ramp;
   for (let i = 0; i < taper; i++) phases.push('Affûtage');
   phases.push('Course');
 
@@ -356,12 +361,16 @@ export function generatePlan(input: GoalInput): GoalPlan {
     if (phase === 'Affûtage') ratio = wi === phases.length - 2 ? 0.45 : 0.65;
     if (phase === 'Course') ratio = 0.25;
     let hours = Math.round(input.peakHours * ratio * 2) / 2;
+    if (!input.aim && input.level && /Reprise|Fondamentale 1/.test(phase)) {
+      // même sans « viser », on ne part pas de trop haut après un arrêt
+      hours = Math.min(hours, Math.round(Math.max(2, input.level.hoursPerWeek) * bikeRamp ** (wi + 1) * 2) / 2);
+    }
     if (input.aim) {
       // montée prudente : +10 %/semaine au plus depuis ton volume actuel, semaines allégées à 60 %
       const want = input.peakHours * (phase === 'Récupération' || phase === 'Affûtage' || phase === 'Course' ? ratio : 1);
       if (phase === 'Récupération') hours = Math.round(buildH * 0.6 * 2) / 2;
       else if (phase === 'Affûtage' || phase === 'Course') hours = Math.round(Math.min(want, buildH * ratio) * 2) / 2;
-      else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * 1.07) : Math.min(want, buildH * 1.07); hours = Math.floor(buildH * 2) / 2; } // +7 % visé : avec les arrondis des séances, la charge réelle reste sous +10 %
+      else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * bikeRamp) : Math.min(want, buildH * bikeRamp); hours = Math.floor(buildH * 2) / 2; } // +7 % visé : avec les arrondis des séances, la charge réelle reste sous +10 %
     }
     let n = phase === 'Course' ? Math.min(3, input.sessionsPerWeek) : input.sessionsPerWeek;
     let kinds = weekKinds(phase, short).slice(0, n);
@@ -378,11 +387,13 @@ export function generatePlan(input: GoalInput): GoalPlan {
     // la difficulté des blocs suit l'avancée du plan ; l'affûtage garde l'intensité mais réduit le volume
     const level = phase === 'Affûtage' ? 0.3 : phase === 'Récupération' ? 0 : progress;
     const tri = f.group === 'Triathlon' && !!input.run;
-    const runKinds = tri ? runWeek(phase, short) .slice(0, phase === 'Course' ? 1 : input.run!.sessions) : [];
+    const runRw = tri ? restartWeeks(input.run!.since, input.run!.breakMonths) : 0;
+    const swimRw = tri && input.swim ? restartWeeks(input.swim.since, input.swim.breakMonths) : 0;
+    const runKinds = tri ? (wi < runRw && phase !== 'Course' ? (['longue', 'footing', 'footing', 'footing'] as RunKind[]) : runWeek(phase, short)).slice(0, phase === 'Course' ? 1 : input.run!.sessions) : [];
     const hardRun = runKinds.some((k) => k === 'seuil' || k === 'vma' || k === 'allure');
     // compatibilité avec la course à pied : au plus 3 séances dures par semaine, vélo et CAP confondus
     const QUALITY: Kind[] = ['tempo', 'sweetspot', 'seuil', 'vo2', 'allure', 'force'];
-    let swimKinds: SwimKind[] = tri && input.swim ? swimWeek(phase).slice(0, phase === 'Course' ? 1 : input.swim.sessions) : [];
+    let swimKinds: SwimKind[] = tri && input.swim ? (wi < swimRw && phase !== 'Course' ? (['technique', 'endurance', 'technique'] as SwimKind[]) : swimWeek(phase)).slice(0, phase === 'Course' ? 1 : input.swim.sessions) : [];
     // au plus 3 séances dures par semaine, toutes disciplines confondues (la sortie longue vélo n'en compte pas)
     let bikeKinds = kinds.map((k, i) => (tri && hardRun && i >= 2 && QUALITY.includes(k) ? 'endurance' : k)) as Kind[];
     const hardCount = () => bikeKinds.filter((k, i) => i >= 1 && QUALITY.includes(k)).length + (hardRun ? 1 : 0) + swimKinds.filter((k) => k === 'css').length;
@@ -405,7 +416,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
       const run = input.run!;
       // volume de course : +7 %/semaine au plus pendant la construction, allégé en récupération et à l'affûtage
       const runPeak = input.aim ? Math.max(run.kmPerWeek, TRI_VOLUME[f.id]?.runKm ?? 30) : run.kmPerWeek * 1.8;
-      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * 1.07, runPeak);
+      runKm = phase === 'Récupération' ? runKm : wi === 0 ? run.kmPerWeek : Math.min(runKm * sinceOf(run.since).ramp, runPeak);
       const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.45 : 0.6) : phase === 'Course' ? 0.3 : 1;
       const weekMin = ((runKm * factor) / (run.vmaKmh * 0.7)) * 60;
       const longCap = LONG_RUN_CAP[f.id] ?? 90;
@@ -430,7 +441,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
       const sw = input.swim!;
       const peak = Math.max(sw.kmPerWeek, TRI_VOLUME[f.id]?.swimKm ?? 5);
       // vers le volume repère du format, +10 %/semaine au plus
-      swimKm = phase === 'Récupération' ? swimKm : wi === 0 ? Math.max(1, sw.kmPerWeek) : Math.min(swimKm * 1.08, peak);
+      swimKm = phase === 'Récupération' ? swimKm : wi === 0 ? Math.max(1, sw.kmPerWeek) : Math.min(swimKm * (sinceOf(sw.since).ramp + 0.01), peak);
       const factor = phase === 'Récupération' ? 0.7 : phase === 'Affûtage' ? (wi === phases.length - 2 ? 0.5 : 0.7) : phase === 'Course' ? 0.25 : 1;
       swimKmWeek = Math.round(swimKm * factor * 10) / 10;
       const per = swimKmWeek / swimKinds.length;

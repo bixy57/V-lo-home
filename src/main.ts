@@ -19,7 +19,7 @@ import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './f
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
-import { Level, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
+import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
@@ -1936,7 +1936,7 @@ async function prefillLevel() {
   try {
     const rides = await listRides();
     const lv = levelFromRides(rides.map((r) => ({ startedAt: r.startedAt, durationS: r.durationS, avgPower: r.avgPower, np: rideNp(r), ftp: r.ftp })), ftp);
-    const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { css?: string; swimkm?: number; swims?: number; kg?: number; kgTarget?: number; hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
+    const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { since?: string; brk?: number; runSince?: string; runBrk?: number; swimSince?: string; swimBrk?: number; css?: string; swimkm?: number; swims?: number; kg?: number; kgTarget?: number; hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
     gIn('g-cur-hours').value = String(saved.hours ?? (lv.hoursPerWeek || 4));
     gIn('g-longest').value = String(saved.longest ?? (lv.longestMin || 90));
     gIn('g-ctl').value = String(saved.ctl ?? Math.max(lv.ctl, Math.round((saved.hours ?? (lv.hoursPerWeek || 4)) * 7)));
@@ -1944,6 +1944,9 @@ async function prefillLevel() {
     gIn('g-weight-target').value = String(saved.kgTarget ?? gIn('g-weight').value);
     if (saved.vma) gIn('g-vma').value = String(saved.vma);
     if (saved.css) gIn('g-css').value = saved.css;
+    for (const [id, v] of [['g-since', saved.since], ['g-run-since', saved.runSince], ['g-swim-since', saved.swimSince]] as const) if (v) $<HTMLSelectElement>(id).value = v;
+    for (const [id, v] of [['g-break', saved.brk], ['g-run-break', saved.runBrk], ['g-swim-break', saved.swimBrk]] as const) if (v) gIn(id).value = String(v);
+    syncBreakRows();
     if (saved.swimkm !== undefined) gIn('g-swimkm').value = String(saved.swimkm);
     if (saved.swims) gIn('g-swims').value = String(saved.swims);
     if (saved.runkm !== undefined) gIn('g-runkm').value = String(saved.runkm);
@@ -1963,7 +1966,7 @@ function rideNp(r: Ride) {
   return Math.round((acc / n) ** 0.25);
 }
 function saveLevelInputs() {
-  localStorage.setItem('goalLevel', JSON.stringify({ css: gIn('g-css').value, swimkm: Number(gIn('g-swimkm').value), swims: Number(gIn('g-swims').value), kg: Number(gIn('g-weight').value), kgTarget: Number(gIn('g-weight-target').value), hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
+  localStorage.setItem('goalLevel', JSON.stringify({ since: $<HTMLSelectElement>('g-since').value, brk: Number(gIn('g-break').value), runSince: $<HTMLSelectElement>('g-run-since').value, runBrk: Number(gIn('g-run-break').value), swimSince: $<HTMLSelectElement>('g-swim-since').value, swimBrk: Number(gIn('g-swim-break').value), css: gIn('g-css').value, swimkm: Number(gIn('g-swimkm').value), swims: Number(gIn('g-swims').value), kg: Number(gIn('g-weight').value), kgTarget: Number(gIn('g-weight-target').value), hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
 }
 function goalLevel(): Level {
   const w = Number(gIn('g-weight').value) || profile.weightKg;
@@ -1977,6 +1980,8 @@ function goalLevel(): Level {
     hoursPerWeek: Number(gIn('g-cur-hours').value) || 0,
     longestMin: Number(gIn('g-longest').value) || 0,
     source: levelSrc,
+    since: $<HTMLSelectElement>('g-since').value as Since,
+    breakMonths: Number(gIn('g-break').value) || 0,
   };
 }
 function goalInput(): GoalInput {
@@ -1994,8 +1999,8 @@ function goalInput(): GoalInput {
     sessionsPerWeek: Math.max(3, Math.min(6, Number(gIn('g-sessions').value) || 4)),
     level,
     weight: Number(gIn('g-weight-target').value) > 30 ? { startKg: level.massKg, targetKg: Number(gIn('g-weight-target').value) } : undefined,
-    swim: f.group === 'Triathlon' ? { cssS: parsePace100(gIn('g-css').value) || 120, kmPerWeek: Number(gIn('g-swimkm').value) || 0, sessions: Math.max(1, Math.min(3, Number(gIn('g-swims').value) || 2)) } : undefined,
-    run: f.group === 'Triathlon' ? { vmaKmh: Number(gIn('g-vma').value) || 14, kmPerWeek: Number(gIn('g-runkm').value) || 0, sessions: Math.max(1, Math.min(4, Number(gIn('g-runs').value) || 2)) } : undefined,
+    swim: f.group === 'Triathlon' ? { cssS: parsePace100(gIn('g-css').value) || 120, kmPerWeek: Number(gIn('g-swimkm').value) || 0, sessions: Math.max(1, Math.min(3, Number(gIn('g-swims').value) || 2)), since: $<HTMLSelectElement>('g-swim-since').value as Since, breakMonths: Number(gIn('g-swim-break').value) || 0 } : undefined,
+    run: f.group === 'Triathlon' ? { vmaKmh: Number(gIn('g-vma').value) || 14, kmPerWeek: Number(gIn('g-runkm').value) || 0, sessions: Math.max(1, Math.min(4, Number(gIn('g-runs').value) || 2)), since: $<HTMLSelectElement>('g-run-since').value as Since, breakMonths: Number(gIn('g-run-break').value) || 0 } : undefined,
   };
   aimInfo = null;
   if (gIn('g-aim').checked && inp.raceDate && inp.targetMin >= 10) {
@@ -2029,6 +2034,9 @@ function updateVerdict() {
       : `À 0,5 kg/sem. au plus, tu seras à ${o.raceWeightKg.toFixed(1)} kg le jour J (−${lost.toFixed(1)} kg). Il faudrait ${need} semaines pour atteindre ${wp.targetKg} kg.`;
     html += `<br>Poids prévu le jour J : <b>${o.raceWeightKg.toFixed(1)} kg</b> (−${lost.toFixed(1)} kg), soit ${(o.expected.mean / o.raceWeightKg).toFixed(2)} W/kg avec la FTP attendue, contre ${(lv.ftp / wp.startKg).toFixed(2)} aujourd’hui. Le calcul de vitesse et de chances en tient compte.`;
   } else $('g-weight-hint').textContent = 'Indique un poids visé plus bas pour que le plan en tienne compte (0,5 kg/sem. au plus).';
+  const rw = restartWeeks(lv.since, lv.breakMonths);
+  const c0 = startCtl(lv.ctl, lv.hoursPerWeek, lv.since, lv.breakMonths);
+  if (rw || c0 !== lv.ctl) html += `<br>${lv.since === 'restart' ? `Reprise après ${lv.breakMonths} mois d’arrêt` : 'Pratique récente'} : plan construit comme pour une CTL de ${c0}${c0 !== lv.ctl ? ` (au lieu de ${lv.ctl})` : ''}, ${rw ? `${rw} semaine${rw > 1 ? 's' : ''} d’endurance seule avant l’intensité, ` : ''}montée en charge de ${Math.round((sinceOf(lv.since).ramp - 1) * 100)} % par semaine au plus. La marge d’incertitude est plus large et les chances ne dépassent jamais celles d’un cycliste régulier depuis plus de 6 mois.`;
   if (o.enduranceGapMin > 20) html += `<br>Ta plus longue sortie récente (${lv.longestMin} min) est loin de la durée de l’épreuve : le plan allongera progressivement la sortie longue.`;
   html += `<br>Temps réaliste à cette date (3 chances sur 4) : <b>${fmtMin(o.realisticMin)}</b>, soit ${realKmh} km/h.`;
   if (o.dateOk && o.chance < 75) html += `<br>Date compatible avec ton objectif : <b>${fmtDate(o.dateOk.date)}</b> (${o.dateOk.chance} % de chances).`;
@@ -2086,6 +2094,11 @@ function volumeHtml(inp: GoalInput, lv: Level) {
     <table class="vol"><tr><th></th><th>Actuel</th><th>Au pic</th><th>Moyenne</th></tr>${rows}</table>
     <small>Chances selon tes heures de vélo au pic : ${chances}.${f.group === 'Triathlon' ? ' Les repères CAP et natation sont ceux qu’il faut pour finir bien le format, sans te griller pour le vélo.' : ''}</small>`;
 }
+function syncBreakRows() {
+  for (const k of ['', 'run-', 'swim-']) $(`g-${k}break-row`).classList.toggle('hidden', $<HTMLSelectElement>(`g-${k}since`).value !== 'restart');
+}
+for (const id of ['g-since', 'g-run-since', 'g-swim-since', 'g-break', 'g-run-break', 'g-swim-break'])
+  $(id).addEventListener(id.includes('since') ? 'change' : 'input', () => { syncBreakRows(); saveLevelInputs(); updateVerdict(); });
 gFormat.onchange = () => { gIn('g-date').value = ''; applyFormatDefaults(); };
 for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-ftp', 'g-weight', 'g-weight-target', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs', 'g-css', 'g-swimkm', 'g-swims', 'g-aim'])
   gIn(id).oninput = () => { if (id === 'g-km') syncSpeed(); saveLevelInputs(); updateVerdict(); };

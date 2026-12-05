@@ -333,15 +333,21 @@
         <label>FTP <input id="g-ftp" type="number" min="50" max="600" step="5" /> W</label>
         <label>Poids actuel <input id="g-weight" type="number" min="35" max="160" step="0.5" /> kg · visé <input id="g-weight-target" type="number" min="35" max="160" step="0.5" /> kg</label>
         <p id="g-weight-hint" class="hint"></p>
+        <label class="col">Depuis combien de temps tu roules régulièrement ? <select id="g-since"><option value="gt6">Plus de 6 mois</option><option value="3-6">3 à 6 mois</option><option value="1-3">1 à 3 mois</option><option value="lt1">Moins d’un mois</option><option value="restart">Je reprends après un arrêt</option></select></label>
+        <label id="g-break-row" class="hidden">Arrêt de <input id="g-break" type="number" min="1" max="60" step="1" value="6" /> mois</label>
         <label>Vélo actuellement <input id="g-cur-hours" type="number" min="0" max="30" step="0.5" /> h/sem.</label>
         <label>Plus longue sortie récente <input id="g-longest" type="number" min="0" max="600" step="10" /> min</label>
         <label>Forme de fond (CTL) <input id="g-ctl" type="number" min="0" max="200" step="1" /> <button id="g-icu" class="ghost" type="button">Lire sur Intervals.icu</button></label>
         <div id="g-tri">
           <h4 class="g-sub">Course à pied (triathlon)</h4>
+          <label class="col">Tu cours régulièrement depuis <select id="g-run-since"><option value="gt6">Plus de 6 mois</option><option value="3-6">3 à 6 mois</option><option value="1-3">1 à 3 mois</option><option value="lt1">Moins d’un mois</option><option value="restart">Je reprends après un arrêt</option></select></label>
+          <label id="g-run-break-row" class="hidden">Arrêt de <input id="g-run-break" type="number" min="1" max="60" step="1" value="6" /> mois</label>
           <label>VMA <input id="g-vma" type="number" min="8" max="25" step="0.5" value="14" /> km/h</label>
           <label>Course à pied actuellement <input id="g-runkm" type="number" min="0" max="150" step="1" value="15" /> km/sem.</label>
           <label>Séances CAP / semaine <input id="g-runs" type="number" min="1" max="4" step="1" value="2" /></label>
           <h4 class="g-sub">Natation (triathlon)</h4>
+          <label class="col">Tu nages régulièrement depuis <select id="g-swim-since"><option value="gt6">Plus de 6 mois</option><option value="3-6">3 à 6 mois</option><option value="1-3">1 à 3 mois</option><option value="lt1">Moins d’un mois</option><option value="restart">Je reprends après un arrêt</option></select></label>
+          <label id="g-swim-break-row" class="hidden">Arrêt de <input id="g-swim-break" type="number" min="1" max="60" step="1" value="6" /> mois</label>
           <label>Allure seuil (CSS) <input id="g-css" type="text" inputmode="decimal" value="2:00" style="width:80px" /> /100 m</label>
           <label>Natation actuellement <input id="g-swimkm" type="number" min="0" max="40" step="0.5" value="3" /> km/sem.</label>
           <label>Séances natation / semaine <input id="g-swims" type="number" min="1" max="3" step="1" value="2" /></label>
