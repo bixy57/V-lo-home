@@ -9,6 +9,14 @@ export type View = 'auto' | '3d' | 'streetview' | '2d';
 
 let mapsPromise: Promise<void> | undefined;
 
+/** Code d'erreur d'une requête Street View (REQUEST_DENIED, ZERO_RESULTS…). */
+function svCode(e: unknown) {
+  const c = (e as { code?: string })?.code;
+  if (c) return String(c);
+  const m = String((e as Error)?.message ?? e).match(/(REQUEST_DENIED|ZERO_RESULTS|OVER_QUERY_LIMIT|UNKNOWN_ERROR|INVALID_REQUEST)/);
+  return m ? m[1] : '';
+}
+
 function loadGoogleMaps(key: string) {
   mapsPromise ??= new Promise<void>((res, rej) => {
     const cb = '__veloMapsReady';
@@ -129,9 +137,9 @@ export class Scenery {
         try {
           // Google appelle gm_authFailure quand la clé est refusée ; la mention « for development purposes only »
           // (facturation non activée) donne un écran noir : dans les deux cas, on passe en 3D.
-          (window as unknown as { gm_authFailure: () => void }).gm_authFailure = () => this.keyRejected();
+          (window as unknown as { gm_authFailure: () => void }).gm_authFailure = () => this.keyRejected('Google a refusé la clé au chargement (gm_authFailure) : vérifie la facturation, l’API « Maps JavaScript API » et les sites autorisés.');
           const devCheck = () => {
-            if (/development purposes only|à des fins de développement/i.test(this.svEl.textContent ?? '')) this.keyRejected();
+            if (/development purposes only|à des fins de développement/i.test(this.svEl.textContent ?? '')) this.keyRejected('Google affiche « for development purposes only » : la facturation n’est pas (encore) active sur le projet de la clé. Ça peut prendre quelques minutes après l’activation.');
           };
           new MutationObserver(devCheck).observe(this.svEl, { childList: true, subtree: true, characterData: true });
           await loadGoogleMaps(this.key);
@@ -212,11 +220,23 @@ export class Scenery {
    * au plus une fois toutes les 1,5 s (moins de rechargements et de flous), et on oriente la vue
    * vers la route 40 m plus loin depuis l'endroit exact de la photo (vue alignée sur la route).
    */
-  private keyRejected() {
+  /** raison du dernier passage en 3D, affichée à l'utilisateur */
+  svReason = '';
+  get svFallback() { return (this.view === 'streetview' || this.view === 'auto') && !!this.key && this.routeMode && (this.svGap || this.svKeyBad); }
+
+  private keyRejected(reason = 'Google a refusé la clé (facturation ou « Maps JavaScript API » non activée, ou site bixy57.github.io non autorisé).') {
+    this.svReason = reason;
     if (this.svKeyBad) return;
     this.svKeyBad = true;
     this.onSvGap?.(true, true);
     this.applyView();
+  }
+
+  /** Bouton « Réessayer Street View ». Après un refus de clé, Google exige de recharger la page. */
+  retryStreetView() {
+    if (this.svKeyBad) { location.reload(); return; }
+    this.svGap = false; this.svMiss = 0; this.svReason = '';
+    this.applyView().then(() => this.svUpdate(this.myD, true));
   }
 
   private async svUpdate(d: number, force = false) {
@@ -230,12 +250,20 @@ export class Scenery {
     const route = this.route;
     const p = positionAt(route, Math.min(route.lengthM, d + 6));
     try {
-      const req = { location: { lat: p.lat, lng: p.lon }, radius: 35, preference: google.maps.StreetViewPreference.NEAREST,
-        sources: [google.maps.StreetViewSource.GOOGLE] } as google.maps.StreetViewLocationRequest;
-      const { data } = await this.svService.getPanorama(req);
+      const base = { location: { lat: p.lat, lng: p.lon }, radius: 60, preference: google.maps.StreetViewPreference.NEAREST };
+      const official = (google.maps as unknown as { StreetViewSource?: { GOOGLE?: string } }).StreetViewSource?.GOOGLE;
+      let data: google.maps.StreetViewPanoramaData;
+      try {
+        // de préférence les photos officielles Google (pas les photosphères de particuliers)
+        ({ data } = await this.svService.getPanorama((official ? { ...base, sources: [official] } : base) as google.maps.StreetViewLocationRequest));
+      } catch (e1) {
+        if (svCode(e1) === 'REQUEST_DENIED') throw e1;
+        ({ data } = await this.svService.getPanorama(base as google.maps.StreetViewLocationRequest));
+      }
       const loc = data.location;
       if (!loc?.pano || !loc.latLng) throw new Error('aucune image');
       this.svMiss = 0;
+      this.svReason = '';
       if (this.svGap) { this.svGap = false; this.onSvGap?.(false); await this.applyView(); }
       const ahead = positionAt(route, Math.min(route.lengthM, d + 45));
       const from = { lat: loc.latLng.lat(), lon: loc.latLng.lng() };
@@ -252,9 +280,11 @@ export class Scenery {
       this.pano?.setZoom(0.6);
     } catch (e) {
       // pas de photo ici (forêt, chemin, col…) : la 3D prend le relais jusqu'à la prochaine image
-      const denied = /DENIED|key|Key|BILLING|Billing/.test(String((e as { code?: string }).code ?? e));
-      if (denied) this.keyRejected();
-      else if (++this.svMiss >= 2 && !this.svGap) { this.svGap = true; this.onSvGap?.(true); await this.applyView(); }
+      const code = svCode(e);
+      if (code === 'REQUEST_DENIED') { this.keyRejected('Google a refusé la recherche Street View (REQUEST_DENIED) : clé non autorisée pour ce site ou API non activée.'); return; }
+      this.svReason = code === 'ZERO_RESULTS' ? 'aucune photo Street View à moins de 60 m de la trace sur ce tronçon'
+        : `erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
+      if (++this.svMiss >= 3 && !this.svGap) { this.svGap = true; this.onSvGap?.(true); await this.applyView(); }
     } finally {
       this.svBusy = false;
     }

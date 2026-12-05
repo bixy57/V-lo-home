@@ -45,7 +45,16 @@ let massKg = totalMass(profile);
 let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
-scenery.onSvGap = (gap, keyProblem) => toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Google refuse ta clé Street View (facturation ou API non activée, ou site non autorisé). Vue 3D en attendant.' : '📷 Pas de photo Street View sur ce tronçon : vue 3D en attendant');
+scenery.onSvGap = (gap, keyProblem) => {
+  toast(!gap ? '📷 Retour sur Street View' : `${keyProblem ? '🔑' : '📷'} Vue 3D en attendant : ${scenery.svReason || 'pas de photo Street View ici'}`);
+  renderSvStatus();
+};
+function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
+setInterval(renderSvStatus, 2000);
+$('sv-status').onclick = () => {
+  toast(`📷 ${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai…</small>`);
+  scenery.retryStreetView();
+};
 
 // ---- Appareils ----
 function setStatus() {

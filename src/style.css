@@ -279,3 +279,5 @@ body.racing .minimap { left: auto; right: 0; width: 104px; height: 84px; }
 .garmin-box ol { margin: 6px 0 0; padding-left: 18px; }
 .garmin-box li { margin: 3px 0; }
 .streetview { pointer-events: none; }
+.sv-status { position: absolute; left: 50%; transform: translateX(-50%); bottom: 150px; z-index: 3; background: rgba(10,14,20,.85); color: #fff; border: 1px solid var(--warn); border-radius: 999px; padding: 7px 14px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.sv-status u { color: var(--warn); }
