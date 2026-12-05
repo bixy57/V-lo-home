@@ -65,7 +65,7 @@
       <div class="h-quick">
         <button data-q="free"><span>🚴</span>Rouler libre</button>
         <button data-q="loop"><span>🏠</span>Boucle depuis chez moi</button>
-        <button data-q="race"><span>🏁</span>Course</button>
+        <button data-q="group"><span>👥</span>À plusieurs</button>
         <button data-q="ftp"><span>⚡</span>Test FTP</button>
       </div>
     </main>
@@ -256,20 +256,18 @@
     <!-- ============ PARCOURS ============ -->
     <main id="page-route" class="page hidden">
       <h2 class="title">Parcours</h2>
-      <div class="panel">
-        <h3>Événements de groupe</h3>
-        <ul id="ev-list" class="seg-list"><li class="hint">Chargement…</li></ul>
-        <div class="ev-join">
-          <input id="ev-code" type="text" maxlength="6" placeholder="Code" autocapitalize="characters" />
-          <button id="ev-join" class="secondary">Rejoindre</button>
-        </div>
-        <details class="ev-create">
-          <summary>Créer un événement avec le parcours chargé</summary>
-          <label class="col">Titre <input id="ev-title" type="text" maxlength="60" placeholder="Sortie du dimanche" /></label>
-          <label>Type <select id="ev-kind"><option value="sortie">Sortie de groupe</option><option value="course">Course</option></select></label>
-          <label class="col">Départ <input id="ev-start" type="datetime-local" /></label>
-          <button id="ev-create" class="big">Créer et partager</button>
-          <p id="ev-created" class="summary"></p>
+      <div class="panel mp-panel" id="mp-panel">
+        <h3>👥 Rouler à plusieurs</h3>
+        <p class="mp-me">Ton nom pour les autres : <b id="mp-me-name">—</b> <button id="mp-rename" class="linkbtn">changer</button></p>
+        <button id="inv-open" class="big inv-open">＋ Inviter des amis</button>
+        <h4 class="g-sub">Sorties prévues</h4>
+        <ul id="ev-list" class="ev-cards"><li class="hint">Chargement…</li></ul>
+        <details class="ev-code-box">
+          <summary>J’ai reçu un code</summary>
+          <div class="ev-join">
+            <input id="ev-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" />
+            <button id="ev-join" class="secondary">Rejoindre</button>
+          </div>
         </details>
       </div>
       <div class="panel" id="home-panel">
@@ -316,13 +314,12 @@
         <h3>Segments chronométrés</h3>
         <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
       </div>
-      <div class="panel">
-        <h3>Rouler à plusieurs</h3>
-        <label>Pseudo <input id="mp-name" type="text" maxlength="20" /></label>
+      <details class="panel mp-adv">
+        <summary>Salon libre (avancé)</summary>
         <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
         <button id="mp-join" class="secondary">Rejoindre le salon</button>
-        <p class="hint">Tous les participants chargent le même parcours et entrent le même nom de salon.</p>
-      </div>
+        <p class="hint">Pour rouler tout de suite sans invitation : chacun charge le même parcours et entre le même nom de salon.</p>
+      </details>
       <div class="panel">
         <h3>Physique</h3>
         <label>FTP <span><input id="ph-ftp" type="number" min="50" max="600" step="1" /> W</span></label>
@@ -504,6 +501,43 @@
         <div id="sum-report"></div>
         <button id="sum-fit" class="big ghost hidden">⤓ Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="inv-sheet" class="sheet hidden">
+      <div class="sheet-body inv">
+        <h2 class="sheet-title">Inviter des amis</h2>
+        <div id="inv-form">
+          <div class="inv-step"><span>1</span>Quel parcours ?</div>
+          <select id="inv-route"></select>
+          <div class="inv-step"><span>2</span>Quand ?</div>
+          <div id="inv-when" class="chips wrap"></div>
+          <div id="inv-custom" class="inv-custom hidden"><input id="inv-date" type="date" /><input id="inv-time" type="time" step="300" /></div>
+          <p id="inv-when-txt" class="inv-when-txt"></p>
+          <div class="inv-step"><span>3</span>Pour quoi faire ?</div>
+          <div class="seg2" id="inv-kind"><button data-k="sortie" class="on">🚴 Rouler ensemble</button><button data-k="course">🏁 Faire la course</button></div>
+          <label class="col">Nom de la sortie (facultatif) <input id="inv-title" type="text" maxlength="60" placeholder="Sortie du samedi" /></label>
+          <button id="inv-go" class="big">📤 Créer et envoyer l’invitation</button>
+          <button id="inv-cancel" class="linkbtn center">Annuler</button>
+        </div>
+        <div id="inv-done" class="hidden">
+          <div class="inv-ok">✅</div>
+          <p class="center">Invitation prête ! Tes amis n’ont qu’à toucher le lien : l’appli s’ouvre directement sur la sortie.</p>
+          <div class="inv-code"><small>Code</small><b id="inv-code">——</b></div>
+          <p id="inv-summary" class="center hint"></p>
+          <button id="inv-share" class="big">📤 Partager le lien</button>
+          <div class="inv-row"><button id="inv-wa" class="ghost">WhatsApp</button><button id="inv-copy" class="ghost">Copier le lien</button></div>
+          <button id="inv-close" class="ghost">Fermer</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="name-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Ton nom</h2>
+        <p class="hint center">C’est le nom que verront les autres cyclistes. Pas de compte, pas de mot de passe.</p>
+        <input id="mp-name" type="text" maxlength="20" placeholder="Prénom ou pseudo" class="name-input" />
+        <button id="name-ok" class="big">C’est parti</button>
       </div>
     </div>
 

@@ -1582,70 +1582,171 @@ async function renderEvents() {
   const ul = $('ev-list');
   try {
     const evs = await upcomingEvents();
-    ul.innerHTML = evs.length ? '' : '<li class="hint">Aucun événement prévu. Crée le premier !</li>';
+    ul.innerHTML = evs.length ? '' : '<li class="hint">Aucune sortie prévue. Invite des amis avec le bouton ci-dessus.</li>';
     for (const e of evs) {
       const li = document.createElement('li');
-      const sp = document.createElement('span');
-      sp.innerHTML = `<i class="ev-tag ${e.kind}">${e.kind === 'course' ? 'Course' : 'Sortie'}</i>`;
-      sp.append(`${fmtWhen(e.start_at)} · ${e.title} · ${e.route_name}`);
-      const b = document.createElement('button');
-      b.textContent = currentEvent?.id === e.id ? 'Inscrit ✓' : 'Rejoindre';
-      b.onclick = () => joinEvent(e);
-      li.append(sp, b);
+      li.className = `ev-card ${e.kind}`;
+      const mine = currentEvent?.id === e.id;
+      li.innerHTML = `<div class="ev-when"><b>${new Date(e.start_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</b><i>${new Date(e.start_at).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</i></div>
+        <div class="ev-main"><b></b><span class="hint"></span><em>${e.kind === 'course' ? '🏁 Course' : '🚴 Sortie'} · ${relWhen(e.start_at)}</em></div>`;
+      li.querySelector('.ev-main b')!.textContent = e.title;
+      li.querySelector('.ev-main span')!.textContent = `${e.route_name} · par ${e.created_by}`;
+      const acts = document.createElement('div'); acts.className = 'ev-acts';
+      const go = document.createElement('button'); go.className = mine ? 'ghost' : 'secondary'; go.textContent = mine ? 'Inscrit ✓' : 'Rejoindre';
+      go.onclick = () => joinEvent(e);
+      const sh = document.createElement('button'); sh.className = 'ghost'; sh.textContent = '📤'; sh.setAttribute('aria-label', 'Partager');
+      sh.onclick = () => shareEvent(e);
+      acts.append(go, sh); li.append(acts);
       ul.append(li);
     }
   } catch (e) {
-    ul.innerHTML = `<li class="hint">Événements indisponibles (${(e as Error).message})</li>`;
+    ul.innerHTML = `<li class="hint">Sorties indisponibles (${(e as Error).message})</li>`;
   }
 }
 
-async function joinEvent(e: VeloEvent) {
+async function joinEvent(e: VeloEvent, go = true) {
   try {
+    await ensureName();
     const full = e.route_points ? e : await eventFull(e.id);
     await useRoute(routeFromEvent(full));
     currentEvent = full;
     eventStarted = false;
     eventFinished = false;
     mpRoom.value = `evt-${full.code}`;
-    if (mp.available) { await mp.join(`evt-${full.code.toLowerCase()}`, playerName()); $('mp-join').textContent = 'Quitter le salon'; }
+    if (mp.available) {
+      // si la connexion en direct échoue (réseau), on garde l'inscription et on réessaie au départ
+      try { await mp.join(`evt-${full.code.toLowerCase()}`, playerName()); $('mp-join').textContent = 'Quitter le salon'; }
+      catch { toast('📶 Connexion aux autres impossible pour l’instant : on réessaiera au départ.', true); setTimeout(() => { if (currentEvent?.id === full.id && !mp.joined) mp.join(`evt-${full.code.toLowerCase()}`, playerName()).catch(() => {}); }, 60000); }
+    }
     selectMode('route');
-    showPage('ride');
+    if (go) { showPage('ride'); $('inv-sheet').classList.add('hidden'); toast(`✅ Inscrit à « ${full.title} » · départ ${relWhen(full.start_at)}`); }
     tickEvent();
     renderEvents();
   } catch (err) {
-    alert(`Impossible de rejoindre : ${(err as Error).message}`);
+    toast(`Impossible de rejoindre : ${(err as Error).message}`, true);
   }
 }
 
 $('ev-join').onclick = async () => {
   const code = $<HTMLInputElement>('ev-code').value.trim().toUpperCase();
-  if (code.length !== 6) { alert('Le code fait 6 caractères.'); return; }
+  if (code.length !== 6) { toast('Le code fait 6 caractères.'); return; }
   const e = await eventByCode(code).catch(() => null);
-  if (!e) { alert('Aucun événement avec ce code.'); return; }
+  if (!e) { toast('Aucune sortie avec ce code.'); return; }
   joinEvent(e);
 };
 
-const evStart = $<HTMLInputElement>('ev-start');
-{
-  const d = new Date(Date.now() + 3600_000);
-  d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
-  evStart.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+// ---- Inviter des amis : parcours, heure, type, puis feuille de partage ----
+const eventUrl = (code: string) => `${location.origin}${location.pathname}?event=${code}`;
+const inviteText = (e: VeloEvent) => `🚴 ${e.title} sur Vélo Maison, ${fmtWhen(e.start_at)} (${e.route_name}). Touche le lien pour me rejoindre :`;
+function relWhen(iso: string) {
+  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (m <= 0) return m > -120 ? 'en cours' : 'terminé';
+  if (m < 60) return `dans ${m} min`;
+  if (m < 24 * 60) return `dans ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+  return `dans ${Math.round(m / 1440)} j`;
 }
-$('ev-create').onclick = async () => {
-  if (!route) { alert('Charge d’abord un parcours (bibliothèque ou GPX).'); return; }
-  const start = new Date(evStart.value);
-  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60000) { alert('Choisis une heure de départ à venir.'); return; }
-  try {
-    const kind = $<HTMLSelectElement>('ev-kind').value as 'sortie' | 'course';
-    const e = await createEvent($<HTMLInputElement>('ev-title').value.trim() || (kind === 'course' ? 'Course' : 'Sortie de groupe'), kind, start, route, playerName());
-    const url = `${location.origin}${location.pathname}?event=${e.code}`;
-    $('ev-created').innerHTML = `Code : <b>${e.code}</b> · départ ${fmtWhen(e.start_at)}<br><span class="hint">${url}</span>`;
-    if (navigator.share) navigator.share({ title: e.title, text: `Rejoins-moi sur Vélo Maison : ${e.title}, ${fmtWhen(e.start_at)}. Code ${e.code}`, url }).catch(() => {});
-    await joinEvent({ ...e, route_points: undefined });
-  } catch (err) {
-    alert(`Création impossible : ${(err as Error).message}`);
+async function shareEvent(e: VeloEvent) {
+  const url = eventUrl(e.code);
+  if (navigator.share) { try { await navigator.share({ title: e.title, text: inviteText(e), url }); return; } catch { /* annulé */ return; } }
+  await navigator.clipboard?.writeText(`${inviteText(e)} ${url}`).catch(() => {});
+  toast('🔗 Lien copié : colle-le dans un message');
+}
+/** Le nom suffit pour rouler avec les autres (pas de compte). */
+function ensureName(): Promise<string> {
+  const n = localStorage.getItem('mpName')?.trim();
+  if (n) return Promise.resolve(n);
+  return new Promise((res) => {
+    const sh = $('name-sheet');
+    sh.classList.remove('hidden');
+    setTimeout(() => mpName.focus(), 50);
+    $('name-ok').onclick = () => {
+      const v = mpName.value.trim();
+      if (!v) { mpName.focus(); return; }
+      localStorage.setItem('mpName', v);
+      sh.classList.add('hidden');
+      renderMe();
+      res(v);
+    };
+  });
+}
+function renderMe() { $('mp-me-name').textContent = localStorage.getItem('mpName') || 'pas encore choisi'; }
+$('mp-rename').onclick = () => { localStorage.removeItem('mpName'); mpName.value = ''; void ensureName(); };
+
+let invKind: 'sortie' | 'course' = 'sortie';
+let invWhen = 'soon';
+const invDate = $<HTMLInputElement>('inv-date'), invTime = $<HTMLInputElement>('inv-time');
+function invStart(): Date {
+  const d = new Date();
+  const at = (days: number, h: number, m: number) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(h, m, 0, 0); return x; };
+  switch (invWhen) {
+    case 'soon': d.setMinutes(d.getMinutes() + 10, 0, 0); return d;
+    case '30': d.setMinutes(d.getMinutes() + 30, 0, 0); return d;
+    case 'tonight': return at(new Date().getHours() >= 18 ? 1 : 0, 18, 30);
+    case 'tomorrow': return at(1, 18, 30);
+    default: return new Date(`${invDate.value}T${invTime.value || '18:30'}`);
   }
+}
+function renderInvWhen() {
+  const opts: [string, string][] = [['soon', 'Dans 10 min'], ['30', 'Dans 30 min'], ['tonight', new Date().getHours() >= 18 ? 'Demain 18 h 30' : 'Ce soir 18 h 30'], ['tomorrow', 'Demain 18 h 30'], ['custom', '📅 Autre…']];
+  const box = $('inv-when');
+  box.innerHTML = '';
+  for (const [id, label] of opts.filter((o, k, a) => a.findIndex((x) => x[1] === o[1]) === k)) {
+    const b = document.createElement('button');
+    b.className = `chip-f${invWhen === id ? ' on' : ''}`; b.textContent = label;
+    b.onclick = () => { invWhen = id; renderInvWhen(); };
+    box.append(b);
+  }
+  $('inv-custom').classList.toggle('hidden', invWhen !== 'custom');
+  const st = invStart();
+  $('inv-when-txt').textContent = Number.isNaN(st.getTime()) ? 'Choisis le jour et l’heure.' : `Départ ${st.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`;
+}
+invDate.oninput = invTime.oninput = renderInvWhen;
+document.querySelectorAll<HTMLButtonElement>('#inv-kind button').forEach((b) => (b.onclick = () => {
+  invKind = b.dataset.k as 'sortie' | 'course';
+  document.querySelectorAll('#inv-kind button').forEach((x) => x.classList.toggle('on', x === b));
+}));
+$('inv-open').onclick = async () => {
+  if (!mp.available) { toast('Le serveur multijoueur n’est pas configuré.'); return; }
+  await ensureName();
+  const sel = $<HTMLSelectElement>('inv-route');
+  sel.innerHTML = (route ? `<option value="__current">Parcours chargé : ${route.name.replace(/</g, '')} (${(route.lengthM / 1000).toFixed(1)} km)</option>` : '')
+    + LIBRARY.map((r) => `<option value="${r.id}">${r.name}${r.virtual ? ' · imaginaire' : ''} · ${knownKm(r) ?? approxKm(r)} km</option>`).join('');
+  const t = new Date(Date.now() + 864e5);
+  invDate.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  invTime.value = '18:30';
+  renderInvWhen();
+  $('inv-form').classList.remove('hidden'); $('inv-done').classList.add('hidden');
+  $('inv-sheet').classList.remove('hidden');
 };
+$('inv-cancel').onclick = $('inv-close').onclick = () => $('inv-sheet').classList.add('hidden');
+let invEvent: VeloEvent | null = null;
+$('inv-go').onclick = async () => {
+  const btn = $<HTMLButtonElement>('inv-go');
+  const start = invStart();
+  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60000) { toast('Choisis une heure de départ à venir.'); return; }
+  btn.disabled = true; btn.textContent = 'Préparation du parcours…';
+  try {
+    const v = $<HTMLSelectElement>('inv-route').value;
+    if (v !== '__current') { const r = LIBRARY.find((x) => x.id === v)!; await loadRoute(() => fetchLibraryGpx(r), r.name); }
+    if (!route) throw new Error('parcours introuvable');
+    btn.textContent = 'Création de l’invitation…';
+    const title = $<HTMLInputElement>('inv-title').value.trim() || (invKind === 'course' ? `Course de ${playerName()}` : `Sortie de ${playerName()}`);
+    const e = await createEvent(title, invKind, start, route, playerName());
+    invEvent = e;
+    $('inv-code').textContent = e.code;
+    $('inv-summary').textContent = `${e.title} · ${fmtWhen(e.start_at)} · ${e.route_name}`;
+    $('inv-form').classList.add('hidden'); $('inv-done').classList.remove('hidden');
+    await joinEvent({ ...e, route_points: undefined }, false);
+    renderEvents();
+    void shareEvent(e);
+  } catch (err) {
+    toast(`Invitation impossible : ${(err as Error).message}`, true);
+  } finally { btn.disabled = false; btn.textContent = '📤 Créer et envoyer l’invitation'; }
+};
+$('inv-share').onclick = () => { if (invEvent) void shareEvent(invEvent); };
+$('inv-copy').onclick = async () => { if (!invEvent) return; await navigator.clipboard?.writeText(`${inviteText(invEvent)} ${eventUrl(invEvent.code)}`).catch(() => {}); toast('🔗 Lien copié'); };
+$('inv-wa').onclick = () => { if (invEvent) window.open(`https://wa.me/?text=${encodeURIComponent(`${inviteText(invEvent)} ${eventUrl(invEvent.code)}`)}`, '_blank'); };
+renderMe();
 
 /** Compte à rebours, départ automatique et arrivée. */
 function tickEvent() {
@@ -2834,7 +2935,7 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
   const q = b.dataset.q;
   if (q === 'free') { selectMode('erg'); showPage('ride'); }
   else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
-  else { showPage('route'); requestAnimationFrame(() => $(q === 'loop' ? 'home-panel' : 'bots').scrollIntoView({ block: 'center' })); }
+  else { showPage('route'); requestAnimationFrame(() => $(q === 'loop' ? 'home-panel' : 'mp-panel').scrollIntoView({ block: 'start' })); }
 }));
 
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================
