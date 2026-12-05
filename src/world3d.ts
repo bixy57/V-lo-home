@@ -522,18 +522,21 @@ export class RiderStage {
     sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
     this.scene.add(sun);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), new THREE.ShadowMaterial({ opacity: 0.35 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), new THREE.ShadowMaterial({ opacity: 0.22 }));
     ground.rotation.x = -Math.PI / 2; ground.position.z = 60; ground.receiveShadow = true;
     this.scene.add(ground);
     this.me = createRider(kit);
     this.scene.add(this.me.group);
-    this.camera.position.set(0.35, 1.55, -3.6);
-    this.camera.lookAt(0, 0.95, 6);
+    // à peu près la hauteur et l'inclinaison de la caméra Street View (≈ 2,3 m, légèrement vers le bas)
+    this.camera.position.set(-0.5, 2.3, -4.8);
+    this.camera.lookAt(-0.5, 1.2, 12);
+    this.me.group.position.x = -0.9;
   }
 
   setKit(k: Kit) {
     this.scene.remove(this.me.group); this.me.dispose();
     this.me = createRider(k); this.scene.add(this.me.group);
+    this.me.group.position.x = -0.9;
   }
 
   start() {

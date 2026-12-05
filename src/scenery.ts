@@ -1,7 +1,7 @@
 // Vue du parcours : Street View (si clé Google), mini-carte OpenStreetMap et profil d'altitude.
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Route, positionAt, virtualLoop } from './route';
+import { Route, positionAt, virtualLoop, bearing } from './route';
 import { RiderOverlay, Kit } from './avatar';
 import type { World3D, RiderStage } from './world3d';
 
@@ -27,6 +27,17 @@ export class Scenery {
   private map?: L.Map;
   private marker?: L.CircleMarker;
   private lastPanoD = -1e9;
+  private svService?: google.maps.StreetViewService;
+  private svBusy = false;
+  private svPanoId = '';
+  private svLastT = 0;
+  private svMiss = 0;
+  private svHeading = 0;
+  /** pas d'image Street View sur ce tronçon : on bascule sur la 3D en attendant */
+  private svGap = false;
+  /** clé refusée par Google (facturation non activée, API non activée, site non autorisé…) */
+  private svKeyBad = false;
+  onSvGap?: (gap: boolean, keyProblem?: boolean) => void;
   private route?: Route;
   private others = new Map<string, L.CircleMarker>();
   private otherDs: { id: string; name: string; d: number; speed?: number; kit?: Kit }[] = [];
@@ -92,8 +103,9 @@ export class Scenery {
   get effectiveView(): '3d' | 'streetview' | '2d' {
     if (this.view === '2d') return '2d';
     if (!this.routeMode || !this.route) return '3d';
-    if (this.view === 'auto') return this.key ? 'streetview' : '3d';
+    if (this.view === 'auto') return this.key && !this.svGap && !this.svKeyBad ? 'streetview' : '3d';
     if (this.view === 'streetview' && !this.key) return '3d';
+    if (this.view === 'streetview' && (this.svGap || this.svKeyBad)) return '3d';
     return this.view;
   }
 
@@ -115,14 +127,25 @@ export class Scenery {
       this.stage.start();
       if (!this.pano) {
         try {
+          // Google appelle gm_authFailure quand la clé est refusée ; la mention « for development purposes only »
+          // (facturation non activée) donne un écran noir : dans les deux cas, on passe en 3D.
+          (window as unknown as { gm_authFailure: () => void }).gm_authFailure = () => this.keyRejected();
+          const devCheck = () => {
+            if (/development purposes only|à des fins de développement/i.test(this.svEl.textContent ?? '')) this.keyRejected();
+          };
+          new MutationObserver(devCheck).observe(this.svEl, { childList: true, subtree: true, characterData: true });
           await loadGoogleMaps(this.key);
           const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
           this.pano ??= new StreetViewPanorama(this.svEl, {
-            addressControl: false, linksControl: false, panControl: false, zoomControl: false,
-            fullscreenControl: true, motionTracking: false, clickToGo: false, showRoadLabels: false,
+            disableDefaultUI: true, addressControl: false, linksControl: false, panControl: false, zoomControl: false,
+            fullscreenControl: false, motionTracking: false, motionTrackingControl: false, clickToGo: false,
+            showRoadLabels: false, scrollwheel: false, disableDoubleClickZoom: true, imageDateControl: false,
+            visible: true,
           });
-          this.lastPanoD = -1e9;
-          this.update(this.myD);
+          this.svService ??= new google.maps.StreetViewService();
+          this.svPanoId = '';
+          this.svLastT = 0;
+          this.svUpdate(this.myD, true);
         } catch (e) {
           this.svEl.textContent = (e as Error).message;
         }
@@ -164,6 +187,8 @@ export class Scenery {
     setTimeout(() => this.map?.invalidateSize(), 50);
 
     if (googleKey !== this.key) this.pano = undefined;
+    this.svGap = false; this.svMiss = 0; this.svPanoId = '';
+    if (googleKey !== this.key && !mapsPromise) this.svKeyBad = false;
     this.key = googleKey;
     this.myD = 0;
     await this.applyView();
@@ -178,13 +203,61 @@ export class Scenery {
     this.marker?.setLatLng([p.lat, p.lon]);
     if (this.map && !this.map.getBounds().pad(-0.1).contains([p.lat, p.lon])) this.map.panTo([p.lat, p.lon]);
 
-    // Une nouvelle image tous les 15 m environ ; Google cherche le panorama le plus proche.
-    if (this.pano && Math.abs(d - this.lastPanoD) >= 15) {
-      this.lastPanoD = d;
-      this.pano.setPosition({ lat: p.lat, lng: p.lon });
-      this.pano.setPov({ heading: p.heading, pitch: 0 });
-    }
+    this.svUpdate(d);
     this.drawProfile(d);
+  }
+
+  /**
+   * Street View : on cherche la photo officielle Google la plus proche d'un point situé un peu devant,
+   * au plus une fois toutes les 1,5 s (moins de rechargements et de flous), et on oriente la vue
+   * vers la route 40 m plus loin depuis l'endroit exact de la photo (vue alignée sur la route).
+   */
+  private keyRejected() {
+    if (this.svKeyBad) return;
+    this.svKeyBad = true;
+    this.onSvGap?.(true, true);
+    this.applyView();
+  }
+
+  private async svUpdate(d: number, force = false) {
+    if (!this.route || !this.svService || this.svBusy || !this.key || this.svKeyBad) return;
+    const wantSv = this.view === 'streetview' || this.view === 'auto';
+    if (!wantSv || !this.routeMode) return;
+    const now = performance.now();
+    if (!force && now - this.svLastT < (this.svGap ? 5000 : 1500)) return;
+    this.svLastT = now;
+    this.svBusy = true;
+    const route = this.route;
+    const p = positionAt(route, Math.min(route.lengthM, d + 6));
+    try {
+      const req = { location: { lat: p.lat, lng: p.lon }, radius: 35, preference: google.maps.StreetViewPreference.NEAREST,
+        sources: [google.maps.StreetViewSource.GOOGLE] } as google.maps.StreetViewLocationRequest;
+      const { data } = await this.svService.getPanorama(req);
+      const loc = data.location;
+      if (!loc?.pano || !loc.latLng) throw new Error('aucune image');
+      this.svMiss = 0;
+      if (this.svGap) { this.svGap = false; this.onSvGap?.(false); await this.applyView(); }
+      const ahead = positionAt(route, Math.min(route.lengthM, d + 45));
+      const from = { lat: loc.latLng.lat(), lon: loc.latLng.lng() };
+      let h = bearing(from, ahead);
+      if (Math.hypot(ahead.lat - from.lat, ahead.lon - from.lon) < 1e-5) h = p.heading;
+      // virages : on suit la route sans à-coups
+      const diff = ((h - this.svHeading + 540) % 360) - 180;
+      this.svHeading = (this.svHeading + (this.svPanoId ? diff * 0.7 : diff) + 360) % 360;
+      if (loc.pano !== this.svPanoId) {
+        this.svPanoId = loc.pano;
+        this.pano?.setPano(loc.pano);
+      }
+      this.pano?.setPov({ heading: this.svHeading, pitch: -2 });
+      this.pano?.setZoom(0.6);
+    } catch (e) {
+      // pas de photo ici (forêt, chemin, col…) : la 3D prend le relais jusqu'à la prochaine image
+      const denied = /DENIED|key|Key|BILLING|Billing/.test(String((e as { code?: string }).code ?? e));
+      if (denied) this.keyRejected();
+      else if (++this.svMiss >= 2 && !this.svGap) { this.svGap = true; this.onSvGap?.(true); await this.applyView(); }
+    } finally {
+      this.svBusy = false;
+    }
   }
 
   /** À appeler quand la carte redevient visible (changement d'onglet). */

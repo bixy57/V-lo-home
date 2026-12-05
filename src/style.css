@@ -278,3 +278,4 @@ body.racing .minimap { left: auto; right: 0; width: 104px; height: 84px; }
 .garmin-box { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
 .garmin-box ol { margin: 6px 0 0; padding-left: 18px; }
 .garmin-box li { margin: 3px 0; }
+.streetview { pointer-events: none; }

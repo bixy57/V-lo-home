@@ -45,6 +45,7 @@ let massKg = totalMass(profile);
 let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
+scenery.onSvGap = (gap, keyProblem) => toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Google refuse ta clé Street View (facturation ou API non activée, ou site non autorisé). Vue 3D en attendant.' : '📷 Pas de photo Street View sur ce tronçon : vue 3D en attendant');
 
 // ---- Appareils ----
 function setStatus() {
@@ -822,7 +823,12 @@ viewSelect.value = scenery.view;
 viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'streetview' | '2d');
 const keyInput = $<HTMLInputElement>('gkey');
 keyInput.value = localStorage.getItem('gkey') ?? '';
-keyInput.onchange = () => { localStorage.setItem('gkey', keyInput.value.trim()); if (route) scenery.setRoute(route, keyInput.value.trim()); };
+keyInput.onchange = () => {
+  localStorage.setItem('gkey', keyInput.value.trim());
+  // Google Maps ne se recharge pas avec une autre clé : on relance l'appli
+  if ((window as unknown as { google?: unknown }).google) { if (!running) location.reload(); }
+  else if (route) scenery.setRoute(route, keyInput.value.trim());
+};
 
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
   $('route-info').textContent = 'Chargement du parcours…';
