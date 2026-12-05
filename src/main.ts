@@ -10,7 +10,7 @@ import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JER
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults } from './events';
-import { GEARS, NEUTRAL_GEAR, gearGradeOffset, gearDevelopment, draftFactor, PowerUps, POWERUPS } from './game';
+import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
 import { LIBRARY, fetchLibraryGpx, approxKm } from './library';
@@ -226,7 +226,13 @@ function renderSim() {
   $('sim-pct-v').textContent = `${s.autoPct} % · ${Math.round((s.autoPct / 100) * ftp)} W`;
   $('sim-power-v').textContent = `${s.manualPower} W`;
   $('sim-cad-v').textContent = `${s.manualCadence} rpm`;
-  $('sim-note').classList.toggle('hidden', currentErgTarget() === undefined);
+  const geared = gearUsed() && s.simMode === 'manual';
+  $('sim-power').closest('.sim-row')!.classList.toggle('hidden', !!geared);
+  const note = $('sim-note');
+  note.classList.toggle('hidden', currentErgTarget() === undefined && !gearUsed());
+  note.textContent = currentErgTarget() !== undefined ? 'En ERG et en séance, la puissance suit la cible, comme un vrai home trainer.'
+    : s.simMode === 'manual' ? `Puissance calculée selon ta cadence, ton braquet ${gearLabel(gear)} et la pente : ${s.manualPower} W.`
+    : `Le pilote garde sa puissance ; sa cadence dépend du braquet (${gearLabel(gear)}).`;
 }
 setInterval(renderSim, 1500);
 setTimeout(renderSim, 0);
@@ -349,7 +355,7 @@ function renderFtpTest() {
 }
 
 // ---- Vitesses virtuelles, aspiration, bonus ----
-let gear = NEUTRAL_GEAR;
+let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localStorage.getItem('gear') ?? '{}') }; } catch { return { ...DEFAULT_GEAR }; } })();
 let draft = 0;
 const powerUps = new PowerUps();
 interface Bot { id: string; name: string; wkg: number; d: number; v: number }
@@ -366,27 +372,42 @@ function resetBots() {
   ];
 }
 const gearUsed = () => mode === 'slope' || mode === 'route' || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined);
+/** Dérailleur arrière : +1 = pignon plus petit (plus dur). */
 function shift(delta: number) {
-  gear = Math.max(1, Math.min(GEARS, gear + delta));
+  gear = { ...gear, rear: Math.max(0, Math.min(CASSETTE.length - 1, gear.rear + delta)) };
+  afterShift();
+}
+/** Dérailleur avant : grand plateau (50) / petit plateau (34). */
+function shiftFront(to?: number) {
+  gear = { ...gear, front: to ?? 1 - gear.front };
+  afterShift();
+}
+function afterShift() {
+  localStorage.setItem('gear', JSON.stringify(gear));
   applyResistance();
   renderGear();
 }
 $('gear-up').onclick = () => shift(1);
 $('gear-down').onclick = () => shift(-1);
-// Raccourcis clavier (clavier Bluetooth, télécommande) : flèches haut/bas
+$('gear-front').onclick = () => shiftFront();
+// Raccourcis clavier (clavier Bluetooth, télécommande) : haut/bas = pignons, gauche/droite = plateaux
 document.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
   if (e.key === 'ArrowUp') shift(1);
   if (e.key === 'ArrowDown') shift(-1);
+  if (e.key === 'ArrowRight') shiftFront(1);
+  if (e.key === 'ArrowLeft') shiftFront(0);
 });
 function renderGear() {
   $('gear-widget').classList.toggle('hidden', !gearUsed());
   document.body.classList.toggle('with-slope', mode === 'slope');
-  $('gear').textContent = String(gear);
-  $('gear-dev').textContent = `${gearDevelopment(gear).toFixed(2)} m / tour`;
+  $('gear').textContent = gearLabel(gear);
+  const dev = gearDevelopment(gear);
+  $('gear-dev').textContent = `${dev.toFixed(2)} m · ${(gearSpeed(gear, 90) * 3.6).toFixed(0)} km/h à 90`;
+  $('gear-front').textContent = `Plateau ${CHAINRINGS[gear.front]}`;
   const bars = $('gear-bars');
-  if (!bars.childElementCount) for (let i = 0; i < GEARS; i++) { const s = document.createElement('span'); s.style.height = `${30 + (i / GEARS) * 70}%`; bars.append(s); }
-  [...bars.children].forEach((el, i) => { el.classList.toggle('on', i < gear - 1); el.classList.toggle('cur', i === gear - 1); });
+  if (!bars.childElementCount) for (let i = 0; i < CASSETTE.length; i++) { const el = document.createElement('span'); el.style.height = `${(CASSETTE[i] / 34) * 100}%`; bars.append(el); }
+  [...bars.children].forEach((el, i) => { el.classList.toggle('cur', i === gear.rear); el.classList.toggle('on', false); });
 }
 $('pu-btn').onclick = () => { if (powerUps.use()) { puUsed++; lastSent = ''; applyResistance(); renderPowerUp(); } };
 function renderPowerUp() {
@@ -529,14 +550,28 @@ function applyResistance() {
   if (!trainer?.connected || calibrating) return;
   const target = currentErgTarget();
   const base = mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope;
-  const grade = Math.max(-10, Math.min(20, base + (gearUsed() ? gearGradeOffset(gear) : 0)));
-  // l'aspiration et le bonus « profilé » réduisent la traînée appliquée par le home trainer
-  const cw = mode === 'route' ? 0.51 * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor : 0.51;
-  const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}c${cw.toFixed(2)}`;
+  let key: string, send: () => Promise<unknown> | undefined;
+  if (target !== undefined) {
+    key = `p${target}`;
+    send = () => trainer!.setTargetPower(target);
+  } else {
+    const cad = live.cadenceRpm ?? 0, vReal = (live.speedKmh ?? 0) / 3.6;
+    const cda = mode === 'route' ? lastCda : cdaOf(profile);
+    if (gearUsed() && cad > 15 && vReal > 1.5) {
+      // vitesses virtuelles : effort à la pédale du rapport choisi, à la vitesse qu'il donne
+      const g = trainerGrade({ gradePct: base, vVirt: gearSpeed(gear, cad), vReal, massKg, cda });
+      key = `v${g.toFixed(1)}`;
+      send = () => trainer!.setSimulation(Math.round(g * 10) / 10, 0, 0, 0);
+    } else {
+      const g = Math.max(-10, Math.min(20, base));
+      const cw = 0.6 * cda; // ½ ρ CdA
+      key = `g${g.toFixed(1)}c${cw.toFixed(2)}`;
+      send = () => trainer!.setSimulation(g, 0, 0.004, cw);
+    }
+  }
   if (key === lastSent) return;
   lastSent = key;
-  const p = target !== undefined ? trainer.setTargetPower(target) : trainer.setSimulation(grade, 0, 0.004, cw);
-  p?.catch((e: Error) => console.warn('Commande refusée', e));
+  send()?.catch((e: Error) => console.warn('Commande refusée', e));
 }
 
 /** Pente envoyée au home trainer, atténuée selon la difficulté choisie (descentes écrêtées). */
@@ -669,6 +704,48 @@ $('btn-stop').onclick = async () => {
   renderHistory();
 };
 
+let lastCda = 0.32;
+/** Pente ressentie actuelle (route, pente simulée ou test FTP libre). */
+function currentGrade() {
+  return mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
+    : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
+}
+const isSim = () => trainer instanceof SimulatedTrainer;
+
+/**
+ * Avance d'une seconde la vitesse virtuelle et renvoie la distance parcourue.
+ * Quand on pédale, c'est le rapport engagé × la cadence qui fixe la vitesse, comme sur un vrai vélo ;
+ * si l'on pédale moins vite que la roue (descente, arrêt de pédalage), on est en roue libre.
+ * Le pilote automatique du mode simulation, lui, pédale une puissance : sa cadence découle du rapport.
+ */
+function advanceVirtual(grade: number, cda: number, mass: number) {
+  const rider = { massKg: mass, cda, crr: 0.004 };
+  const cad = live.cadenceRpm ?? 0;
+  const auto = trainer instanceof SimulatedTrainer && trainer.simMode === 'auto';
+  let dist = 0;
+  for (let i = 0; i < 4; i++) {
+    if (gearUsed() && !auto && cad > 15) {
+      const coast = stepSpeed(virtSpeed, 0, grade, rider, 0.25);
+      const target = gearSpeed(gear, cad);
+      // la chaîne entraîne la roue (avec l'inertie des jambes), ou roue libre si la roue va plus vite
+      virtSpeed = target >= coast ? virtSpeed + (target - virtSpeed) * 0.45 : coast;
+    } else {
+      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, grade, rider, 0.25);
+    }
+    dist += virtSpeed * 0.25;
+  }
+  if (auto && gearUsed()) {
+    // cadence du pilote automatique selon le rapport engagé
+    live.cadenceRpm = (live.powerW ?? 0) < 10 ? 0 : Math.min(130, Math.round((virtSpeed * 60) / gearDevelopment(gear)));
+  }
+  if (trainer instanceof SimulatedTrainer && trainer.simMode === 'manual' && gearUsed()) {
+    // simulation manuelle : la puissance découle de la cadence, du rapport et de la pente
+    const v = gearSpeed(gear, trainer.manualCadence);
+    trainer.manualPower = Math.max(0, Math.round(roadForce(v, grade, mass, cda) * v));
+  }
+  return dist;
+}
+
 setInterval(() => {
   if (!running) return;
   elapsed += 1;
@@ -691,10 +768,8 @@ setInterval(() => {
     draft = draftFactor(gaps);
     powerUps.tick();
     const cda = cdaOf(profile) * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor;
-    for (let i = 0; i < 4; i++) {
-      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg: massKg * powerUps.massFactor, cda, crr: 0.004 }, 0.25);
-      routeD = Math.min(route.lengthM, routeD + virtSpeed * 0.25);
-    }
+    lastCda = cda;
+    routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor));
     powerUps.onDistance(routeD);
     if (draft + powerUps.extraDraft > 0.05) draftS++;
     tickSegments();
@@ -708,8 +783,14 @@ setInterval(() => {
       $('route-info').textContent = `Arrivée ! ${route.name} terminé 🎉`;
       $('btn-start').click();
     }
+  } else if (gearUsed()) {
+    // pente simulée / test FTP libre : même vitesse virtuelle (rapport × cadence) que sur un parcours
+    lastCda = cdaOf(profile);
+    distance += advanceVirtual(currentGrade(), lastCda, massKg);
+    scenery.freeRide(distance);
   } else {
-    distance += (live.speedKmh ?? 0) / 3.6;
+    virtSpeed = (live.speedKmh ?? 0) / 3.6;
+    distance += virtSpeed;
     scenery.freeRide(distance);
   }
   samples.push({
@@ -719,7 +800,7 @@ setInterval(() => {
     t: elapsed,
     power: live.powerW,
     cadence: live.cadenceRpm,
-    speed: mode === 'route' ? virtSpeed * 3.6 : live.speedKmh,
+    speed: virtSpeed * 3.6,
     hr: live.heartRate,
     distance: Math.round(distance),
   });
@@ -752,7 +833,7 @@ function render() {
   if (showProfile) drawHudProfile();
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
-  const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
+  const speed = running || mode === 'route' || gearUsed() ? virtSpeed * 3.6 : live.speedKmh;
   scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
@@ -892,15 +973,9 @@ diffInput.value = String(difficulty);
 diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
 const viewSelect = $<HTMLSelectElement>('view-select');
 viewSelect.value = scenery.view;
-viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'photos' | 'streetview' | '2d');
-const mlyInput = $<HTMLInputElement>('mlykey');
-mlyInput.value = scenery.mlyToken;
-mlyInput.onchange = () => {
-  const t = mlyInput.value.trim();
-  scenery.setMapillaryToken(t);
-  if (t && !t.startsWith('MLY|')) toast('⚠️ Un jeton Mapillary commence normalement par « MLY| ».');
-};
-scenery.onPhotoGap = (gap) => toast(gap ? `📷 ${scenery.phReason} : vue 3D en attendant` : '📷 Retour sur les photos');
+viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'streetview' | '2d');
+localStorage.removeItem('mlyToken');
+if (localStorage.getItem('view') === 'photos') scenery.setView('auto');
 const keyInput = $<HTMLInputElement>('gkey');
 keyInput.value = localStorage.getItem('gkey') ?? '';
 keyInput.onchange = () => {

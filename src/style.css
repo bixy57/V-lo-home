@@ -318,14 +318,6 @@ body.with-slope .gear-widget { top: 222px; bottom: auto; }
   .race-pos b { font-size: 1.1rem; }
 }
 
-/* ---- Photos de rue (Mapillary) ---- */
-.photoview { position: absolute; inset: 0; background: #0d1116; overflow: hidden; }
-.ph-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; opacity: 0; will-change: opacity, transform; transform-origin: 50% 55%; }
-.ph-credit { position: absolute; right: 2px; top: 50%; writing-mode: vertical-rl; transform: rotate(180deg); font-size: .6rem; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000; }
-.mly-help summary { cursor: pointer; color: var(--accent2); }
-.mly-help ol { margin: 6px 0 10px; padding-left: 18px; }
-.mly-help li { margin: 4px 0; }
-.mly-help a { color: var(--accent2); }
 
 /* ---- Mode simulation ---- */
 .sim-cta { margin-top: 8px; }
@@ -347,3 +339,11 @@ body.with-slope .gear-widget { top: 222px; bottom: auto; }
 body.sim-on .scene { height: calc(100svh - 330px); }
 body.sim-on.sim-manual .scene { height: calc(100svh - 360px); }
 body.no-trainer .scene { height: calc(100svh - 300px); }
+.gear-front { width: 100%; margin-top: 5px; padding: 6px 0; font-size: .72rem; background: rgba(43,179,255,.18); color: var(--accent2); }
+.gear-bars { align-items: center; height: 26px; gap: 2px; }
+.gear-bars span { border-radius: 2px; background: #4a5561; }
+.gear-bars span.cur { background: var(--accent2); box-shadow: 0 0 0 1px #fff; }
+#gear { font-size: 1.35rem; }
+#gear-dev { display: block; font-size: .6rem; line-height: 1.2; }
+/* en pente simulée, la consigne de pente passe à gauche, les vitesses restent à droite */
+#mode-slope.widget { left: 8px; right: auto; }

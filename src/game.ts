@@ -1,15 +1,38 @@
 // Mécaniques de jeu pendant la sortie : vitesses virtuelles, aspiration (drafting) et bonus temporaires.
 
-// ---- Vitesses virtuelles ----
-export const GEARS = 24;
-export const NEUTRAL_GEAR = 12;
-/** Chaque vitesse ajoute ou retire ~0,5 % de pente ressentie (en mode pente / parcours). */
-export const gearGradeOffset = (gear: number) => (gear - NEUTRAL_GEAR) * 0.5;
-/** Développement indicatif (m par tour de pédale), du 34×32 au 53×11. */
-export const gearDevelopment = (gear: number) => {
-  const min = 2.24, max = 10.2;
-  return min * (max / min) ** ((gear - 1) / (GEARS - 1));
-};
+// ---- Vitesses virtuelles : vraie transmission de vélo de route ----
+// Compact 50/34 et cassette 12 vitesses 11-34. Le rapport choisi et la cadence donnent la vitesse ;
+// la vitesse, la pente, le poids et la traînée donnent l'effort à la pédale, que l'on reproduit sur le home trainer.
+export const CHAINRINGS = [34, 50];
+export const CASSETTE = [34, 30, 27, 24, 21, 19, 17, 15, 14, 13, 12, 11]; // du plus facile au plus dur
+export const WHEEL_CIRC = 2.105; // m, pneu 700 × 28
+export interface Gear { front: number; rear: number } // indices dans CHAINRINGS / CASSETTE
+export const DEFAULT_GEAR: Gear = { front: 1, rear: 6 }; // 50 × 17
+export const gearRatio = (g: Gear) => CHAINRINGS[g.front] / CASSETTE[g.rear];
+export const gearDevelopment = (g: Gear) => gearRatio(g) * WHEEL_CIRC;
+export const gearLabel = (g: Gear) => `${CHAINRINGS[g.front]}×${CASSETTE[g.rear]}`;
+/** Vitesse (m/s) obtenue avec ce rapport à cette cadence. */
+export const gearSpeed = (g: Gear, cadenceRpm: number) => (cadenceRpm / 60) * gearDevelopment(g);
+
+const G = 9.81, RHO = 1.2;
+/** Force résistante (N) sur la route virtuelle à la vitesse v. */
+export function roadForce(v: number, gradePct: number, massKg: number, cda: number, crr = 0.004) {
+  const th = Math.atan(gradePct / 100);
+  return massKg * G * (Math.sin(th) + crr * Math.cos(th)) + 0.5 * RHO * cda * v * v;
+}
+
+/**
+ * Pente à envoyer au home trainer pour que la force à la pédale soit celle du rapport virtuel.
+ * À cadence égale, le couple à la pédale vaut F × rayon de roue / rapport. Le home trainer, lui, tourne
+ * au rythme du rapport réellement engagé sur le vélo (vitesse mesurée vReal). Pour ressentir le rapport
+ * virtuel (vitesse vVirt), il faut donc lui demander F_trainer = F_virtuelle × vVirt / vReal,
+ * exprimée en pente équivalente (sans frottements ni vent côté home trainer).
+ */
+export function trainerGrade(o: { gradePct: number; vVirt: number; vReal: number; massKg: number; cda: number }) {
+  const fVirt = roadForce(o.vVirt, o.gradePct, o.massKg, o.cda);
+  const fTrainer = fVirt * (o.vVirt / Math.max(0.5, o.vReal));
+  return Math.max(-10, Math.min(20, (fTrainer / (o.massKg * G)) * 100));
+}
 
 // ---- Aspiration ----
 /** Réduction de traînée selon l'écart (m) avec le cycliste devant : jusqu'à −35 % collé, rien au-delà de 12 m. */
