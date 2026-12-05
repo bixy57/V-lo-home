@@ -17,6 +17,7 @@
         <span id="chip-trainer" class="chip">HT : off</span>
         <span id="chip-hr" class="chip">FC : off</span>
       </button>
+      <button id="chip-ftp" class="chip chip-ftp">FTP --</button>
       <button id="open-profile" class="avatar-btn" aria-label="Mon profil">👤</button>
       </div>
     </header>
@@ -238,6 +239,7 @@
       </div>
       <div class="panel">
         <h3>Physique</h3>
+        <label>FTP <span><input id="ph-ftp" type="number" min="50" max="600" step="1" /> W</span></label>
         <label>Poids cycliste <span><input id="ph-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
         <label>Vélo + équipement <span><input id="ph-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
         <label class="col">Revêtement <select id="ph-surface"></select></label>
@@ -368,6 +370,17 @@
         <h2 id="board-title" class="sheet-title">Classement</h2>
         <ol id="board" class="board"></ol>
         <button id="close-board" class="big">Fermer</button>
+      </div>
+    </div>
+
+    <div id="ftp-sheet" class="sheet hidden">
+      <div class="sheet-body ftp-body">
+        <h2 class="sheet-title">Ta FTP</h2>
+        <p class="hint">Puissance que tu tiens environ 1 h. Elle règle les zones, les séances en ERG, le TSS et le pilote de simulation.</p>
+        <div class="ftp-edit"><button data-fd="-5">−5</button><input id="ftp-quick" type="number" min="50" max="600" step="1" inputmode="numeric" /><span>W</span><button data-fd="5">+5</button></div>
+        <p id="ftp-wkg" class="hint"></p>
+        <button id="ftp-ok" class="big">OK</button>
+        <p class="hint">Tu ne la connais pas ? Lance l’onglet « Test FTP » sur l’écran Rouler.</p>
       </div>
     </div>
 

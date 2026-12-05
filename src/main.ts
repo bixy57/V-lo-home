@@ -808,14 +808,27 @@ select.onchange = () => { workout = WORKOUTS.find((w) => w.id === select.value) 
 const ftpInput = $<HTMLInputElement>('ftp');
 ftpInput.value = String(ftp);
 function setFtp(v: number) {
-  ftp = Math.max(50, Math.min(600, v || 200));
+  ftp = Math.max(50, Math.min(600, Math.round(v) || 200));
   ftpInput.value = String(ftp);
+  $('chip-ftp').textContent = `FTP ${ftp} W`;
+  $<HTMLInputElement>('ph-ftp').value = String(ftp);
+  $<HTMLInputElement>('p-ftp').value = String(ftp);
   if (profile.ftp !== ftp) { profile.ftp = ftp; saveProfile(profile); }
   drawWorkout();
   applyResistance();
   render();
 }
 ftpInput.onchange = () => setFtp(Number(ftpInput.value));
+// FTP bien en vue : pastille sur l'écran Rouler et champ dans Parcours › Physique, synchronisés avec le profil
+const ftpQuick = $<HTMLInputElement>('ftp-quick');
+const ftpWkg = () => { $('ftp-wkg').textContent = `${(Number(ftpQuick.value) / profile.weightKg).toFixed(2)} W/kg pour ${profile.weightKg} kg`; };
+$('chip-ftp').onclick = () => { ftpQuick.value = String(ftp); ftpWkg(); $('ftp-sheet').classList.remove('hidden'); };
+ftpQuick.oninput = ftpWkg;
+document.querySelectorAll<HTMLButtonElement>('[data-fd]').forEach((b) => (b.onclick = () => { ftpQuick.value = String(Math.max(50, Math.min(600, Number(ftpQuick.value) + Number(b.dataset.fd)))); ftpWkg(); }));
+$('ftp-ok').onclick = () => { setFtp(Number(ftpQuick.value)); $('ftp-sheet').classList.add('hidden'); toast(`FTP enregistrée : ${ftp} W`); };
+$('ftp-sheet').onclick = (e) => { if (e.target === $('ftp-sheet')) $('ftp-sheet').classList.add('hidden'); };
+$<HTMLInputElement>('ph-ftp').onchange = (e) => setFtp(Number((e.target as HTMLInputElement).value));
+setFtp(ftp);
 
 // ---- Enregistrement ----
 $('btn-start').onclick = async () => {
