@@ -1,6 +1,7 @@
 // Cycliste 3D réaliste (modèle procédural original) : vélo de route complet, posture,
 // pédalage par cinématique inverse, danseuse en montée, roues et pédalier animés.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Kit } from './avatar';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -112,6 +113,33 @@ function ik(a: THREE.Vector3, c: THREE.Vector3, l1: number, l2: number, pole: TH
   return a.clone().add(dir.multiplyScalar(x)).add(side.multiplyScalar(h));
 }
 
+/** Fusionne les pièces fixes d'un groupe qui partagent un matériau : beaucoup moins d'appels de dessin (peloton de 20). */
+function mergeStatic(g: THREE.Object3D, keep: THREE.Object3D[] = []) {
+  const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+  for (const c of g.children) {
+    const m = c as THREE.Mesh;
+    if (!m.isMesh || m.children.length || keep.includes(m) || Array.isArray(m.material) || m.name) continue;
+    const list = byMat.get(m.material as THREE.Material) ?? [];
+    list.push(m);
+    byMat.set(m.material as THREE.Material, list);
+  }
+  for (const [mat, list] of byMat) {
+    if (list.length < 2) continue;
+    const geos = list.map((m) => {
+      m.updateMatrix();
+      const geo = m.geometry.clone().applyMatrix4(m.matrix);
+      return geo.index ? geo.toNonIndexed() : geo;
+    });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((x) => x.dispose());
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = list.some((m) => m.castShadow);
+    for (const m of list) { g.remove(m); m.geometry.dispose(); }
+    g.add(mesh);
+  }
+}
+
 function wheel(): THREE.Group {
   const g = new THREE.Group();
   const tire = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R - 0.014, 0.014, 10, 48), M.tire);
@@ -135,6 +163,7 @@ function wheel(): THREE.Group {
   const blur = new THREE.Mesh(new THREE.CircleGeometry(WHEEL_R - 0.06, 32), new THREE.MeshBasicMaterial({ color: '#9aa3ab', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
   g.add(spin, hub, blur);
   spin.name = 'spin'; blur.name = 'blur';
+  mergeStatic(spin);
   tire.castShadow = rim.castShadow = true;
   g.rotation.y = Math.PI / 2; // axe de la roue = x
   const holder = new THREE.Group();
@@ -149,6 +178,10 @@ export interface Rider3D {
   label?: THREE.Sprite;
   update(dt: number, cadence: number, speedMs: number, gradePct: number): void;
   dispose(): void;
+  /** Affiche ou masque les petits détails (cyclistes lointains). */
+  setDetail(on: boolean): void;
+  /** Version simplifiée d'un seul tenant (cyclistes lointains) : 1 appel de dessin au lieu de ~30. */
+  setFar(on: boolean): void;
   /** Angles cumulés (rad) du pédalier et des roues : sert aux mesures de cohérence. */
   angles(): { crank: number; wheel: number };
 }
@@ -327,6 +360,11 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
       ar.hand.position.copy(hand);
     }
   };
+  const details: THREE.Object3D[] = [bottle, chain, chain2, glasses, ...legs.map((l) => l.shoe.children[1]), ...arms2.map((a) => a.hand), ...arms];
+  for (const w of [rearW, frontW]) w.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments || o.name === 'blur') details.push(o); });
+  mergeStatic(bike, [bottle, chain, chain2]);
+  mergeStatic(crank, arms);
+  mergeStatic(head, [glasses]);
   update(0, 0, 0, 0);
 
   const dispose = () => {
@@ -334,9 +372,39 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
     });
-    jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
+    farMat.dispose(); jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
   };
-  return { group, body, label, update, dispose, angles: () => ({ crank: crankA, wheel: wheelA }) };
+  // ---- version lointaine : tout le cycliste figé en un seul maillage à couleurs par sommet ----
+  group.updateMatrixWorld(true);
+  const inv = group.matrixWorld.clone().invert();
+  const parts: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+  body.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.name === 'blur' || details.includes(m)) return;
+    const mat = m.material as THREE.MeshStandardMaterial;
+    col.set(mat === jersey ? kit.base : mat === helmet ? (kit.helmet ?? '#f7f7f7') : (mat.color ?? col.set('#888')));
+    let g = m.geometry.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld));
+    if (g.index) g = g.toNonIndexed();
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const n = g.attributes.position.count, c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    parts.push(g);
+  });
+  const farGeo = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+  const far = new THREE.Mesh(farGeo ?? new THREE.BufferGeometry(), farMat);
+  far.visible = false;
+  far.castShadow = true;
+  group.add(far);
+  let isFar = false;
+  const setFar = (on: boolean) => { if (on === isFar) return; isFar = on; far.visible = on; body.visible = !on; };
+
+  let detail = true;
+  const setDetail = (on: boolean) => { if (on === detail) return; detail = on; for (const d of details) d.visible = on; };
+  return { group, body, label, update, dispose, setDetail, setFar, angles: () => ({ crank: crankA, wheel: wheelA }) };
 }
 
 /** Couleur de maillot stable pour un identifiant (adversaires). */

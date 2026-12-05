@@ -3,6 +3,7 @@ import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload } from '
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
+import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
@@ -488,18 +489,39 @@ function renderFtpTest() {
 let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localStorage.getItem('gear') ?? '{}') }; } catch { return { ...DEFAULT_GEAR }; } })();
 let draft = 0;
 const powerUps = new PowerUps();
-interface Bot { id: string; name: string; wkg: number; d: number; v: number }
 let bots: Bot[] = [];
-const botsInput = $<HTMLInputElement>('bots');
-botsInput.checked = localStorage.getItem('bots') !== '0';
-botsInput.onchange = () => { localStorage.setItem('bots', botsInput.checked ? '1' : '0'); resetBots(); };
+const botsSel = $<HTMLSelectElement>('bots');
+const botCount = () => Number(botsSel.value) || 0;
+botsSel.value = localStorage.getItem('botCount') ?? (localStorage.getItem('bots') === '0' ? '0' : '3');
+botsSel.onchange = () => { localStorage.setItem('botCount', botsSel.value); resetBots(); renderRiders(); };
+let primes: Prime[] = [];
+const gapClock = new GapClock();
+let lanes = new Map<string, number>();
+const primePts = new Map<string, number>();
 function resetBots() {
   const myWkg = ftp / profile.weightKg;
-  bots = !botsInput.checked ? [] : [
-    { id: 'bot-1', name: `Lou · ${(myWkg * 0.62).toFixed(1)} W/kg`, wkg: myWkg * 0.62, d: routeD + 25, v: 7 },
-    { id: 'bot-2', name: `Sam · ${(myWkg * 0.72).toFixed(1)} W/kg`, wkg: myWkg * 0.72, d: routeD + 60, v: 8 },
-    { id: 'bot-3', name: `Noa · ${(myWkg * 0.85).toFixed(1)} W/kg`, wkg: myWkg * 0.85, d: routeD + 150, v: 9 },
-  ];
+  bots = makeBots(botCount(), myWkg, routeD, routeD < 5);
+  gapClock.clear();
+  lanes = new Map();
+  primePts.clear();
+  primes = route ? makePrimes(detectSegments(route)) : [];
+}
+/** Prochaine prime devant une position. */
+const nextPrime = (d: number) => primes.find((p) => p.atM > d) ?? null;
+/** Passages de ligne : ordre d'arrivée aux primes, points, annonce. */
+function checkPrimes(passes: { id: string; name: string; from: number; to: number; me: boolean }[]) {
+  for (const pr of primes) {
+    const crossing = passes.filter((x) => x.from < pr.atM && x.to >= pr.atM && !pr.order.includes(x.id))
+      .sort((a, b) => (pr.atM - a.from) / Math.max(0.1, a.to - a.from) - (pr.atM - b.from) / Math.max(0.1, b.to - b.from));
+    for (const x of crossing) {
+      const rank = pr.order.push(x.id);
+      const pts = pr.points[rank - 1] ?? 0;
+      if (pts) primePts.set(x.id, (primePts.get(x.id) ?? 0) + pts);
+      const icon = pr.kind === 'sprint' ? '🟢' : '⛰️';
+      if (x.me) toast(`${icon} ${pr.name} : tu passes <b>${rank}${rank === 1 ? 'er' : 'e'}</b>${pts ? ` (+${pts} pts)` : ''}`, rank === 1);
+      else if (rank === 1) toast(`${icon} ${pr.name} remporté par ${x.name.split(' · ')[0]}`);
+    }
+  }
 }
 /** Vitesses virtuelles : seulement quand le home trainer simule la route (pas en ERG, où il impose la puissance). */
 const virtualGears = () => localStorage.getItem('virtualGears') === '1';
@@ -1014,7 +1036,7 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
 
 // la résistance est recalculée 4 fois par seconde (une commande n'est envoyée que si elle change de 0,1 %)
 setInterval(() => { if (running && (mode === 'route' || mode === 'slope')) applyResistance(); }, 250);
-setInterval(() => {
+function simTick() {
   if (!running) return;
   tickAt = performance.now();
   elapsed += 1;
@@ -1027,16 +1049,30 @@ setInterval(() => {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
     const realGrade = positionAt(route, routeD).grade;
     // partenaires virtuels : ils roulent à W/kg constant sur le même parcours
+    const passes: { id: string; name: string; from: number; to: number; me: boolean }[] = [];
     for (const b of bots) {
       const g = positionAt(route, b.d).grade;
-      const watts = b.wkg * profile.weightKg * (g > 3 ? 1.08 : g < -2 ? 0.5 : 1);
+      const np = nextPrime(b.d);
+      const ahead = [...bots.filter((x) => x !== b).map((x) => ({ d: x.d, v: x.v })), { d: routeD, v: virtSpeed }, ...mp.active().map((o) => ({ d: o.d, v: o.speed / 3.6 }))];
+      const front = ahead.filter((x) => x.d > b.d + 0.3).sort((x, y) => x.d - y.d)[0];
+      const followed = ahead.some((x) => x.d < b.d && x.d > b.d - 8);
+      const bd0 = draftFactor(ahead.map((x) => x.d - b.d));
+      const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) };
+      const watts = botWatts(b, {
+        massKg: profile.weightKg, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
+        wheel: front ? { gapM: front.d - b.d, v: front.v } : null, followed,
+        powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, 0) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
+      });
+      const from = b.d;
       // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
       const bd = draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
         b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
         b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
       }
+      passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
     }
+    const myFrom = routeD;
     const gaps = [...mp.active().map((o) => o.d), ...bots.map((b) => b.d)].map((d) => d - routeD);
     draft = draftFactor(gaps);
     powerUps.tick();
@@ -1044,6 +1080,11 @@ setInterval(() => {
     lastCda = cda;
     routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor));
     powerUps.onDistance(routeD);
+    passes.push({ id: mp.id, name: 'Toi', from: myFrom, to: routeD, me: true });
+    checkPrimes(passes);
+    gapClock.record(mp.id, elapsed, routeD);
+    for (const b of bots) gapClock.record(b.id, elapsed, b.d);
+    for (const o of mp.active()) gapClock.record(o.id, elapsed, o.d);
     if (draft + powerUps.extraDraft > 0.05) draftS++;
     tickSegments();
     renderPowerUp();
@@ -1085,7 +1126,8 @@ setInterval(() => {
   }
   applyResistance();
   render();
-}, 1000);
+}
+setInterval(simTick, 1000);
 
 // ---- Affichage ----
 function fmtTime(s: number) {
@@ -1740,8 +1782,10 @@ if (!mp.available) {
 }
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
-  const others = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
+  const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders];
+  lanes = assignLanes(raw, routeD, lanes);
+  const others = raw.map((o) => ({ ...o, lane: lanes.get(o.id) }));
   scenery.setOthers(others);
   const ul = $('mp-list');
   ul.innerHTML = '';
@@ -1750,30 +1794,55 @@ function renderRiders() {
   document.body.classList.toggle('racing', mode === 'route' && others.length > 0);
   if (mode !== 'route' || !others.length) return;
   mp.kit = scenery.overlay.kit;
-  const all = [...others.map((o) => ({ ...o, me: false })), { id: mp.id, name: 'Toi', d: routeD, power: live.powerW ?? 0, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit }]
-    .sort((a, b) => b.d - a.d);
+  const me: RaceRider = { id: mp.id, name: 'Toi', d: routeD, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit };
+  const all: RaceRider[] = [...others.map((o) => ({ id: o.id, name: o.name, d: o.d, speed: o.speed ?? 0, me: false, kit: o.kit })), me].sort((a, b) => b.d - a.d);
   const meIdx = all.findIndex((r) => r.me);
-  $('race-pos').innerHTML = `<b>${meIdx + 1}<sup>${meIdx ? 'e' : 'er'}</sup></b> / ${all.length}`;
-  // tête de course + les coureurs autour de moi
-  const shown = new Set<number>([0, ...[-2, -1, 0, 1, 2].map((k) => meIdx + k).filter((i) => i >= 0 && i < all.length)]);
-  const ref = Math.max(3, virtSpeed);
-  let prev = -1;
-  for (const i of [...shown].sort((a, b) => a - b)) {
-    if (prev >= 0 && i > prev + 1) { const gap = document.createElement('li'); gap.className = 'sep'; gap.textContent = '⋯'; ul.append(gap); }
-    prev = i;
-    const r = all[i];
+  const np = nextPrime(routeD);
+  const pts = primePts.get(mp.id);
+  $('race-pos').innerHTML = `<b>${meIdx + 1}<sup>${meIdx ? 'e' : 'er'}</sup></b> / ${all.length}${pts ? ` · <span class="pts">${pts} pts</span>` : ''}`
+    + (np ? `<div class="race-prime">${np.kind === 'sprint' ? '🟢' : '⛰️'} ${np.name} · ${fmtKm(np.atM - routeD)}</div>` : '');
+  const groups = makeGroups(all, gapClock, elapsed);
+  const line = (r: RaceRider, rank: number, info: string) => {
     const li = document.createElement('li');
     if (r.me) li.className = 'me';
-    const pos = document.createElement('em'); pos.textContent = String(i + 1);
+    const pos = document.createElement('em'); pos.textContent = String(rank);
     const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = r.kit?.base ?? '#888';
     const name = document.createElement('span'); name.textContent = r.name.split(' · ')[0];
-    const info = document.createElement('b');
-    const sec = Math.round((r.d - routeD) / ref);
-    info.textContent = r.me ? `${(r.d / 1000).toFixed(1)} km` : sec === 0 ? 'roue' : `${sec > 0 ? '+' : '−'}${fmtGap(Math.abs(sec))}`;
-    li.append(pos, dot, name, info);
+    const b = document.createElement('b'); b.textContent = info;
+    li.append(pos, dot, name, b);
     ul.append(li);
+  };
+  /** écart en secondes entre moi et un coureur (positif : il est devant) */
+  const vsMe = (r: RaceRider) => r.d >= routeD
+    ? Math.round(gapClock.gap(r.id, routeD, elapsed, r.d, virtSpeed))
+    : -Math.round(gapClock.gap(mp.id, r.d, elapsed, routeD, r.speed / 3.6));
+  let rank = 0, lines = 0;
+  const mi = groups.findIndex((g) => g.riders.some((r) => r.me));
+  const keep = new Set([0, mi - 1, mi, mi + 1]);
+  for (const [gi, g] of groups.entries()) {
+    const mine = gi === mi;
+    if (!keep.has(gi)) { rank += g.riders.length; continue; }
+    const h = document.createElement('li');
+    h.className = `grp${mine ? ' mine' : ''}`;
+    const gn = document.createElement('span'); gn.textContent = `${g.name}${g.riders.length > 1 ? ` · ${g.riders.length}` : ''}`;
+    const gg = document.createElement('b'); gg.textContent = g.gapS < 1 ? 'tête' : `+${fmtGap(Math.round(g.gapS))}`;
+    h.append(gn, gg);
+    ul.append(h);
+    if (mine) {
+      const i = g.riders.findIndex((r) => r.me);
+      g.riders.forEach((r, k) => {
+        if (Math.abs(k - i) > 2) return;
+        const sec = vsMe(r);
+        line(r, rank + k + 1, r.me ? `${(r.d / 1000).toFixed(1)} km` : sec === 0 ? 'roue' : `${sec > 0 ? '+' : '−'}${fmtGap(Math.abs(sec))}`);
+      });
+    } else if (g.riders.length <= 2 && lines < 4) {
+      g.riders.forEach((r, k) => line(r, rank + k + 1, ''));
+      lines += g.riders.length;
+    }
+    rank += g.riders.length;
   }
 }
+const fmtKm = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 function fmtGap(s: number) { return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; }
 setInterval(renderRiders, 1000);
 
@@ -2082,6 +2151,17 @@ if (location.search.includes('mesure')) {
       if (trainer instanceof SimulatedTrainer) { const orig = trainer.setSimulation.bind(trainer); trainer.setSimulation = async (g: number) => { self.sent.push({ t: performance.now(), g }); return orig(g); }; }
     },
     gradeAtMe: () => (route ? positionAt(route, routeDNow()).grade : 0),
+    /** accélère le temps : n secondes de course d'un coup */
+    warp(n: number) { for (let i = 0; i < n; i++) { live.powerW = (trainer as SimulatedTrainer | null)?.manualPower ?? live.powerW; simTick(); } renderRiders(); },
+    race: () => ({
+      me: { d: routeD, v: virtSpeed * 3.6, pts: primePts.get(mp.id) ?? 0 },
+      bots: bots.map((b) => ({ n: b.first, role: b.role, wkg: +b.wkg.toFixed(2), d: Math.round(b.d), v: +(b.v * 3.6).toFixed(1), pts: primePts.get(b.id) ?? 0 })),
+      primes: primes.map((p) => ({ name: p.name, at: Math.round(p.atM), order: p.order.map((id) => (id === mp.id ? 'Toi' : bots.find((b) => b.id === id)?.first ?? id)) })),
+      groups: makeGroups([...bots.map((b) => ({ id: b.id, name: b.first, d: b.d, speed: b.v * 3.6, me: false })), { id: mp.id, name: 'Toi', d: routeD, speed: virtSpeed * 3.6, me: true }], gapClock, elapsed)
+        .map((g) => ({ name: g.name, n: g.riders.length, gap: Math.round(g.gapS), who: g.riders.map((r) => r.name).join(',') })),
+      lanes: [...lanes.values()],
+    }),
+    world: () => (scenery as unknown as { world?: { drawCalls: number; shadowRiders: number } }).world,
     state: () => ({ speed: $('m-speed').textContent, cadence: $('m-cadence').textContent, power: $('m-power').textContent, virt: virtSpeed * 3.6, cad: live.cadenceRpm }),
   };
 }

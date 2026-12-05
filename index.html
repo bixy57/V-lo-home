@@ -233,7 +233,8 @@
         </div>
         <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
         <p id="route-summary" class="summary"></p>
-        <label class="check"><input id="bots" type="checkbox" checked /> Rouler avec des partenaires virtuels (pour profiter de l'aspiration en solo)</label>
+        <label class="col">Partenaires virtuels (départ groupé, primes, aspiration)
+          <select id="bots"><option value="0">Aucun, je roule seul</option><option value="3">3 partenaires</option><option value="8">Petit groupe (8)</option><option value="19">Peloton de 20</option></select></label>
         <button id="ride-route" class="big">▶ Rouler ce parcours</button>
       </div>
       <div class="panel">

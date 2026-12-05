@@ -310,7 +310,7 @@ export class Scenery {
   }
 
   /** Affiche les autres cyclistes sur la carte et le profil. */
-  setOthers(list: { id: string; name: string; d: number; speed?: number; kit?: Kit }[]) {
+  setOthers(list: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[]) {
     if (!this.route || !this.map) return;
     const seen = new Set<string>();
     for (const o of list) {
@@ -319,7 +319,7 @@ export class Scenery {
       let m = this.others.get(o.id);
       if (!m) {
         m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', fillColor: '#3ad07a', fillOpacity: 1 })
-          .bindTooltip(o.name, { permanent: true, direction: 'top', offset: [0, -6] })
+          .bindTooltip(o.name, { permanent: list.length <= 4, direction: 'top', offset: [0, -6] })
           .addTo(this.map);
         this.others.set(o.id, m);
       }

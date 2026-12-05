@@ -206,7 +206,7 @@ function houseGeo(wall: string, roof: string) {
   return colorize([walls, roofG, chimney, door, ...win, ...side], [wall, roof, '#9b4a35', '#5a3b28', '#2d3a46']);
 }
 
-type Other = Rider3D & { shownD: number };
+type Other = Rider3D & { shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
 
 export class World3D {
   private renderer: THREE.WebGLRenderer;
@@ -215,6 +215,12 @@ export class World3D {
   private samples: Sample[] = [];
   me?: Rider3D;
   private others = new Map<string, Other>();
+  /** nombre de cyclistes qui projettent une ombre (les plus proches) */
+  shadowRiders = 6;
+  drawCalls = 0;
+  /** temps de calcul moyen d'une image (ms, côté processeur) */
+  cpuMs = 0;
+  renderMs = 0;
   private worldGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
   private last = performance.now();
@@ -232,7 +238,7 @@ export class World3D {
   cadence = 0;
   speedMs = 0;
   kit: Kit = { base: '#ff7a1a', stripe: '#ffffff', helmet: '#f7f7f7' };
-  otherStates: { id: string; name: string; d: number; speed?: number; kit?: Kit }[] = [];
+  otherStates: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[] = [];
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -586,7 +592,9 @@ export class World3D {
     this.running = true;
     const loop = (now: number) => {
       if (!this.running) return;
+      const t0 = performance.now();
       this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
+      this.cpuMs += (performance.now() - t0 - this.cpuMs) * 0.2;
       this.last = now;
       requestAnimationFrame(loop);
     };
@@ -622,16 +630,35 @@ export class World3D {
       seen.add(o.id);
       let r = this.others.get(o.id);
       if (!r) {
-        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownD: o.d });
+        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
+        r.group.traverse((m) => { if (m.castShadow) r!.casters.push(m); });
         this.others.set(o.id, r);
         this.scene.add(r.group);
       }
       const spd = (o.speed ?? 0) / 3.6;
       r.shownD += spd * dt;
       if (Math.abs(o.d - r.shownD) > 40) r.shownD = o.d; else r.shownD += (o.d - r.shownD) * Math.min(1, dt * 1.5);
-      const q = this.place(r, r.shownD, laneOf(o.id));
-      r.update(dt, spd > 0.5 ? 82 + (o.id.length % 7) : 0, spd, q.slope * 100);
+      // changement de file en douceur (dépassements dans le peloton)
+      r.lat += ((o.lane ?? laneOf(o.id)) - r.lat) * Math.min(1, dt * 1.2);
+      r.absGap = Math.abs(r.shownD - this.shownD);
+      const q = this.place(r, r.shownD, r.lat);
+      // les cyclistes lointains s'animent moins souvent (ils sont tout petits à l'écran)
+      r.skip = r.far ? 1 : 0; // au loin : version figée, pas d'animation à calculer
+      r.acc = (r.acc ?? 0) + dt;
+      if (!r.skip) { r.update(r.acc, spd > 0.5 ? 82 + (o.id.length % 7) : 0, spd, q.slope * 100); r.acc = 0; }
     }
+    // ombres seulement pour les plus proches
+    [...this.others.values()].sort((a, b) => a.absGap - b.absGap).forEach((r, i) => {
+      const on = i < this.shadowRiders && r.absGap < 80;
+      if (on !== r.shadow) { r.shadow = on; for (const m of r.casters) m.castShadow = on; }
+      // détails fins (rayons, lunettes, gourde…) et étiquette seulement pour les plus proches
+      r.setDetail(i < 8 && r.absGap < 45);
+      // un coureur collé à la caméra (juste derrière toi) boucherait la vue : on le masque
+      r.group.visible = r.group.position.distanceTo(this.camera.position) > 3.3;
+      r.far = r.absGap > 30 || (i >= 8 && r.absGap > 12);
+      r.setFar(r.far);
+      if (r.label) r.label.visible = i < 8 || r.absGap < 40;
+    });
     for (const [id, r] of this.others) if (!seen.has(id)) { this.scene.remove(r.group); r.dispose(); this.others.delete(id); }
 
     // soleil et ombres qui suivent le cycliste
@@ -656,7 +683,10 @@ export class World3D {
     camAbs.y = Math.max(camAbs.y, p.y + 1.2);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
+    const tr = performance.now();
     this.renderer.render(this.scene, this.camera);
+    this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
+    this.drawCalls = this.renderer.info.render.calls;
   }
 }
 
