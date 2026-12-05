@@ -4,8 +4,9 @@ import 'leaflet/dist/leaflet.css';
 import { Route, positionAt, virtualLoop, bearing } from './route';
 import { RiderOverlay, Kit } from './avatar';
 import type { World3D, RiderStage } from './world3d';
+import { MapillarySource, PhotoView } from './streetphotos';
 
-export type View = 'auto' | '3d' | 'streetview' | '2d';
+export type View = 'auto' | '3d' | 'photos' | 'streetview' | '2d';
 
 let mapsPromise: Promise<void> | undefined;
 
@@ -43,6 +44,16 @@ export class Scenery {
   private svHeading = 0;
   /** pas d'image Street View sur ce tronçon : on bascule sur la 3D en attendant */
   private svGap = false;
+  // ---- photos Mapillary ----
+  mlyToken = localStorage.getItem('mlyToken') ?? '';
+  private mly?: MapillarySource;
+  private photoView?: PhotoView;
+  private photoEl: HTMLElement;
+  private phGap = false;
+  private phMissSince = 0;
+  private lastUpdateT = 0;
+  phReason = '';
+  onPhotoGap?: (gap: boolean) => void;
   /** clé refusée par Google (facturation non activée, API non activée, site non autorisé…) */
   private svKeyBad = false;
   onSvGap?: (gap: boolean, keyProblem?: boolean) => void;
@@ -69,6 +80,8 @@ export class Scenery {
     private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
     this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
+    this.photoEl = document.getElementById('photoview') as HTMLElement;
+    setInterval(() => this.photoTick(), 200);
     setTimeout(() => this.applyView(), 0);
   }
 
@@ -108,9 +121,10 @@ export class Scenery {
   }
 
   /** Vue réellement affichée : hors parcours, toujours la route dessinée. */
-  get effectiveView(): '3d' | 'streetview' | '2d' {
+  get effectiveView(): '3d' | 'photos' | 'streetview' | '2d' {
     if (this.view === '2d') return '2d';
     if (!this.routeMode || !this.route) return '3d';
+    if (this.view === 'photos' || (this.view === 'auto' && this.mlyToken)) return this.mlyToken && !this.phGap ? 'photos' : '3d';
     if (this.view === 'auto') return this.key && !this.svGap && !this.svKeyBad ? 'streetview' : '3d';
     if (this.view === 'streetview' && !this.key) return '3d';
     if (this.view === 'streetview' && (this.svGap || this.svKeyBad)) return '3d';
@@ -122,11 +136,21 @@ export class Scenery {
     this.svEl.classList.toggle('hidden', v !== 'streetview');
     this.worldEl.classList.toggle('hidden', v !== '3d');
     const sv = v === 'streetview';
-    this.stageEl.classList.toggle('hidden', !sv);
+    const ph = v === 'photos';
+    this.photoEl.classList.toggle('hidden', !ph);
+    this.stageEl.classList.toggle('hidden', !sv && !ph);
+    if (ph) {
+      this.photoView ??= new PhotoView(this.photoEl);
+      if (!this.stage) {
+        const { RiderStage } = await import('./world3d');
+        this.stage = new RiderStage(this.stageEl, this.overlay.kit);
+      }
+      this.stage.start();
+    }
     this.overlay.enabled = v === '2d';
     this.overlay.drawRoad = true;
     if (v !== '3d') this.world?.stop();
-    if (!sv) this.stage?.stop();
+    if (!sv && !ph) this.stage?.stop();
     if (sv) {
       if (!this.stage) {
         const { RiderStage } = await import('./world3d');
@@ -176,6 +200,10 @@ export class Scenery {
 
   async setRoute(route: Route, googleKey: string) {
     this.route = route;
+    this.mly = this.mlyToken ? new MapillarySource(this.mlyToken, route) : undefined;
+    this.mly?.ensure(0);
+    this.photoView?.clear();
+    this.phGap = false; this.phMissSince = 0;
     this.lastPanoD = -1e9;
     const start = positionAt(route, 0);
 
@@ -206,6 +234,8 @@ export class Scenery {
   update(d: number) {
     if (!this.route) return;
     this.myD = d;
+    this.lastUpdateT = performance.now();
+    this.mly?.ensure(d);
     if (this.world) this.world.d = d;
     const p = positionAt(this.route, d);
     this.marker?.setLatLng([p.lat, p.lon]);
@@ -232,6 +262,41 @@ export class Scenery {
     this.applyView();
   }
 
+  setMapillaryToken(t: string) {
+    this.mlyToken = t;
+    localStorage.setItem('mlyToken', t);
+    if (this.route) { this.mly = t ? new MapillarySource(t, this.route) : undefined; this.mly?.ensure(this.myD); }
+    this.phGap = false;
+    this.applyView();
+  }
+
+  /** Photos : 5 fois par seconde, on avance la position entre deux mises à jour et on choisit la photo. */
+  private photoTick() {
+    if (!this.mly || !this.routeMode || !this.route) return;
+    const wantPhotos = this.view === 'photos' || (this.view === 'auto' && !!this.mlyToken);
+    if (!wantPhotos) return;
+    const dt = this.lastUpdateT ? Math.min(1.5, (performance.now() - this.lastUpdateT) / 1000) : 0;
+    const d = Math.min(this.route.lengthM, this.myD + this.speed * dt);
+    const pv = this.photoView;
+    const p = this.mly.pick(d, pv?.shown);
+    if (p) {
+      this.phMissSince = 0;
+      this.phReason = '';
+      if (this.phGap) { this.phGap = false; this.onPhotoGap?.(false); this.applyView(); }
+      if (pv) {
+        pv.show(p, this.speed);
+        pv.preload(this.mly.upcoming(d, pv.shown, 6));
+      }
+    } else if (this.mly.error || this.mly.covered(d + 30)) {
+      // pas de photo ici (ou Mapillary en erreur) : au bout de 2 s, la 3D prend le relais
+      this.phMissSince ||= performance.now();
+      if (!this.phGap && performance.now() - this.phMissSince > 2000) {
+        this.phReason = this.mly.error || 'pas de photo Mapillary sur ce tronçon';
+        this.phGap = true; this.onPhotoGap?.(true); this.applyView();
+      }
+    }
+  }
+
   /** Bouton « Réessayer Street View ». Après un refus de clé, Google exige de recharger la page. */
   retryStreetView() {
     if (this.svKeyBad) { location.reload(); return; }
@@ -241,7 +306,7 @@ export class Scenery {
 
   private async svUpdate(d: number, force = false) {
     if (!this.route || !this.svService || this.svBusy || !this.key || this.svKeyBad) return;
-    const wantSv = this.view === 'streetview' || this.view === 'auto';
+    const wantSv = this.view === 'streetview' || (this.view === 'auto' && !this.mlyToken);
     if (!wantSv || !this.routeMode) return;
     const now = performance.now();
     if (!force && now - this.svLastT < (this.svGap ? 5000 : 1500)) return;

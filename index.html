@@ -33,6 +33,7 @@
 
       <section id="scene" class="scene">
         <div id="streetview" class="streetview hidden"></div>
+        <div id="photoview" class="photoview hidden"></div>
         <canvas id="world3d" class="world3d hidden"></canvas>
         <canvas id="overlay" class="overlay"></canvas>
         <canvas id="stage3d" class="overlay hidden"></canvas>
@@ -210,13 +211,20 @@
         <h3>Réglages</h3>
         <label>Difficulté des pentes <input id="difficulty" type="number" min="25" max="100" step="5" /> %</label>
         <label class="col">Vue pendant les parcours <select id="view-select">
-          <option value="auto">Automatique (Street View si clé, sinon 3D)</option>
+          <option value="auto">Automatique (photos Mapillary si jeton, sinon Street View si clé, sinon 3D)</option>
           <option value="3d">Monde 3D</option>
-          <option value="streetview">Street View</option>
+          <option value="photos">Photos de rue Mapillary (gratuit)</option>
+          <option value="streetview">Google Street View</option>
           <option value="2d">Route dessinée (économie de batterie)</option>
         </select></label>
-        <label class="col">Clé Google Maps (Street View) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
-        <p class="hint">Sans clé, le cycliste roule sur une route dessinée. La clé reste sur ce téléphone.</p>
+        <label class="col">Jeton Mapillary (photos de rue gratuites) <input id="mlykey" type="password" placeholder="MLY|…" autocomplete="off" /></label>
+        <details class="hint mly-help"><summary>Obtenir un jeton gratuit (2 minutes, sans carte bancaire)</summary><ol>
+          <li>Crée un compte gratuit sur <a href="https://www.mapillary.com/signup" target="_blank" rel="noopener">mapillary.com</a> (ou connecte-toi avec Facebook).</li>
+          <li>Ouvre <a href="https://www.mapillary.com/dashboard/developers" target="_blank" rel="noopener">Tableau de bord → Developers</a> et touche <b>Register application</b>.</li>
+          <li>Nom : <b>Vélo Maison</b> · Site et Callback URL : <b>https://bixy57.github.io/V-lo-home/</b> · coche <b>Read</b>, puis enregistre.</li>
+          <li>Copie le <b>Client Token</b> (il commence par <b>MLY|</b>) et colle-le ici.</li></ol></details>
+        <label class="col">Clé Google Maps (Street View, payant) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
+        <p class="hint">Sans jeton ni clé, tu roules dans le monde 3D. Jeton et clé restent sur ce téléphone.</p>
       </div>
     </main>
 

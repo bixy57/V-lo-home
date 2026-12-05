@@ -830,7 +830,15 @@ diffInput.value = String(difficulty);
 diffInput.onchange = () => { difficulty = Math.max(25, Math.min(100, Number(diffInput.value) || 50)); localStorage.setItem('difficulty', String(difficulty)); applyResistance(); };
 const viewSelect = $<HTMLSelectElement>('view-select');
 viewSelect.value = scenery.view;
-viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'streetview' | '2d');
+viewSelect.onchange = () => scenery.setView(viewSelect.value as 'auto' | '3d' | 'photos' | 'streetview' | '2d');
+const mlyInput = $<HTMLInputElement>('mlykey');
+mlyInput.value = scenery.mlyToken;
+mlyInput.onchange = () => {
+  const t = mlyInput.value.trim();
+  scenery.setMapillaryToken(t);
+  if (t && !t.startsWith('MLY|')) toast('⚠️ Un jeton Mapillary commence normalement par « MLY| ».');
+};
+scenery.onPhotoGap = (gap) => toast(gap ? `📷 ${scenery.phReason} : vue 3D en attendant` : '📷 Retour sur les photos');
 const keyInput = $<HTMLInputElement>('gkey');
 keyInput.value = localStorage.getItem('gkey') ?? '';
 keyInput.onchange = () => {

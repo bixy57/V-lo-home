@@ -317,3 +317,12 @@ body.with-slope .gear-widget { top: 222px; bottom: auto; }
   .race-list li { padding: 2px 4px; }
   .race-pos b { font-size: 1.1rem; }
 }
+
+/* ---- Photos de rue (Mapillary) ---- */
+.photoview { position: absolute; inset: 0; background: #0d1116; overflow: hidden; }
+.ph-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; opacity: 0; will-change: opacity, transform; transform-origin: 50% 55%; }
+.ph-credit { position: absolute; right: 2px; top: 50%; writing-mode: vertical-rl; transform: rotate(180deg); font-size: .6rem; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000; }
+.mly-help summary { cursor: pointer; color: var(--accent2); }
+.mly-help ol { margin: 6px 0 10px; padding-left: 18px; }
+.mly-help li { margin: 4px 0; }
+.mly-help a { color: var(--accent2); }
