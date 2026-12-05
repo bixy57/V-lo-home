@@ -171,8 +171,16 @@
         </details>
       </div>
       <div class="panel">
-        <label class="col">Bibliothèque <select id="lib-select"><option value="">— choisir un parcours —</option></select></label>
-        <p id="lib-desc" class="hint"></p>
+        <h3>Bibliothèque de parcours</h3>
+        <div id="lib-filters" class="lib-filters">
+          <button data-f="all" class="on">Tous</button>
+          <button data-f="loop">↻ Boucles</button>
+          <button data-f="plat">Plat</button>
+          <button data-f="vallonné">Vallonné</button>
+          <button data-f="montagne">Montagne</button>
+          <button data-f="virtual">Hors ligne</button>
+        </div>
+        <div id="lib-list" class="lib-list"></div>
         <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
         <p id="route-summary" class="summary"></p>
         <label class="check"><input id="bots" type="checkbox" checked /> Rouler avec des partenaires virtuels (pour profiter de l'aspiration en solo)</label>

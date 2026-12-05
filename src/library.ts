@@ -9,9 +9,16 @@ export interface LibraryRoute {
   description: string;
   /** points de passage [lat, lon] */
   via: [number, number][];
+  /** boucle : on revient au point de départ */
+  loop?: boolean;
+  /** relief ressenti */
+  terrain?: 'plat' | 'vallonné' | 'montagne';
+  /** parcours imaginaire généré sur le téléphone (pas besoin de réseau, vue 3D) */
+  virtual?: (t: number) => { r: number; ele: number };
+  lengthKm?: number;
 }
 
-export const LIBRARY: LibraryRoute[] = [
+const ONE_WAY: LibraryRoute[] = [
   {
     id: 'ballon-alsace',
     name: "Ballon d'Alsace par Saint-Maurice",
@@ -70,14 +77,104 @@ export const LIBRARY: LibraryRoute[] = [
   },
 ];
 
+const L = (id: string, name: string, region: string, terrain: LibraryRoute['terrain'], description: string, via: [number, number][]): LibraryRoute =>
+  ({ id, name, region, terrain, description, via, loop: true });
+
+/** Boucles réelles : départ et arrivée au même endroit. */
+const LOOPS: LibraryRoute[] = [
+  L('b-malzeville', 'Plateau de Malzéville', 'Meurthe-et-Moselle', 'vallonné', 'Sortie de Nancy par le plateau, retour par Seichamps.',
+    [[48.6921, 6.1844], [48.7120, 6.1840], [48.7330, 6.2370], [48.7130, 6.2650]]),
+  L('b-sion', 'Colline de Sion', 'Meurthe-et-Moselle', 'vallonné', 'Le Saintois autour de la colline inspirée, par Vaudémont.',
+    [[48.4870, 6.0880], [48.4300, 6.0830], [48.4150, 6.0480], [48.4520, 6.0350]]),
+  L('b-cotes-toul', 'Côtes de Toul', 'Meurthe-et-Moselle', 'vallonné', 'Vignoble des côtes de Toul par Bruley et Lucey.',
+    [[48.6750, 5.8910], [48.7100, 5.8600], [48.7150, 5.8430], [48.6900, 5.8480]]),
+  L('b-luneville', 'Forêt de Mondon', 'Meurthe-et-Moselle', 'plat', 'Boucle roulante à l’est de Lunéville, idéale pour l’endurance.',
+    [[48.5890, 6.4970], [48.6000, 6.5640], [48.5890, 6.6050], [48.5650, 6.5280]]),
+  L('b-madine', 'Lac de Madine et Hattonchâtel', 'Meuse', 'vallonné', 'Tour du lac puis montée sur la côte de Meuse.',
+    [[48.9330, 5.7600], [48.9380, 5.7140], [49.0040, 5.6990], [48.9830, 5.7070], [48.9990, 5.7880]]),
+  L('b-gorze', 'Metz – Gorze', 'Moselle', 'vallonné', 'Vallée de la Moselle et plateau de Gravelotte.',
+    [[49.1193, 6.1757], [49.0790, 6.0730], [49.0510, 6.0010], [49.1100, 6.0270]]),
+  L('b-trois-frontieres', 'Trois frontières', 'Moselle', 'plat', 'Le long de la Moselle entre France, Luxembourg et Allemagne.',
+    [[49.4400, 6.3580], [49.4700, 6.3640], [49.5450, 6.3670], [49.5300, 6.3810], [49.4730, 6.3900]]),
+  L('b-bitche', 'Pays de Bitche', 'Moselle', 'vallonné', 'Forêts des Vosges du Nord par Sturzelbronn et Baerenthal.',
+    [[49.0520, 7.4290], [49.0480, 7.5870], [48.9750, 7.5130]]),
+  L('b-lacs-gerardmer', 'Lacs de Gérardmer et Longemer', 'Vosges', 'vallonné', 'Deux lacs, Xonrupt et la vallée des Bas-Rupts.',
+    [[48.0716, 6.8780], [48.0820, 6.9270], [48.0640, 6.9500], [48.0560, 6.9010]]),
+  L('b-ballon', "Ballon d'Alsace et col de Bussang", 'Vosges', 'montagne', 'Montée du Ballon, descente sur Sewen, retour par Bussang.',
+    [[47.8566, 6.8226], [47.8222, 6.8406], [47.8060, 6.9040], [47.8770, 6.8660]]),
+  L('b-sainte-odile', 'Mont Sainte-Odile', 'Alsace', 'montagne', 'Obernai, Ottrott, le mont puis retour par Barr.',
+    [[48.4620, 7.4820], [48.4560, 7.4250], [48.4370, 7.4040], [48.4080, 7.4490]]),
+  L('b-vins', 'Route des vins', 'Alsace', 'vallonné', 'Colmar, Kaysersberg, Riquewihr et Ribeauvillé.',
+    [[48.0790, 7.3580], [48.1380, 7.2630], [48.1660, 7.2980], [48.1950, 7.3190]]),
+  L('b-grand-ballon', 'Grand Ballon et Markstein', 'Alsace', 'montagne', 'Le plus haut sommet des Vosges, retour par Guebwiller.',
+    [[47.8060, 7.1760], [47.9010, 7.0980], [47.9230, 7.0330], [47.9100, 7.2100]]),
+  L('b-montagne-reims', 'Montagne de Reims', 'Champagne', 'vallonné', 'Vignoble par Verzenay et Hautvillers.',
+    [[49.2580, 4.0310], [49.1590, 4.1450], [49.0810, 3.9440]]),
+  L('b-chevreuse', 'Vallée de Chevreuse', 'Île-de-France', 'vallonné', 'Les côtes classiques autour de Dampierre et Cernay.',
+    [[48.7060, 2.0710], [48.7050, 1.9840], [48.6730, 1.9730]]),
+  L('b-annecy', 'Tour du lac d’Annecy', 'Alpes', 'plat', 'Le tour complet du lac par Talloires et Duingt.',
+    [[45.8990, 6.1290], [45.8410, 6.2130], [45.7770, 6.2240], [45.8270, 6.2000]]),
+  L('b-ventoux', 'Mont Ventoux par Bédoin', 'Provence', 'montagne', 'Le Géant de Provence, descente sur Malaucène.',
+    [[44.1250, 5.1780], [44.1740, 5.2790], [44.1740, 5.1320]]),
+];
+
+/** Boucles imaginaires, calculées sur le téléphone : toujours disponibles, même hors ligne. */
+const bump = (t: number, c: number, w: number) => Math.exp(-(((t - c) / w) ** 2));
+const VIRTUAL: LibraryRoute[] = [
+  { id: 'v-etangs', name: 'Circuit des Étangs', region: 'Boucles imaginaires', terrain: 'plat', lengthKm: 18, via: [], loop: true, description: 'Tout plat, pour l’endurance ou les séances au seuil.',
+    virtual: (t) => ({ r: 1 + 0.25 * Math.sin(3 * t * 6.283) + 0.1 * Math.cos(7 * t * 6.283), ele: 210 + 3 * Math.sin(t * 6.283 * 4) }) },
+  { id: 'v-trois-cotes', name: 'Boucle des Trois Côtes', region: 'Boucles imaginaires', terrain: 'vallonné', lengthKm: 30, via: [], loop: true, description: 'Trois bosses de 1 à 2 km entre 4 et 6 %.',
+    virtual: (t) => ({ r: 1 + 0.3 * Math.sin(2 * t * 6.283 + 1) + 0.12 * Math.sin(5 * t * 6.283), ele: 250 + 70 * bump(t, 0.2, 0.04) + 55 * bump(t, 0.5, 0.035) + 90 * bump(t, 0.8, 0.05) }) },
+  { id: 'v-col', name: 'Col des Brumes', region: 'Boucles imaginaires', terrain: 'montagne', lengthKm: 26, via: [], loop: true, description: 'Un vrai col : 8 km à 6–7 %, puis une longue descente.',
+    virtual: (t) => ({ r: 1 + 0.35 * Math.sin(t * 6.283 * 2) + 0.15 * Math.sin(t * 6.283 * 9), ele: 400 + 520 * (t < 0.42 ? Math.max(0, (t - 0.1) / 0.32) ** 1.1 : Math.max(0, 1 - (t - 0.42) / 0.45)) }) },
+  { id: 'v-criterium', name: 'Critérium du Port', region: 'Boucles imaginaires', terrain: 'plat', lengthKm: 4.2, via: [], loop: true, description: 'Petit circuit rapide pour les sprints et les courses entre amis.',
+    virtual: (t) => ({ r: 1 + 0.4 * Math.cos(2 * t * 6.283) ** 3, ele: 5 + 2 * bump(t, 0.6, 0.08) }) },
+  { id: 'v-haute-vallee', name: 'Tour de la Haute-Vallée', region: 'Boucles imaginaires', terrain: 'montagne', lengthKm: 48, via: [], loop: true, description: 'Grande boucle variée : faux plats, deux cols moyens, fond de vallée.',
+    virtual: (t) => ({ r: 1 + 0.3 * Math.sin(3 * t * 6.283) + 0.2 * Math.cos(4 * t * 6.283 + 2), ele: 320 + 260 * bump(t, 0.3, 0.07) + 340 * bump(t, 0.68, 0.08) + 30 * Math.sin(t * 40) }) },
+];
+
+export const LIBRARY: LibraryRoute[] = [...VIRTUAL, ...LOOPS, ...ONE_WAY.map((r) => ({ ...r, terrain: r.terrain ?? (/col|ballon|planche|donon|hohneck/i.test(r.name) ? 'montagne' as const : 'vallonné' as const) }))];
+
+/** Distance approximative (km) d'après les points de passage. */
+export function approxKm(r: LibraryRoute) {
+  if (r.lengthKm) return r.lengthKm;
+  const pts = r.loop ? [...r.via, r.via[0]] : r.via;
+  let d = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]];
+    const dx = (b[1] - a[1]) * 111.32 * Math.cos((a[0] * Math.PI) / 180), dy = (b[0] - a[0]) * 110.54;
+    d += Math.hypot(dx, dy);
+  }
+  return Math.round(d * 1.3); // les routes ne vont pas en ligne droite
+}
+
+function virtualGpx(r: LibraryRoute) {
+  const lat0 = 46.9, lon0 = 4.2, N = 900;
+  // rayon moyen pour obtenir la longueur voulue
+  let per = 0, prev: [number, number] | undefined;
+  const shape = (i: number) => { const t = i / N, a = t * Math.PI * 2, { r: rr } = r.virtual!(t); return [Math.cos(a) * rr * 1.15, Math.sin(a) * rr] as [number, number]; };
+  for (let i = 0; i <= N; i++) { const p = shape(i); if (prev) per += Math.hypot(p[0] - prev[0], p[1] - prev[1]); prev = p; }
+  const scale = (r.lengthKm! * 1000) / per;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const pts: string[] = [];
+  for (let i = 0; i <= N; i++) {
+    const [x, y] = shape(i);
+    const ele = r.virtual!(i / N).ele;
+    pts.push(`<trkpt lat="${(lat0 + (y * scale) / 110540).toFixed(6)}" lon="${(lon0 + (x * scale) / kx).toFixed(6)}"><ele>${ele.toFixed(1)}</ele></trkpt>`);
+  }
+  return `<?xml version="1.0"?><gpx version="1.1" creator="Velo Maison"><trk><name>${r.name}</name><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
+}
+
 const CACHE = 'route-cache:';
 
 /** Renvoie le GPX du parcours (cache local, sinon calcul par BRouter). */
 export async function fetchLibraryGpx(r: LibraryRoute): Promise<string> {
   const named = (g: string) => g.replace(/<name>[^<]*<\/name>/, `<name>${r.name}</name>`);
+  if (r.virtual) return virtualGpx(r);
   const cached = localStorage.getItem(CACHE + r.id);
   if (cached) return named(cached);
-  const lonlats = r.via.map(([lat, lon]) => `${lon},${lat}`).join('|');
+  const via = r.loop ? [...r.via, r.via[0]] : r.via;
+  const lonlats = via.map(([lat, lon]) => `${lon},${lat}`).join('|');
   const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=fastbike&alternativeidx=0&format=gpx`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Calcul du parcours impossible (${res.status})`);

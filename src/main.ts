@@ -13,7 +13,7 @@ import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFr
 import { GEARS, NEUTRAL_GEAR, gearGradeOffset, gearDevelopment, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
-import { LIBRARY, fetchLibraryGpx } from './library';
+import { LIBRARY, fetchLibraryGpx, approxKm } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
@@ -990,26 +990,41 @@ renderEvents();
 
 $<HTMLInputElement>('gpx').onchange = (e) => {
   const file = (e.target as HTMLInputElement).files?.[0];
+  $('minimap').classList.remove('hidden');
   if (file) loadRoute(() => file.text(), file.name.replace(/\.gpx$/i, ''));
 };
 
-const libSelect = $<HTMLSelectElement>('lib-select');
-for (const region of [...new Set(LIBRARY.map((r) => r.region))]) {
-  const g = document.createElement('optgroup');
-  g.label = region;
-  for (const r of LIBRARY.filter((x) => x.region === region)) {
-    const o = document.createElement('option');
-    o.value = r.id;
-    o.textContent = r.name;
-    g.append(o);
+let libFilter = 'all';
+const TERRAIN_ICON = { plat: '▬', 'vallonné': '〰', montagne: '⛰' } as const;
+function renderLibrary() {
+  const list = $('lib-list');
+  list.innerHTML = '';
+  const items = LIBRARY.filter((r) => libFilter === 'all' || (libFilter === 'loop' ? r.loop : libFilter === 'virtual' ? !!r.virtual : r.terrain === libFilter));
+  for (const r of items) {
+    const b = document.createElement('button');
+    b.className = 'lib-card' + (route?.name === r.name ? ' sel' : '');
+    const t = r.terrain ?? 'vallonné';
+    b.innerHTML = `<span class="lib-top"><b></b><em class="t-${t}">${TERRAIN_ICON[t]} ${t}</em></span><span class="lib-meta"></span><span class="lib-desc"></span>`;
+    b.querySelector('b')!.textContent = r.name;
+    b.querySelector('.lib-meta')!.textContent = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${r.virtual ? '' : '≈ '}${approxKm(r)} km · ${r.region}`;
+    b.querySelector('.lib-desc')!.textContent = r.description;
+    b.onclick = async () => {
+      list.querySelectorAll('.lib-card').forEach((c) => c.classList.remove('sel'));
+      b.classList.add('sel');
+      $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
+      await loadRoute(() => fetchLibraryGpx(r), r.name);
+    };
+    list.append(b);
   }
-  libSelect.append(g);
 }
-libSelect.onchange = () => {
-  const r = LIBRARY.find((x) => x.id === libSelect.value);
-  $('lib-desc').textContent = r?.description ?? '';
-  if (r) loadRoute(() => fetchLibraryGpx(r), r.name);
-};
+document.querySelectorAll<HTMLButtonElement>('#lib-filters button').forEach((btn) => {
+  btn.onclick = () => {
+    libFilter = btn.dataset.f!;
+    document.querySelectorAll('#lib-filters button').forEach((x) => x.classList.toggle('on', x === btn));
+    renderLibrary();
+  };
+});
+renderLibrary();
 
 $('ride-workout').onclick = () => { selectMode('workout'); showPage('ride'); };
 $('ride-route').onclick = () => {
