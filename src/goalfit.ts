@@ -90,6 +90,15 @@ const phi = (z: number) => {
   return z > 0 ? 1 - p : p;
 };
 
+/** Perte de poids prudente : au plus 0,5 kg par semaine, rien pendant la semaine de course. */
+export interface WeightPlan { startKg: number; targetKg: number }
+export const MAX_LOSS_PER_WEEK = 0.5;
+export function weightAt(wp: WeightPlan | undefined, weeks: number, totalWeeks = Infinity) {
+  if (!wp || wp.targetKg >= wp.startKg) return wp?.startKg;
+  const w = Math.max(0, Math.min(weeks, totalWeeks - 1));
+  return Math.max(wp.targetKg, wp.startKg - MAX_LOSS_PER_WEEK * w);
+}
+
 export interface Outlook {
   weeks: number;
   req: ReturnType<typeof requiredFtp>;
@@ -102,13 +111,18 @@ export interface Outlook {
   realisticMin: number;
   /** la sortie longue actuelle couvre-t-elle déjà la durée ? */
   enduranceGapMin: number;
+  /** poids prévu le jour J (si un poids cible est donné) */
+  raceWeightKg?: number;
 }
 
-export function outlook(input: { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean }, l: Level): Outlook {
+export function outlook(input: { km: number; climbM: number; targetMin: number; raceDate: string; peakHours: number; triathlon: boolean; weight?: WeightPlan }, l: Level): Outlook {
+  // le poids du jour J change la vitesse en montée et les W/kg
+  const at = (w: number): Level => { const kg = weightAt(input.weight, Math.max(0, Math.floor(w) - 1)) ?? l.massKg; return { ...l, massKg: kg, systemKg: l.systemKg - l.massKg + kg }; };
   const weeks = Math.max(0, (new Date(input.raceDate + 'T12:00:00').getTime() - Date.now()) / (7 * 864e5));
-  const req = requiredFtp(input.km, input.climbM, input.targetMin, l, input.triathlon);
+  const req = requiredFtp(input.km, input.climbM, input.targetMin, at(weeks), input.triathlon);
   const chanceAt = (w: number) => {
     const e = expectedFtp(l, input.peakHours, w);
+    const req = requiredFtp(input.km, input.climbM, input.targetMin, at(w), input.triathlon);
     // l'endurance aussi : sans sorties assez longues, la fin de course coûte cher
     const longNeed = Math.min(input.targetMin * 0.85, 300);
     const enduranceOk = Math.min(1, (l.longestMin + w * 12) / longNeed);
@@ -132,9 +146,9 @@ export function outlook(input: { km: number; climbM: number; targetMin: number; 
   let lo = 10, hi = 2000;
   for (let i = 0; i < 40; i++) {
     const m = (lo + hi) / 2;
-    if (requiredFtp(input.km, input.climbM, m, l, input.triathlon).ftp > ftp75) lo = m; else hi = m;
+    if (requiredFtp(input.km, input.climbM, m, at(weeks), input.triathlon).ftp > ftp75) lo = m; else hi = m;
   }
-  return { weeks, req, expected, chance, dateOk, realisticMin: Math.round(hi), enduranceGapMin: Math.max(0, Math.round(input.targetMin * 0.85 - l.longestMin)) };
+  return { weeks, req, expected, chance, dateOk, realisticMin: Math.round(hi), raceWeightKg: input.weight ? at(weeks).massKg : undefined, enduranceGapMin: Math.max(0, Math.round(input.targetMin * 0.85 - l.longestMin)) };
 }
 
 // ---------- Niveau tiré de l'historique de l'appli ----------

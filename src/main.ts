@@ -1856,7 +1856,7 @@ function planFor(id: string) {
     return {
       id: 'goal', name: g.name, description: g.description,
       weeks: g.weeks.map((w) => w.sessions.map((x) => x.id)),
-      meta: g.weeks.map((w): WeekMeta => ({ title: `${w.phase} · ${w.hours} h vélo${w.runMin ? ` + ${fmtMin(w.runMin)} CAP` : ''} · dès le ${new Date(w.startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` })),
+      meta: g.weeks.map((w): WeekMeta => ({ title: `${w.phase} · ${w.hours} h vélo${w.runMin ? ` + ${fmtMin(w.runMin)} CAP` : ''}${w.weightKg ? ` · ${String(w.weightKg).replace('.', ',')} kg` : ''} · dès le ${new Date(w.startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` })),
     };
   }
   const p = PLANS.find((x) => x.id === id);
@@ -1936,10 +1936,12 @@ async function prefillLevel() {
   try {
     const rides = await listRides();
     const lv = levelFromRides(rides.map((r) => ({ startedAt: r.startedAt, durationS: r.durationS, avgPower: r.avgPower, np: rideNp(r), ftp: r.ftp })), ftp);
-    const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
+    const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { kg?: number; kgTarget?: number; hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
     gIn('g-cur-hours').value = String(saved.hours ?? (lv.hoursPerWeek || 4));
     gIn('g-longest').value = String(saved.longest ?? (lv.longestMin || 90));
     gIn('g-ctl').value = String(saved.ctl ?? Math.max(lv.ctl, Math.round((saved.hours ?? (lv.hoursPerWeek || 4)) * 7)));
+    if (saved.kg) gIn('g-weight').value = String(saved.kg);
+    gIn('g-weight-target').value = String(saved.kgTarget ?? gIn('g-weight').value);
     if (saved.vma) gIn('g-vma').value = String(saved.vma);
     if (saved.runkm !== undefined) gIn('g-runkm').value = String(saved.runkm);
     if (saved.runs) gIn('g-runs').value = String(saved.runs);
@@ -1958,7 +1960,7 @@ function rideNp(r: Ride) {
   return Math.round((acc / n) ** 0.25);
 }
 function saveLevelInputs() {
-  localStorage.setItem('goalLevel', JSON.stringify({ hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
+  localStorage.setItem('goalLevel', JSON.stringify({ kg: Number(gIn('g-weight').value), kgTarget: Number(gIn('g-weight-target').value), hours: Number(gIn('g-cur-hours').value), longest: Number(gIn('g-longest').value), ctl: Number(gIn('g-ctl').value), vma: Number(gIn('g-vma').value), runkm: Number(gIn('g-runkm').value), runs: Number(gIn('g-runs').value) }));
 }
 function goalLevel(): Level {
   const w = Number(gIn('g-weight').value) || profile.weightKg;
@@ -1988,6 +1990,7 @@ function goalInput(): GoalInput {
     peakHours: Math.max(3, Number(gIn('g-hours').value) || 8),
     sessionsPerWeek: Math.max(3, Math.min(6, Number(gIn('g-sessions').value) || 4)),
     level,
+    weight: Number(gIn('g-weight-target').value) > 30 ? { startKg: level.massKg, targetKg: Number(gIn('g-weight-target').value) } : undefined,
     run: f.group === 'Triathlon' ? { vmaKmh: Number(gIn('g-vma').value) || 14, kmPerWeek: Number(gIn('g-runkm').value) || 0, sessions: Math.max(1, Math.min(4, Number(gIn('g-runs').value) || 2)) } : undefined,
   };
 }
@@ -2002,8 +2005,16 @@ function updateVerdict() {
   const kmh = ((inp.distanceKm ?? 0) / (inp.targetMin / 60)).toFixed(1);
   const realKmh = ((inp.distanceKm ?? 0) / (o.realisticMin / 60)).toFixed(1);
   let html = `<div class="chance"><span class="chance-n" style="color:${color}">${o.chance} %</span><span style="flex:1"><b style="color:${color}">${VERDICT_LABEL[a.verdict]}</b><br><small>chances de réussir au ${fmtDate(inp.raceDate)}</small><span class="chance-bar"><i style="width:${o.chance}%;background:${color}"></i></span></span></div>
-    Pour ${inp.distanceKm} km et ${inp.climbM} m de D+ à <b>${kmh} km/h</b> (${FORMATS.find((x) => x.id === inp.formatId)!.group === 'Triathlon' ? 'seul, en position aéro' : 'en profitant des roues dans les groupes'}), il faut rouler autour de <b>${o.req.cruiseW} W</b> (${(o.req.cruiseW / lv.massKg).toFixed(1)} W/kg) : c’est ${o.req.pct} % d’une FTP de <b>${o.req.ftp} W</b>.<br>
+    Pour ${inp.distanceKm} km et ${inp.climbM} m de D+ à <b>${kmh} km/h</b> (${FORMATS.find((x) => x.id === inp.formatId)!.group === 'Triathlon' ? 'seul, en position aéro' : 'en profitant des roues dans les groupes'}), il faut rouler autour de <b>${o.req.cruiseW} W</b> (${(o.req.cruiseW / (o.raceWeightKg ?? lv.massKg)).toFixed(1)} W/kg) : c’est ${o.req.pct} % d’une FTP de <b>${o.req.ftp} W</b>.<br>
     Ta FTP aujourd’hui : <b>${lv.ftp} W</b>. Dans ${Math.round(o.weeks)} semaines, avec ${inp.peakHours} h/sem. au pic et une CTL de départ de ${lv.ctl}, on peut attendre environ <b>${o.expected.mean} W</b> (+${o.expected.gainPct} %, à ±${Math.round(o.expected.sigma)} W selon ta réponse à l’entraînement).`;
+  const wp = inp.weight;
+  if (wp && wp.targetKg < wp.startKg && o.raceWeightKg !== undefined) {
+    const lost = wp.startKg - o.raceWeightKg, need = Math.ceil((wp.startKg - wp.targetKg) / 0.5) + 1;
+    $('g-weight-hint').textContent = o.raceWeightKg <= wp.targetKg + 0.05
+      ? `Perte prudente de 0,5 kg/sem. au plus : ${wp.targetKg} kg atteints avant le jour J.`
+      : `À 0,5 kg/sem. au plus, tu seras à ${o.raceWeightKg.toFixed(1)} kg le jour J (−${lost.toFixed(1)} kg). Il faudrait ${need} semaines pour atteindre ${wp.targetKg} kg.`;
+    html += `<br>Poids prévu le jour J : <b>${o.raceWeightKg.toFixed(1)} kg</b> (−${lost.toFixed(1)} kg), soit ${(o.expected.mean / o.raceWeightKg).toFixed(2)} W/kg avec la FTP attendue, contre ${(lv.ftp / wp.startKg).toFixed(2)} aujourd’hui. Le calcul de vitesse et de chances en tient compte.`;
+  } else $('g-weight-hint').textContent = 'Indique un poids visé plus bas pour que le plan en tienne compte (0,5 kg/sem. au plus).';
   if (o.enduranceGapMin > 20) html += `<br>Ta plus longue sortie récente (${lv.longestMin} min) est loin de la durée de l’épreuve : le plan allongera progressivement la sortie longue.`;
   html += `<br>Temps réaliste à cette date (3 chances sur 4) : <b>${fmtMin(o.realisticMin)}</b>, soit ${realKmh} km/h.`;
   if (o.dateOk && o.chance < 75) html += `<br>Date compatible avec ton objectif : <b>${fmtDate(o.dateOk.date)}</b> (${o.dateOk.chance} % de chances).`;
@@ -2017,7 +2028,7 @@ function updateVerdict() {
   $('g-verdict').querySelector<HTMLButtonElement>('[data-time]')?.addEventListener('click', (e) => { setTargetMin(Number((e.currentTarget as HTMLElement).dataset.time)); syncSpeed(); updateVerdict(); });
 }
 gFormat.onchange = () => { gIn('g-date').value = ''; applyFormatDefaults(); };
-for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-ftp', 'g-weight', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs'])
+for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-ftp', 'g-weight', 'g-weight-target', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs'])
   gIn(id).oninput = () => { if (id === 'g-km') syncSpeed(); saveLevelInputs(); updateVerdict(); };
 for (const id of ['g-h', 'g-m']) gIn(id).oninput = () => { syncSpeed(); updateVerdict(); };
 $('goal-form').addEventListener('toggle', () => { if (($('goal-form') as HTMLDetailsElement).open) prefillLevel(); });

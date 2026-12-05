@@ -2,7 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
-import { Level, Outlook, outlook } from './goalfit';
+import { Level, Outlook, outlook, WeightPlan, weightAt } from './goalfit';
 
 export interface Format {
   id: string;
@@ -42,6 +42,8 @@ export interface GoalInput {
   level?: Level;
   /** triathlon : course à pied */
   run?: { vmaKmh: number; kmPerWeek: number; sessions: number };
+  /** poids actuel et poids visé (saisis dans l'appli) */
+  weight?: WeightPlan;
 }
 
 export type Verdict = 'deja_atteint' | 'atteignable' | 'ambitieux' | 'hors_portee';
@@ -83,7 +85,7 @@ function sustainableForDuration(minutes: number, base: number) {
 export function assess(input: GoalInput): Feasibility {
   const f = FORMATS.find((x) => x.id === input.formatId)!;
   if (input.level) {
-    const o = outlook({ km: input.distanceKm ?? f.bikeKm, climbM: input.climbM ?? f.climbM, targetMin: input.targetMin, raceDate: input.raceDate, peakHours: input.peakHours, triathlon: f.group === 'Triathlon' }, input.level);
+    const o = outlook({ km: input.distanceKm ?? f.bikeKm, climbM: input.climbM ?? f.climbM, targetMin: input.targetMin, raceDate: input.raceDate, peakHours: input.peakHours, triathlon: f.group === 'Triathlon', weight: input.weight }, input.level);
     const verdict: Verdict = o.chance >= 90 && o.req.ftp <= input.level.ftp ? 'deja_atteint' : o.chance >= 60 ? 'atteignable' : o.chance >= 30 ? 'ambitieux' : 'hors_portee';
     // blocs « allure course » : calés sur la FTP attendue le jour J, sans dépasser ce qui est tenable
     const requiredPct = Math.round((o.req.cruiseW / o.expected.mean) * 100);
@@ -229,6 +231,8 @@ export interface GoalWeek {
   hours: number;
   /** minutes de course à pied prévues (triathlon) */
   runMin?: number;
+  /** poids visé en fin de semaine */
+  weightKg?: number;
   startDate: string;
   sessions: GoalSession[];
 }
@@ -368,13 +372,14 @@ export function generatePlan(input: GoalInput): GoalPlan {
     sessions.sort((a, b) => (a.day ?? 9) - (b.day ?? 9));
     const start = new Date(monday);
     start.setDate(monday.getDate() + wi * 7);
-    return { phase, hours, runMin: runMin || undefined, startDate: start.toISOString().slice(0, 10), sessions };
+    const wk = input.weight && input.weight.targetKg < input.weight.startKg ? weightAt(input.weight, wi + 1, phases.length) : undefined;
+    return { phase, hours, runMin: runMin || undefined, weightKg: wk !== undefined ? Math.round(wk * 10) / 10 : undefined, startDate: start.toISOString().slice(0, 10), sessions };
   });
 
   return {
     id: 'goal',
     name: `${f.label} — objectif ${fmt(input.targetMin)}`,
-    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances vélo/sem.${input.run && f.group === 'Triathlon' ? ` + ${input.run.sessions} CAP` : ''} · pic ${input.peakHours} h de vélo${feas.outlook ? ` · ${feas.outlook.chance} % de chances · FTP visée ${feas.outlook.req.ftp} W (attendue ${feas.outlook.expected.mean} W)` : ''}`,
+    description: `${total} semaines jusqu'au ${new Date(input.raceDate).toLocaleDateString('fr-FR')} · ${input.sessionsPerWeek} séances vélo/sem.${input.run && f.group === 'Triathlon' ? ` + ${input.run.sessions} CAP` : ''} · pic ${input.peakHours} h de vélo${feas.outlook ? ` · ${feas.outlook.chance} % de chances · FTP visée ${feas.outlook.req.ftp} W (attendue ${feas.outlook.expected.mean} W)` : ''}${feas.outlook?.raceWeightKg !== undefined && input.weight && input.weight.targetKg < input.weight.startKg ? ` · poids ${input.weight.startKg} → ${feas.outlook.raceWeightKg.toFixed(1)} kg (0,5 kg/sem. au plus)` : ''}`,
     input,
     feasibility: feas,
     weeks,
