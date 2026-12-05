@@ -26,12 +26,14 @@
     <main id="page-home" class="page">
       <div class="home-hello"><h2 id="h-hello" class="title">Bonjour</h2><span id="h-date" class="hint"></span></div>
       <button id="h-connect" class="h-connect"><span class="hc-dot"></span><span id="h-connect-txt">Home trainer non connecté</span><b>Connecter</b></button>
-      <section class="h-card h-today">
-        <div class="h-head"><small id="h-today-kicker">Séance du jour</small><span id="h-today-badge" class="h-badge hidden"></span></div>
+      <section id="h-today" class="h-card h-today">
+        <div class="ht-top"><span id="h-today-kicker" class="ht-kicker">Séance du jour</span><span id="h-today-badge" class="h-badge hidden"></span></div>
         <h3 id="h-today-name">—</h3>
-        <p id="h-today-sub" class="hint"></p>
+        <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
         <canvas id="h-today-chart" class="h-chart"></canvas>
-        <div class="h-actions"><button id="h-today-go" class="big">▶ C'est parti</button><button id="h-today-alt" class="ghost">Autre séance</button></div>
+        <p id="h-today-sub" class="ht-why"></p>
+        <button id="h-today-go" class="ht-go">▶ C'est parti</button>
+        <button id="h-today-alt" class="ht-alt">Choisir une autre séance</button>
       </section>
       <div class="h-grid">
         <section class="h-card h-form">
@@ -384,7 +386,8 @@
         <label>Moyenne visée <input id="g-speed" type="number" min="10" max="50" step="0.5" /> km/h</label>
         <label>soit un temps vélo de <input id="g-h" type="number" min="0" max="15" step="1" /> h <input id="g-m" type="number" min="0" max="59" step="5" /> min</label>
         <label>Séances vélo / semaine <input id="g-sessions" type="number" min="3" max="6" step="1" value="4" /></label>
-        <label>Heures de vélo au pic <input id="g-hours" type="number" min="3" max="20" step="0.5" value="8" /> h/sem.</label>
+        <label>Heures de vélo au pic <input id="g-hours" type="number" min="3" max="25" step="0.5" value="8" /> h/sem.</label>
+        <label>Au moins <input id="g-min-hours" type="number" min="0" max="25" step="0.5" placeholder="—" /> h de vélo chaque semaine (hors semaines allégées)</label>
         <label class="check"><input id="g-aim" type="checkbox" /> Viser l’objectif : le plan monte au volume nécessaire (+10 %/semaine au plus, semaines allégées)</label>
         <h4 class="g-sub">Ton niveau aujourd’hui</h4>
         <p id="g-level-src" class="hint"></p>

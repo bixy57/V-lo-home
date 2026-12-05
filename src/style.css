@@ -529,12 +529,6 @@ body.immersive #mode-erg.widget, body.immersive #mode-slope.widget { bottom: 62p
 .h-card > small, .h-head small { display: block; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .h-head { display: flex; justify-content: space-between; align-items: center; }
 .h-badge { font-size: .7rem; padding: 2px 8px; border-radius: 99px; background: rgba(58,208,122,.15); color: var(--ok); font-weight: 700; }
-.h-today { background: linear-gradient(160deg, #23170f 0%, var(--card) 55%); border-color: #4a2a14; }
-.h-today h3 { margin: 4px 0 2px; font-size: 1.3rem; }
-.h-today p { margin: 0 0 8px; }
-.h-chart { width: 100%; height: 64px; display: block; border-radius: 8px; background: rgba(255,255,255,.03); }
-.h-actions { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px; margin-top: 10px; }
-.h-actions .ghost { border: 1px solid var(--line); background: transparent; }
 .h-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .h-grid > * { grid-column: 1 / -1; }
 .h-form > b { display: block; font-size: 1.15rem; margin: 2px 0 6px; }
@@ -632,3 +626,19 @@ body.immersive .amb-btn { top: auto; bottom: 8px; left: 96px; }
 body.immersive .hud-more { left: 8px; right: auto; }
 body.immersive .cam-btn { left: 52px; right: auto; }
 body.immersive .amb-btn { left: 96px; right: auto; }
+
+/* carte « Séance du jour » */
+.h-today { position: relative; overflow: hidden; background: #141a22; border: 1px solid #252e39; padding: 14px 14px 12px 18px; }
+.h-today::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--zc, var(--accent)); }
+.ht-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ht-kicker { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--zc, var(--accent)); }
+.h-today h3 { margin: 6px 0 10px; font-size: 1.35rem; line-height: 1.2; font-weight: 800; }
+.ht-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: #252e39; border-radius: 12px; overflow: hidden; }
+.ht-stats div { background: #1a212b; padding: 8px 6px; text-align: center; }
+.ht-stats b { display: block; font-size: .98rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ht-stats i { display: block; font-style: normal; font-size: .62rem; color: var(--muted); margin-top: 1px; }
+.h-chart { width: 100%; height: 84px; display: block; margin-top: 10px; border-radius: 10px; background: #10151c; }
+.ht-why { margin: 8px 0 0; font-size: .8rem; color: var(--muted); line-height: 1.35; }
+.ht-why:empty { display: none; }
+.ht-go { width: 100%; margin-top: 12px; padding: 14px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 800; font-size: 1.05rem; border: 0; box-shadow: 0 6px 18px rgba(255,106,19,.25); }
+.ht-alt { display: block; width: 100%; margin-top: 6px; padding: 8px; background: none; border: 0; color: var(--muted); font-size: .82rem; text-decoration: underline; text-underline-offset: 3px; }

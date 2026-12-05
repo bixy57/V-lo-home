@@ -2082,6 +2082,7 @@ function goalInput(): GoalInput {
     massKg: level.systemKg,
     peakHours: Math.max(3, Number(gIn('g-hours').value) || 8),
     sessionsPerWeek: Math.max(3, Math.min(6, Number(gIn('g-sessions').value) || 4)),
+    minHours: Number(gIn('g-min-hours').value) || undefined,
     level,
     weight: Number(gIn('g-weight-target').value) > 30 ? { startKg: level.massKg, targetKg: Number(gIn('g-weight-target').value) } : undefined,
     swim: f.group === 'Triathlon' ? { cssS: parsePace100(gIn('g-css').value) || 120, kmPerWeek: Number(gIn('g-swimkm').value) || 0, sessions: Math.max(1, Math.min(3, Number(gIn('g-swims').value) || 2)), since: $<HTMLSelectElement>('g-swim-since').value as Since, breakMonths: Number(gIn('g-swim-break').value) || 0 } : undefined,
@@ -2090,11 +2091,18 @@ function goalInput(): GoalInput {
   aimInfo = null;
   if (gIn('g-aim').checked && inp.raceDate && inp.targetMin >= 10) {
     aimInfo = aimVolume({ km: inp.distanceKm ?? f.bikeKm, climbM: inp.climbM ?? f.climbM, targetMin: inp.targetMin, raceDate: inp.raceDate, peakHours: inp.peakHours, triathlon: f.group === 'Triathlon', weight: inp.weight, formatId: inp.formatId }, level);
-    inp.peakHours = Math.max(3, aimInfo.peak);
+    inp.peakHours = Math.max(3, aimInfo.peak, inp.minHours ?? 0);
     inp.aim = true;
     gIn('g-hours').value = String(inp.peakHours);
   }
   gIn('g-hours').disabled = gIn('g-aim').checked;
+  if (inp.minHours) {
+    // au-delà de ~2 h 40 par séance, ça ne tient plus : on ajoute une séance
+    const need = Math.min(6, Math.ceil(inp.minHours / 2.7));
+    if (inp.sessionsPerWeek < need) { inp.sessionsPerWeek = need; gIn('g-sessions').value = String(need); }
+  }
+  if (inp.minHours && inp.peakHours < inp.minHours) { inp.peakHours = inp.minHours; gIn('g-hours').value = String(inp.minHours); }
+  localStorage.setItem('goalMinHours', gIn('g-min-hours').value);
   return inp;
 }
 let aimInfo: ReturnType<typeof aimVolume> | null = null;
@@ -2185,7 +2193,8 @@ function syncBreakRows() {
 for (const id of ['g-since', 'g-run-since', 'g-swim-since', 'g-break', 'g-run-break', 'g-swim-break'])
   $(id).addEventListener(id.includes('since') ? 'change' : 'input', () => { syncBreakRows(); saveLevelInputs(); updateVerdict(); });
 gFormat.onchange = () => { gIn('g-date').value = ''; applyFormatDefaults(); };
-for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-ftp', 'g-weight', 'g-weight-target', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs', 'g-css', 'g-swimkm', 'g-swims', 'g-aim'])
+gIn('g-min-hours').value = localStorage.getItem('goalMinHours') ?? '';
+for (const id of ['g-date', 'g-km', 'g-climb', 'g-sessions', 'g-hours', 'g-min-hours', 'g-ftp', 'g-weight', 'g-weight-target', 'g-cur-hours', 'g-longest', 'g-ctl', 'g-vma', 'g-runkm', 'g-runs', 'g-css', 'g-swimkm', 'g-swims', 'g-aim'])
   gIn(id).oninput = () => { if (id === 'g-km') syncSpeed(); saveLevelInputs(); updateVerdict(); };
 for (const id of ['g-h', 'g-m']) gIn(id).oninput = () => { syncSpeed(); updateVerdict(); };
 $('goal-form').addEventListener('toggle', () => { if (($('goal-form') as HTMLDetailsElement).open) prefillLevel(); });
@@ -2698,7 +2707,7 @@ function pickToday(tsb: number, ctl: number): TodayPick {
       }
     }
     const n = nextSession(plan, prog);
-    if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: `Prochaine séance · ${plan.name} · sem. ${n.week + 1}` };
+    if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: `Prochaine séance · sem. ${n.week + 1}`, why: plan.name };
   }
   if (localStorage.getItem('ftpTodo') && !prog) return { w: workoutById('ftp-ramp') ?? WORKOUTS[0], kicker: 'Première étape : ta FTP', why: 'Ta FTP est une estimation : fais le test pour caler les zones et le mode ERG.' };
   // pas de plan : une séance qui colle à la forme du jour
@@ -2733,7 +2742,15 @@ async function renderToday() {
   $('h-today-name').textContent = t.w.name;
   const gs = t.w as GoalSession;
   const k = wkStats(t.w);
-  $('h-today-sub').textContent = [gs.sport ? fmtTime(k.t) : `${fmtTime(k.t)} · TSS ≈ ${k.tss} · ${k.kj} kJ`, t.why, gs.note].filter(Boolean).join(' · ');
+  const hard = Math.max(0, ...t.w.steps.filter((st) => st.durationS >= 10).map((st) => Math.max(st.from, st.to)));
+  const zi = gs.sport ? -1 : ZONES.findIndex((z) => hard / 100 <= z.max);
+  const zname = gs.sport === 'run' ? 'Course à pied' : gs.sport === 'swim' ? 'Natation' : gs.sport === 'race' ? 'Jour J' : ZONES[zi].name.replace(/^Z\d /, '');
+  $('ht-dur').textContent = fmtMin(k.t / 60);
+  $('ht-zone').textContent = zname;
+  $('ht-tss').textContent = gs.sport ? '—' : String(k.tss);
+  $('ht-kj').textContent = gs.sport ? '—' : String(k.kj);
+  $('h-today').style.setProperty('--zc', zi >= 0 ? (hard < 60 ? '#5b8fd0' : hard < 76 ? '#3ad07a' : hard < 91 ? '#e6c229' : hard < 106 ? '#ff7a1a' : '#e5484d') : gs.sport === 'run' ? '#3ad07a' : '#2bb3ff');
+  $('h-today-sub').textContent = [t.why, gs.note].filter(Boolean).join(' ');
   const badge = $('h-today-badge');
   badge.classList.toggle('hidden', !t.done);
   badge.textContent = '✓ Faite';

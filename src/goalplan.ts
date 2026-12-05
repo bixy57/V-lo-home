@@ -46,6 +46,8 @@ export interface GoalInput {
   swim?: { cssS: number; kmPerWeek: number; sessions: number; since?: Since; breakMonths?: number };
   /** « Viser l'objectif » : on monte vers le volume nécessaire, +10 %/semaine au plus */
   aim?: boolean;
+  /** volume de vélo minimal voulu chaque semaine (h) : respecté hors affûtage et course, 70 % en semaine allégée */
+  minHours?: number;
   /** poids actuel et poids visé (saisis dans l'appli) */
   weight?: WeightPlan;
 }
@@ -372,6 +374,11 @@ export function generatePlan(input: GoalInput): GoalPlan {
       else if (phase === 'Affûtage' || phase === 'Course') hours = Math.round(Math.min(want, buildH * ratio) * 2) / 2;
       else { buildH = wi === 0 ? Math.min(want, Math.max(2, input.level?.hoursPerWeek ?? want) * bikeRamp) : Math.min(want, buildH * bikeRamp); hours = Math.floor(buildH * 2) / 2; } // +7 % visé : avec les arrondis des séances, la charge réelle reste sous +10 %
     }
+    if (input.minHours) {
+      const floor = phase === 'Récupération' ? input.minHours * 0.7 : phase === 'Affûtage' || phase === 'Course' ? 0 : input.minHours;
+      hours = Math.max(hours, Math.round(floor * 2) / 2);
+      if (floor === input.minHours) buildH = Math.max(buildH, input.minHours);
+    }
     let n = phase === 'Course' ? Math.min(3, input.sessionsPerWeek) : input.sessionsPerWeek;
     let kinds = weekKinds(phase, short).slice(0, n);
     // la sortie longue prend ~35 % du volume, le reste est partagé
@@ -383,7 +390,7 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const firstMin = Math.min(isLong ? 330 : 240, Math.max(45, totalMin * longShare, isLong && /Fondamentale|Spécifique|Pré/.test(phase) ? Math.min(totalMin * 0.62, longNeed * (0.55 + 0.45 * progress)) : 0));
     // petit volume : moins de séances mais utiles (pas de séances de 30 min pour remplir)
     if (phase !== 'Course') { n = Math.max(2, Math.min(n, 1 + Math.floor((totalMin - firstMin) / 45))); kinds = kinds.slice(0, n); }
-    const otherMin = n > 1 ? Math.min(120, Math.max(30, (totalMin - firstMin) / (n - 1))) : 0; // le total de la semaine reste celui prévu
+    const otherMin = n > 1 ? Math.min(input.minHours ? 150 : 120, Math.max(30, (totalMin - firstMin) / (n - 1))) : 0; // le total de la semaine reste celui prévu
     // la difficulté des blocs suit l'avancée du plan ; l'affûtage garde l'intensité mais réduit le volume
     const level = phase === 'Affûtage' ? 0.3 : phase === 'Récupération' ? 0 : progress;
     const tri = f.group === 'Triathlon' && !!input.run;
@@ -404,7 +411,9 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const sumMin = (l: GoalSession[]) => l.reduce((t, x) => t + x.steps.reduce((a, st) => a + st.durationS, 0), 0) / 60;
     // charge réelle : pas plus que prévu, et jamais plus de +10 % par rapport à la dernière semaine de construction
     const isBuild = !/Récupération|Affûtage|Course/.test(phase);
-    const cap = Math.min(totalMin * 1.03, isBuild && lastBuildMin ? lastBuildMin * 1.1 : Infinity);
+    let cap = Math.min(totalMin * 1.03, isBuild && lastBuildMin ? lastBuildMin * 1.1 : Infinity);
+    // volume minimal demandé : il passe avant la montée progressive
+    if (input.minHours && isBuild) cap = Math.max(cap, Math.min(totalMin * 1.03, input.minHours * 60 * 1.03));
     let other = otherMin, sessions = mkBike(other);
     for (let t = 0; t < 4 && n > 1 && sumMin(sessions) > cap && other > 30; t++) {
       other = Math.max(30, other - (sumMin(sessions) - cap) / (n - 1));
@@ -467,6 +476,8 @@ export function generatePlan(input: GoalInput): GoalPlan {
     const start = new Date(monday);
     start.setDate(monday.getDate() + wi * 7);
     const wk = input.weight && input.weight.targetKg < input.weight.startKg ? weightAt(input.weight, wi + 1, phases.length) : undefined;
+    // on affiche le volume réellement prévu par les séances (pas l'objectif théorique de la semaine)
+    hours = Math.round((sumMin(sessions.filter((x) => !x.sport)) / 60) * 2) / 2;
     return { phase, hours, runMin: runMin || undefined, swimMin: swimMin || undefined, swimKm: swimKmWeek || undefined, weightKg: wk !== undefined ? Math.round(wk * 10) / 10 : undefined, startDate: start.toISOString().slice(0, 10), sessions };
   });
 
