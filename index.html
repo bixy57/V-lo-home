@@ -165,6 +165,10 @@
         <button id="btn-stop" class="big ghost" disabled>■ Terminer</button>
         <button id="btn-full" class="big ghost" title="Plein écran" aria-label="Plein écran">⛶</button>
       </section>
+      <section class="controls2">
+        <button id="btn-reset" class="ghost" disabled>⏮ Remettre à zéro</button>
+        <button id="btn-auto" class="ghost">⏯ Départ/pause auto : off</button>
+      </section>
     </main>
 
     <!-- ============ SÉANCES ============ -->
@@ -261,7 +265,19 @@
           <option value="2d">Route dessinée (économie de batterie)</option>
         </select></label>
         <label class="col">Clé Google Maps (Street View, payant) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
+        <div class="url-row"><button id="gkey-test" class="secondary">Tester la clé</button><span id="gkey-result" class="hint"></span></div>
         <p class="hint">Sans clé, tu roules dans le monde 3D. La clé reste sur ce téléphone.</p>
+        <label class="col">Fond de la mini-carte <select id="basemap">
+          <option value="osm">OpenStreetMap (standard)</option>
+          <option value="voyager">Plan clair (CARTO, gratuit)</option>
+          <option value="dark">Plan sombre (CARTO, gratuit)</option>
+          <option value="topo">Relief (OpenTopoMap)</option>
+        </select></label>
+        <label class="col">Thème de l'appli <select id="theme">
+          <option value="auto">Auto (suit le téléphone)</option>
+          <option value="dark">Sombre</option>
+          <option value="light">Clair</option>
+        </select></label>
       </div>
     </main>
 
@@ -337,6 +353,7 @@
       <div class="sheet-body">
         <h2 class="sheet-title">Bravo !</h2>
         <div id="sum-body"></div>
+        <button id="sum-fit" class="big ghost hidden">⤓ Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
       </div>
     </div>

@@ -243,13 +243,17 @@ export class World3D {
     for (let d = 0; d <= route.lengthM; d += STEP) raw.push({ ...interp(d), d });
     raw.push({ ...interp(route.lengthM), d: route.lengthM });
     const y0 = raw[0].y;
+    // boucle : lissage « circulaire » pour que la fin raccorde exactement le départ (pas de marche ni de trou)
+    const n = raw.length - 1;
+    const wi = (i: number) => (loop ? ((i % n) + n) % n : Math.max(0, Math.min(raw.length - 1, i)));
     const ys = raw.map((_, i) => {
       let s = 0;
-      for (let k = -3; k <= 3; k++) s += raw[Math.max(0, Math.min(raw.length - 1, i + k))].y;
+      for (let k = -3; k <= 3; k++) s += raw[wi(i + k)].y;
       return s / 7;
     });
+    if (loop) ys[n] = ys[0];
     this.samples = raw.map((p, i) => {
-      const a = raw[Math.max(0, i - 3)], b = raw[Math.min(raw.length - 1, i + 3)];
+      const a = raw[wi(i - 3)], b = raw[wi(i + 3)];
       const dx = b.x - a.x, dz = b.z - a.z, n = Math.hypot(dx, dz) || 1;
       return { x: p.x, y: ys[i] - y0, z: p.z, d: p.d, dirX: dx / n, dirZ: dz / n };
     });
@@ -291,7 +295,7 @@ export class World3D {
     this.worldGroup.add(ground);
 
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
-    for (const e of [S[0], S[S.length - 1]]) {
+    for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(160, 32), new THREE.MeshStandardMaterial({ color: '#7d9a58', roughness: 1 }));
       disc.rotation.x = -Math.PI / 2; disc.position.set(e.x, e.y - 0.35, e.z); disc.receiveShadow = true;
       this.worldGroup.add(disc);

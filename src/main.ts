@@ -1,7 +1,7 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
-import { saveRide, listRides, deleteRide, Sample } from './storage';
+import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
@@ -14,7 +14,7 @@ import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFr
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
-import { LIBRARY, fetchLibraryGpx, approxKm } from './library';
+import { LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL } from './goalplan';
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
@@ -782,20 +782,55 @@ $('btn-start').onclick = async () => {
   else wakeLock?.release();
 };
 
+// ---- Remise à zéro (sans enregistrer) et départ/pause automatiques ----
+function resetRide() {
+  running = false;
+  wakeLock?.release();
+  startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; virtSpeed = 0; energyKj = 0;
+  resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
+  if (route) scenery.update(0); else scenery.freeRide(0);
+  $('btn-start').textContent = '▶ Démarrer';
+  $<HTMLButtonElement>('btn-stop').disabled = true;
+  render();
+}
+$('btn-reset').onclick = () => { if (!running) resetRide(); };
+let autoStart = localStorage.getItem('autoStart') === '1';
+let activeS = 0, idleS = 0;
+function renderAuto() {
+  $('btn-auto').textContent = `⏯ Départ/pause auto : ${autoStart ? 'on' : 'off'}`;
+  $('btn-auto').classList.toggle('on', autoStart);
+  $<HTMLButtonElement>('btn-reset').disabled = running || !startedAt;
+}
+$('btn-auto').onclick = () => { autoStart = !autoStart; localStorage.setItem('autoStart', autoStart ? '1' : '0'); renderAuto(); };
+setInterval(() => {
+  renderAuto();
+  if (!autoStart || !trainer?.connected) return;
+  const pedaling = (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
+  activeS = pedaling ? activeS + 1 : 0;
+  idleS = pedaling ? 0 : idleS + 1;
+  if (!running && activeS >= 2) $('btn-start').click(); // on repart dès 2 s de pédalage
+  if (running && idleS >= 5) $('btn-start').click(); // pause après 5 s sans pédaler
+}, 1000);
+renderAuto();
+
+let lastRide: Ride | undefined;
+$('sum-fit').onclick = () => { if (lastRide) import('./fit').then((m) => m.shareOrDownloadFit(lastRide!)).catch((e) => alert(`Export impossible : ${e.message}`)); };
 $('btn-stop').onclick = async () => {
   running = false;
   wakeLock?.release();
   if (samples.length > 10) {
     const powers = samples.map((s) => s.power ?? 0);
-    await saveRide({
+    lastRide = {
       startedAt,
       name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
       samples,
-    });
-  }
+    };
+    await saveRide(lastRide);
+  } else lastRide = undefined;
+  $('sum-fit').classList.toggle('hidden', !lastRide);
   const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
   if (elapsed >= 60) {
     let climb = 0;
@@ -1198,6 +1233,35 @@ keyInput.onchange = () => {
   else if (route) scenery.setRoute(route, keyInput.value.trim());
 };
 
+// ---- Tester la clé Google (requête de métadonnées Street View : gratuite) ----
+$('gkey-test').onclick = async () => {
+  const key = keyInput.value.trim();
+  const out = $('gkey-result');
+  if (!key) { out.textContent = 'Colle d’abord ta clé.'; return; }
+  out.textContent = 'Test en cours…';
+  try {
+    const r = await (await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=48.6921,6.1844&key=${encodeURIComponent(key)}`)).json();
+    out.textContent = r.status === 'OK' ? '✓ Clé acceptée : Street View répond.'
+      : r.status === 'REQUEST_DENIED' ? `✗ Refusée : ${r.error_message ?? 'API non activée, facturation absente ou site non autorisé'}`
+      : r.status === 'ZERO_RESULTS' ? '✓ Clé acceptée (pas de photo à cet endroit de test).'
+      : `Réponse de Google : ${r.status}${r.error_message ? ` (${r.error_message})` : ''}`;
+  } catch (e) { out.textContent = `Test impossible : ${(e as Error).message}`; }
+};
+const basemapSel = $<HTMLSelectElement>('basemap');
+basemapSel.value = localStorage.getItem('basemap') ?? 'osm';
+basemapSel.onchange = () => scenery.setBasemap(basemapSel.value);
+// ---- Thème ----
+const themeSel = $<HTMLSelectElement>('theme');
+function applyTheme() {
+  const t = localStorage.getItem('theme') ?? 'dark';
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  themeSel.value = t;
+}
+themeSel.onchange = () => { localStorage.setItem('theme', themeSel.value); applyTheme(); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+applyTheme();
+
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
   $('route-info').textContent = 'Chargement du parcours…';
   try {
@@ -1424,23 +1488,53 @@ const TERRAIN_ICON = { plat: '▬', 'vallonné': '〰', montagne: '⛰' } as con
 function renderLibrary() {
   const list = $('lib-list');
   list.innerHTML = '';
-  const items = LIBRARY.filter((r) => libFilter === 'all' || (libFilter === 'loop' ? r.loop : libFilter === 'virtual' ? !!r.virtual : r.terrain === libFilter));
+  const items = LIBRARY.filter((r) => libFilter === 'all' || (libFilter === 'loop' ? r.loop : libFilter === 'virtual' ? !!r.virtual : r.terrain === libFilter))
+    .sort((a, b) => deptNum(a) - deptNum(b) || (a.dept ?? '').localeCompare(b.dept ?? '') || approxKm(a) - approxKm(b));
+  let dept = '';
   for (const r of items) {
+    if (r.dept !== dept) {
+      dept = r.dept ?? '';
+      const h = document.createElement('h4');
+      h.className = 'lib-dept';
+      h.textContent = dept;
+      list.append(h);
+    }
     const b = document.createElement('button');
     b.className = 'lib-card' + (route?.name === r.name ? ' sel' : '');
     const t = r.terrain ?? 'vallonné';
     b.innerHTML = `<span class="lib-top"><b></b><em class="t-${t}">${TERRAIN_ICON[t]} ${t}</em></span><span class="lib-meta"></span><span class="lib-desc"></span>`;
     b.querySelector('b')!.textContent = r.name;
-    b.querySelector('.lib-meta')!.textContent = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${r.virtual ? '' : '≈ '}${approxKm(r)} km · ${r.region}`;
+    const climb = knownClimb(r), km = knownKm(r);
+    b.querySelector('.lib-meta')!.innerHTML = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${km ?? `${r.virtual ? '' : '≈ '}${approxKm(r)}`} km · <b class="lib-climb">D+ ${climb !== undefined ? `${climb} m` : '…'}</b>`;
     b.querySelector('.lib-desc')!.textContent = r.description;
     b.onclick = async () => {
       list.querySelectorAll('.lib-card').forEach((c) => c.classList.remove('sel'));
       b.classList.add('sel');
       $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
       await loadRoute(() => fetchLibraryGpx(r), r.name);
+      if (route && !r.virtual) { rememberClimb(r, route.climbM, route.lengthM / 1000); renderLibrary(); }
     };
     list.append(b);
   }
+  void fillClimbs();
+}
+/** Calcule en arrière-plan, une trace après l'autre, le D+ des parcours réels (une seule fois, puis en cache). */
+let climbsBusy = false;
+async function fillClimbs() {
+  if (climbsBusy) return;
+  const todo = LIBRARY.filter((r) => !r.virtual && knownClimb(r) === undefined);
+  if (!todo.length) return;
+  climbsBusy = true;
+  for (const r of todo as LibraryRoute[]) {
+    try {
+      const rt = parseGpx(await fetchLibraryGpx(r));
+      rememberClimb(r, rt.climbM, rt.lengthM / 1000);
+      const meta = [...document.querySelectorAll('.lib-card b')].find((x) => x.textContent === r.name)?.closest('.lib-card')?.querySelector('.lib-meta');
+      if (meta) meta.innerHTML = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${(rt.lengthM / 1000).toFixed(1)} km · <b class="lib-climb">D+ ${Math.round(rt.climbM)} m</b>`;
+    } catch { /* hors ligne : on réessaiera plus tard */ break; }
+    await new Promise((res) => setTimeout(res, 1200)); // reste poli avec le serveur de calcul
+  }
+  climbsBusy = false;
 }
 document.querySelectorAll<HTMLButtonElement>('#lib-filters button').forEach((btn) => {
   btn.onclick = () => {

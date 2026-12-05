@@ -16,7 +16,21 @@ export interface LibraryRoute {
   /** parcours imaginaire généré sur le téléphone (pas besoin de réseau, vue 3D) */
   virtual?: (t: number) => { r: number; ele: number };
   lengthKm?: number;
+  /** département de départ, ex. « Vosges (88) » */
+  dept?: string;
 }
+
+const DEPT: Record<string, string> = {
+  'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
+  planche: 'Haute-Saône (70)', 'nancy-toul': 'Meurthe-et-Moselle (54)', 'metz-pam': 'Moselle (57)', 'cotes-meuse': 'Meuse (55)',
+  'b-malzeville': 'Meurthe-et-Moselle (54)', 'b-sion': 'Meurthe-et-Moselle (54)', 'b-cotes-toul': 'Meurthe-et-Moselle (54)', 'b-luneville': 'Meurthe-et-Moselle (54)',
+  'b-madine': 'Meuse (55)', 'b-gorze': 'Moselle (57)', 'b-trois-frontieres': 'Moselle (57)', 'b-bitche': 'Moselle (57)',
+  'b-lacs-gerardmer': 'Vosges (88)', 'b-ballon': 'Vosges (88)', 'b-sainte-odile': 'Bas-Rhin (67)', 'b-vins': 'Haut-Rhin (68)',
+  'b-grand-ballon': 'Haut-Rhin (68)', 'b-montagne-reims': 'Marne (51)', 'b-chevreuse': 'Yvelines (78)', 'b-annecy': 'Haute-Savoie (74)',
+  'b-ventoux': 'Vaucluse (84)',
+};
+/** Numéro du département pour le tri (les boucles imaginaires d'abord). */
+export const deptNum = (r: LibraryRoute) => Number(/\((\d+)\)/.exec(r.dept ?? '')?.[1] ?? 0);
 
 const ONE_WAY: LibraryRoute[] = [
   {
@@ -133,7 +147,25 @@ const VIRTUAL: LibraryRoute[] = [
     virtual: (t) => ({ r: 1 + 0.3 * Math.sin(3 * t * 6.283) + 0.2 * Math.cos(4 * t * 6.283 + 2), ele: 320 + 260 * bump(t, 0.3, 0.07) + 340 * bump(t, 0.68, 0.08) + 30 * Math.sin(t * 40) }) },
 ];
 
-export const LIBRARY: LibraryRoute[] = [...VIRTUAL, ...LOOPS, ...ONE_WAY.map((r) => ({ ...r, terrain: r.terrain ?? (/col|ballon|planche|donon|hohneck/i.test(r.name) ? 'montagne' as const : 'vallonné' as const) }))];
+export const LIBRARY: LibraryRoute[] = [...VIRTUAL, ...LOOPS, ...ONE_WAY.map((r) => ({ ...r, terrain: r.terrain ?? (/col|ballon|planche|donon|hohneck/i.test(r.name) ? 'montagne' as const : 'vallonné' as const) }))]
+  .map((r) => ({ ...r, dept: r.virtual ? 'Boucles imaginaires' : DEPT[r.id] ?? r.region }));
+
+const CLIMB = 'route-climb:';
+/** Dénivelé positif connu (m) : calculé pour les boucles imaginaires, mémorisé après le premier calcul pour les autres. */
+export function knownClimb(r: LibraryRoute): number | undefined {
+  if (r.virtual) {
+    let c = 0, prev = r.virtual(0).ele;
+    for (let i = 1; i <= 900; i++) { const e = r.virtual(i / 900).ele; if (e > prev) c += e - prev; prev = e; }
+    return Math.round(c);
+  }
+  const v = localStorage.getItem(CLIMB + r.id);
+  return v ? Number(v) : undefined;
+}
+export function rememberClimb(r: LibraryRoute, climbM: number, km?: number) {
+  localStorage.setItem(CLIMB + r.id, String(Math.round(climbM)));
+  if (km) localStorage.setItem('route-km:' + r.id, km.toFixed(1));
+}
+export const knownKm = (r: LibraryRoute) => Number(localStorage.getItem('route-km:' + r.id)) || undefined;
 
 /** Distance approximative (km) d'après les points de passage. */
 export function approxKm(r: LibraryRoute) {

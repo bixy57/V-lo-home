@@ -174,6 +174,22 @@ export class Scenery {
     }
   }
 
+  private tiles?: L.TileLayer;
+  /** Fond de la mini-carte : OSM, CARTO clair/sombre (gratuits) ou relief. */
+  setBasemap(id: string) {
+    localStorage.setItem('basemap', id);
+    if (!this.map) return;
+    const SRC: Record<string, [string, string]> = {
+      osm: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap'],
+      voyager: ['https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', '© OpenStreetMap © CARTO'],
+      dark: ['https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', '© OpenStreetMap © CARTO'],
+      topo: ['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', '© OpenStreetMap © OpenTopoMap'],
+    };
+    const [url, attribution] = SRC[id] ?? SRC.osm;
+    this.tiles?.remove();
+    this.tiles = L.tileLayer(url, { maxZoom: id === 'topo' ? 17 : 19, attribution }).addTo(this.map);
+  }
+
   async setRoute(route: Route, googleKey: string) {
     this.route = route;
     this.lastPanoD = -1e9;
@@ -182,10 +198,7 @@ export class Scenery {
     // Mini-carte
     if (!this.map) {
       this.map = L.map(this.mapEl, { zoomControl: false, attributionControl: true });
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '© OpenStreetMap',
-      }).addTo(this.map);
+      this.setBasemap(localStorage.getItem('basemap') ?? 'osm');
     }
     this.map.eachLayer((l) => { if (l instanceof L.Polyline || l instanceof L.CircleMarker) l.remove(); });
     this.others.clear();

@@ -392,3 +392,13 @@ body.immersive .imm-ctrl { display: flex; position: absolute; right: 8px; bottom
 body.immersive .scene { position: fixed; inset: 0; width: 100vw; height: 100dvh !important; min-height: 0; border-radius: 0; border: 0; z-index: 60; }
 body.immersive .scene .banner { right: 110px; }
 .controls { grid-template-columns: 1.4fr 1fr 56px; }
+
+.lib-dept { margin: 14px 2px 4px; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #8a96a3); }
+.lib-climb { color: #ffb26b; font-weight: 700; }
+
+.controls2 { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-top: 8px; }
+.controls2 button { background: transparent; border: 1px solid var(--line); font-size: .85rem; padding: 10px; }
+.controls2 button.on { border-color: var(--ok); color: var(--ok); }
+/* thème clair (la scène et ses compteurs restent sombres pour la lisibilité) */
+html[data-theme='light'] { --bg: #f2f4f7; --card: #ffffff; --card2: #e7ebf0; --line: #d3d9e1; --text: #17202a; --muted: #5b6878; color-scheme: light; }
+html[data-theme='light'] .scene, html[data-theme='light'] .sheet .tile { --text: #eef2f6; --muted: #aab6c2; color: var(--text); }
