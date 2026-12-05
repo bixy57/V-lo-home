@@ -246,6 +246,13 @@ export class World3D {
     ground.receiveShadow = true;
     this.worldGroup.add(ground);
 
+    // sol sous le départ et l'arrivée (derrière la caméra au départ)
+    for (const e of [S[0], S[S.length - 1]]) {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(160, 32), new THREE.MeshStandardMaterial({ color: '#7d9a58', roughness: 1 }));
+      disc.rotation.x = -Math.PI / 2; disc.position.set(e.x, e.y - 0.35, e.z); disc.receiveShadow = true;
+      this.worldGroup.add(disc);
+    }
+
     // ---- Route bitumée ----
     const rp: number[] = [], ruv: number[] = [], ri: number[] = [];
     S.forEach((s, i) => {
@@ -267,6 +274,15 @@ export class World3D {
 
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
     const placeAt = (s: Sample, o: number, yOff = 0) => new THREE.Vector3(s.x - s.dirZ * o, s.y + terrainH(s.d, o) + yOff, s.z + s.dirX * o);
+    // grille des points de route : rien (arbre, maison) ne doit tomber sur une autre portion de la route
+    const CELL = 25, grid = new Map<string, Sample[]>();
+    for (const s of S) { const k = `${Math.floor(s.x / CELL)},${Math.floor(s.z / CELL)}`; (grid.get(k) ?? grid.set(k, []).get(k)!).push(s); }
+    const clear = (v: THREE.Vector3, min: number) => {
+      const cx = Math.floor(v.x / CELL), cz = Math.floor(v.z / CELL), r = Math.ceil(min / CELL);
+      for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++)
+        for (const s of grid.get(`${cx + i},${cz + j}`) ?? []) if ((s.x - v.x) ** 2 + (s.z - v.z) ** 2 < min * min) return false;
+      return true;
+    };
 
     // ---- Balises de bord de route (tous les 50 m) ----
     const nPosts = Math.ceil(route.lengthM / 50) * 2 + 2;
@@ -276,7 +292,11 @@ export class World3D {
     for (let d = 25; d < route.lengthM && np < nPosts - 1; d += 50) {
       const s = S[Math.min(S.length - 1, Math.round(d / STEP))];
       q.setFromAxisAngle(up, Math.atan2(s.dirX, s.dirZ));
-      for (const side of [-1, 1]) { m4.compose(placeAt(s, side * (ROAD_W / 2 + 0.6)), q, new THREE.Vector3(1, 1, 1)); post.setMatrixAt(np++, m4); }
+      for (const side of [-1, 1]) {
+        const at = placeAt(s, side * (ROAD_W / 2 + 0.6));
+        if (!clear(at, ROAD_W / 2 + 0.3)) continue;
+        m4.compose(at, q, new THREE.Vector3(1, 1, 1)); post.setMatrixAt(np++, m4);
+      }
     }
     post.count = np;
     this.worldGroup.add(post);
@@ -294,8 +314,10 @@ export class World3D {
       const side = rand(k + 7) < 0.5 ? -1 : 1;
       const o = side * (7.5 + rand(k + 3) ** (grove ? 1.6 : 2.4) * 300);
       const sc = 0.75 + rand(k + 11) * 0.7;
+      const at = placeAt(s, o, -0.1);
+      if (!clear(at, ROAD_W / 2 + 3 * sc)) continue;
       q.setFromAxisAngle(up, rand(k + 13) * 6.28);
-      m4.compose(placeAt(s, o, -0.1), q, new THREE.Vector3(sc, sc * (0.9 + rand(k + 17) * 0.3), sc));
+      m4.compose(at, q, new THREE.Vector3(sc, sc * (0.9 + rand(k + 17) * 0.3), sc));
       tint.setHSL(0.27 + rand(k + 19) * 0.08, 0.3, 0.75 + rand(k + 29) * 0.25);
       if (s.y > 120 || rand(k + 5) < 0.4) { conifers.setMatrixAt(nc, m4); conifers.setColorAt(nc++, tint); }
       else { leafy.setMatrixAt(nl, m4); leafy.setColorAt(nl++, tint); }
@@ -308,7 +330,9 @@ export class World3D {
       const s = S[Math.floor(rand(k + 401) * S.length)];
       const o = (rand(k + 403) < 0.5 ? -1 : 1) * (5 + rand(k + 407) * 5);
       const sc = 0.6 + rand(k + 409) * 0.9;
-      m4.compose(placeAt(s, o, 0.2), q.setFromAxisAngle(up, rand(k + 411) * 6), new THREE.Vector3(sc, sc, sc));
+      const at = placeAt(s, o, 0.2);
+      if (!clear(at, ROAD_W / 2 + 1.4 * sc)) { m4.makeScale(0, 0, 0); bush.setMatrixAt(k, m4); continue; }
+      m4.compose(at, q.setFromAxisAngle(up, rand(k + 411) * 6), new THREE.Vector3(sc, sc, sc));
       bush.setMatrixAt(k, m4);
       bush.setColorAt(k, tint.setHSL(0.25 + rand(k + 413) * 0.07, 0.3, 0.75 + rand(k + 417) * 0.3));
     }
@@ -330,7 +354,9 @@ export class World3D {
         const o = side * (13 + rand(nh + 509) * 18);
         q.setFromAxisAngle(up, Math.atan2(s.dirX, s.dirZ) + Math.PI / 2 * side + (rand(nh + 511) - 0.5) * 0.3);
         const sc = 0.8 + rand(nh + 513) * 0.4;
-        m4.compose(placeAt(s, o, -0.3), q, new THREE.Vector3(sc, sc, sc));
+        const at = placeAt(s, o, -0.3);
+        if (!clear(at, ROAD_W / 2 + 7.5 * sc)) continue;
+        m4.compose(at, q, new THREE.Vector3(sc, sc, sc));
         const set = Math.floor(rand(nh + 517) * styles.length);
         houseSets[set].setMatrixAt(counts[set]++, m4);
       }

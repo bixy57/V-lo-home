@@ -46,14 +46,14 @@ let energyKj = 0;
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
 scenery.onSvGap = (gap, keyProblem) => {
-  toast(!gap ? '📷 Retour sur Street View' : `${keyProblem ? '🔑' : '📷'} Vue 3D en attendant : ${scenery.svReason || 'pas de photo Street View ici'}`);
+  toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Clé Google refusée : vue 3D. Touche « 📷 Street View ⟳ » pour le détail.' : '📷 Pas de photo ici : vue 3D en attendant');
   renderSvStatus();
 };
 function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
 setInterval(renderSvStatus, 2000);
 $('sv-status').onclick = () => {
-  toast(`📷 ${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai…</small>`);
-  scenery.retryStreetView();
+  toast(`📷 ${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai dans 3 s…</small>`);
+  setTimeout(() => scenery.retryStreetView(), 3000);
 };
 
 // ---- Appareils ----
@@ -354,7 +354,8 @@ function toast(html: string, pr = false) {
   t.innerHTML = html;
   t.className = `toast${pr ? ' pr' : ''}`;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => t.classList.add('hidden'), 5000);
+  toastTimer = window.setTimeout(() => t.classList.add('hidden'), html.length > 90 ? 8000 : 3500);
+  t.onclick = () => t.classList.add('hidden');
 }
 function setupSegments() {
   if (!route) return;
