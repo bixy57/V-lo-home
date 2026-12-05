@@ -146,17 +146,54 @@ function colorize(parts: THREE.BufferGeometry[], colors: string[]) {
   });
   return mergeGeometries(flat)!;
 }
-/** Sapin (trois étages de cônes) et feuillu (grappe de boules). */
+/** Boule de feuillage irrégulière (sommets bruités), pour des houppiers moins « jeu vidéo ». */
+function blob(r: number, seed: number, squash = 0.85) {
+  const g = new THREE.IcosahedronGeometry(r, 1);
+  const p = g.getAttribute('position') as THREE.BufferAttribute, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const n = Math.sin(v.x * 2.1 + seed) * Math.sin(v.y * 2.7 - seed * 1.3) * Math.sin(v.z * 2.3 + seed * 0.7);
+    v.multiplyScalar(1 + n * 0.22 + (rand(seed * 31 + i) - 0.5) * 0.12);
+    v.y *= squash;
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+/** Teinte avec un dégradé vertical (le bas du feuillage est plus sombre : occlusion simulée). */
+function shadeByHeight(g: THREE.BufferGeometry, dark = 0.62) {
+  const p = g.getAttribute('position'), c = g.getAttribute('color');
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < p.count; i++) { lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); }
+  for (let i = 0; i < p.count; i++) {
+    const k = dark + (1 - dark) * ((p.getY(i) - lo) / (hi - lo || 1)) ** 0.8;
+    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+  }
+  return g;
+}
+/** Sapin : tronc et cinq étages de branches tombantes, irréguliers. */
 function coniferGeo() {
-  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.15, 0.22, 1.6, 6).translate(0, 0.8, 0)];
-  [[2.4, 3.4, 2.6], [1.9, 2.8, 4.2], [1.3, 2.2, 5.6]].forEach(([r, h, y]) => parts.push(new THREE.ConeGeometry(r, h, 8).translate(0, y, 0)));
-  return colorize(parts, ['#5b4028', '#2c5a35', '#2f6239', '#336a3d']);
+  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.12, 0.24, 2, 7).translate(0, 1, 0)];
+  const tiers = [[2.5, 2.6, 2.2], [2.15, 2.4, 3.4], [1.8, 2.2, 4.5], [1.4, 2.0, 5.5], [0.95, 1.8, 6.5], [0.5, 1.4, 7.4]];
+  tiers.forEach(([r, h, y], t) => {
+    const c = new THREE.ConeGeometry(r, h, 11, 2, true);
+    const p = c.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), yy = p.getY(i);
+      const a = Math.atan2(z, x), jag = 1 + 0.16 * Math.sin(a * 5 + t * 1.7) + 0.08 * Math.sin(a * 11 + t);
+      p.setXYZ(i, x * jag, yy - (yy < 0 ? 0.25 * Math.sin(a * 7 + t) ** 2 : 0), z * jag);
+    }
+    c.computeVertexNormals();
+    parts.push(c.translate(0, y, 0));
+  });
+  return shadeByHeight(colorize(parts, ['#4a3423', '#244d2d', '#285532', '#2c5c36', '#2f633a', '#336a3d', '#37703f']), 0.55);
 }
 function broadleafGeo() {
-  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.18, 0.28, 2.6, 6).translate(0, 1.3, 0)];
-  [[0, 3.6, 0, 1.9], [1.1, 3.1, 0.3, 1.4], [-1, 3.2, -0.2, 1.5], [0.2, 4.6, -0.3, 1.4], [-0.3, 3.4, 1, 1.3]].forEach(([x, y, z, r]) =>
-    parts.push(new THREE.IcosahedronGeometry(r, 1).translate(x, y, z)));
-  return colorize(parts, ['#5e452c', '#5f8f3c', '#6a9a44', '#57863a', '#71a34a', '#5c8c3c']);
+  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.16, 0.3, 3, 7).translate(0, 1.5, 0),
+    new THREE.CylinderGeometry(0.07, 0.12, 1.6, 5).rotateZ(0.7).translate(0.55, 3.1, 0), new THREE.CylinderGeometry(0.07, 0.12, 1.5, 5).rotateZ(-0.6).translate(-0.5, 3.1, 0.1)];
+  [[0, 4.1, 0, 2.0], [1.3, 3.7, 0.4, 1.45], [-1.2, 3.8, -0.3, 1.55], [0.2, 5.3, -0.2, 1.45], [-0.4, 4.0, 1.2, 1.35], [0.5, 4.2, -1.2, 1.3], [-0.8, 5.0, 0.6, 1.1]].forEach(([x, y, z, r], k) =>
+    parts.push(blob(r, k * 3.7 + 1).translate(x, y, z)));
+  return shadeByHeight(colorize(parts, ['#5e452c', '#5e452c', '#5e452c', '#4f7f34', '#5a8c3b', '#4b7a31', '#62953f', '#55873a', '#4d7c33', '#5c903d']), 0.5);
 }
 function houseGeo(wall: string, roof: string) {
   const walls = new THREE.BoxGeometry(8, 5, 11).translate(0, 2.5, 0);
@@ -351,7 +388,7 @@ export class World3D {
 
     // ---- Arbres, bosquets et haies ----
     const nTrees = Math.min(7000, Math.round(route.lengthM / 5));
-    const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+    const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     const conifers = new THREE.InstancedMesh(coniferGeo(), vegMat, nTrees);
     const leafy = new THREE.InstancedMesh(broadleafGeo(), vegMat, nTrees);
     let nc = 0, nl = 0;
@@ -373,7 +410,7 @@ export class World3D {
     conifers.count = nc; leafy.count = nl;
     this.worldGroup.add(conifers, leafy);
     const nBush = Math.min(5000, Math.round(route.lengthM / 4));
-    const bush = new THREE.InstancedMesh(colorize([new THREE.IcosahedronGeometry(0.9, 1).scale(1.4, 0.8, 1)], ['#4f7a35']), vegMat, nBush);
+    const bush = new THREE.InstancedMesh(colorize([blob(0.9, 5, 0.6).scale(1.4, 1, 1)], ['#4f7a35']), vegMat, nBush);
     for (let k = 0; k < nBush; k++) {
       const s = S[Math.floor(rand(k + 401) * S.length)];
       const o = (rand(k + 403) < 0.5 ? -1 : 1) * (5 + rand(k + 407) * 5);
@@ -606,8 +643,8 @@ export class World3D {
     const back = 3.6 - Math.min(1, this.speedMs / 14) * 0.4, height = 1.65;
     const lat = myLane * 0.75;
     const target = new THREE.Vector3(p.x - p.dirZ * lat - p.dirX * back, p.y + height, p.z + p.dirX * lat - p.dirZ * back);
-    const ahead = this.at(this.shownD + 9);
-    const look = new THREE.Vector3(ahead.x - ahead.dirZ * myLane, ahead.y + 0.75, ahead.z + ahead.dirX * myLane);
+    const ahead = this.at(this.shownD + 10);
+    const look = new THREE.Vector3(ahead.x - ahead.dirZ * myLane, ahead.y + 0.2, ahead.z + ahead.dirX * myLane);
     // lissage relatif au cycliste : pas de retard de la caméra quand la vitesse augmente
     const base = new THREE.Vector3(p.x, p.y, p.z);
     target.sub(base); look.sub(base);
