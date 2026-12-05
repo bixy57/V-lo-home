@@ -57,8 +57,19 @@
           <div class="card grade">
             <small>Pente</small>
             <b><span id="hud-grade">0.0</span><i>%</i></b>
-            <div class="grade-bar"><span id="hud-grade-bar"></span></div>
+            <div id="grade-bar" class="grade-bar"><span id="hud-grade-bar"></span></div>
+            <canvas id="hud-profile" class="hud-profile hidden"></canvas>
           </div>
+        </div>
+
+        <div id="draft-badge" class="draft-badge hidden">🌀 Dans la roue <b id="draft-pct">−0 %</b></div>
+        <button id="pu-btn" class="pu-btn hidden"><span id="pu-icon">🎁</span><small id="pu-label">Bonus</small></button>
+        <div id="gear-widget" class="gear-widget hidden">
+          <small>Vitesse</small>
+          <b><span id="gear">12</span><i>/24</i></b>
+          <div id="gear-bars" class="gear-bars"></div>
+          <i id="gear-dev">-- m / tour</i>
+          <div class="pm"><button id="gear-down">▼</button><button id="gear-up">▲</button></div>
         </div>
 
         <div id="mode-erg" class="mode widget">
@@ -142,6 +153,7 @@
         <p id="lib-desc" class="hint"></p>
         <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
         <p id="route-summary" class="summary"></p>
+        <label class="check"><input id="bots" type="checkbox" checked /> Rouler avec des partenaires virtuels (pour profiter de l'aspiration en solo)</label>
         <button id="ride-route" class="big">▶ Rouler ce parcours</button>
       </div>
       <div class="panel">

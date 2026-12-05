@@ -44,14 +44,14 @@ export class RiderOverlay {
     if (this.drawRoad) this.road(w, h, horizon);
 
     const ground = h * this.groundFrac;
-    const base = (h / 430) * (0.6 + 0.4 * this.groundFrac); // échelle du cycliste au premier plan
+    const base = (h / 520) * (0.6 + 0.4 * this.groundFrac); // échelle du cycliste au premier plan
     // Les autres cyclistes devant moi : plus petits et plus proches de l'horizon avec la distance.
     const ahead = this.others.filter((o) => o.gapM > 2 && o.gapM < 300).sort((a, b) => b.gapM - a.gapM);
     ahead.forEach((o, i) => {
-      const k = 6 / (6 + o.gapM);
+      const k = 15 / (15 + o.gapM);
       const y = horizon + (ground - horizon) * k;
-      const lane = (i % 2 ? 1 : -1) * w * 0.12 * Math.sqrt(k);
-      this.rider(w / 2 + lane, y, base * k, this.angle * 0.97 + i, COLORS[i % COLORS.length], o.name);
+      const lane = (i % 2 ? 1 : -1) * w * (0.17 - 0.05 * k);
+      this.rider(w / 2 + lane, y, base * k, this.angle * 0.97 + i, COLORS[i % COLORS.length], o.name.split(' · ')[0]);
     });
     this.rider(w / 2, ground, base, this.angle, this.jersey);
     const behind = this.others.filter((o) => o.gapM <= 2).length;

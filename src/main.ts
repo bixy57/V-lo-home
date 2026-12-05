@@ -5,6 +5,7 @@ import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer } from './multiplayer';
+import { GEARS, NEUTRAL_GEAR, gearGradeOffset, gearDevelopment, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, hrMaxOf } from './profile';
 import { LIBRARY, fetchLibraryGpx } from './library';
@@ -270,15 +271,75 @@ function renderFtpTest() {
   $('ft-stop').textContent = ftpTest.type === 'ramp' ? 'Je m’arrête (fin du test)' : 'Arrêter le test';
 }
 
+// ---- Vitesses virtuelles, aspiration, bonus ----
+let gear = NEUTRAL_GEAR;
+let draft = 0;
+const powerUps = new PowerUps();
+interface Bot { id: string; name: string; wkg: number; d: number; v: number }
+let bots: Bot[] = [];
+const botsInput = $<HTMLInputElement>('bots');
+botsInput.checked = localStorage.getItem('bots') !== '0';
+botsInput.onchange = () => { localStorage.setItem('bots', botsInput.checked ? '1' : '0'); resetBots(); };
+function resetBots() {
+  const myWkg = ftp / profile.weightKg;
+  bots = !botsInput.checked ? [] : [
+    { id: 'bot-1', name: `Lou · ${(myWkg * 0.62).toFixed(1)} W/kg`, wkg: myWkg * 0.62, d: routeD + 25, v: 7 },
+    { id: 'bot-2', name: `Sam · ${(myWkg * 0.72).toFixed(1)} W/kg`, wkg: myWkg * 0.72, d: routeD + 60, v: 8 },
+    { id: 'bot-3', name: `Noa · ${(myWkg * 0.85).toFixed(1)} W/kg`, wkg: myWkg * 0.85, d: routeD + 150, v: 9 },
+  ];
+}
+const gearUsed = () => mode === 'slope' || mode === 'route' || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined);
+function shift(delta: number) {
+  gear = Math.max(1, Math.min(GEARS, gear + delta));
+  applyResistance();
+  renderGear();
+}
+$('gear-up').onclick = () => shift(1);
+$('gear-down').onclick = () => shift(-1);
+// Raccourcis clavier (clavier Bluetooth, télécommande) : flèches haut/bas
+document.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  if (e.key === 'ArrowUp') shift(1);
+  if (e.key === 'ArrowDown') shift(-1);
+});
+function renderGear() {
+  $('gear-widget').classList.toggle('hidden', !gearUsed());
+  document.body.classList.toggle('with-slope', mode === 'slope');
+  $('gear').textContent = String(gear);
+  $('gear-dev').textContent = `${gearDevelopment(gear).toFixed(2)} m / tour`;
+  const bars = $('gear-bars');
+  if (!bars.childElementCount) for (let i = 0; i < GEARS; i++) { const s = document.createElement('span'); s.style.height = `${30 + (i / GEARS) * 70}%`; bars.append(s); }
+  [...bars.children].forEach((el, i) => { el.classList.toggle('on', i < gear - 1); el.classList.toggle('cur', i === gear - 1); });
+}
+$('pu-btn').onclick = () => { if (powerUps.use()) { lastSent = ''; applyResistance(); renderPowerUp(); } };
+function renderPowerUp() {
+  const b = $('pu-btn');
+  const id = powerUps.active ?? powerUps.held;
+  b.classList.toggle('hidden', !id || mode !== 'route');
+  b.classList.toggle('active', !!powerUps.active);
+  if (!id) return;
+  $('pu-icon').textContent = POWERUPS[id].icon;
+  $('pu-label').textContent = powerUps.active ? `${powerUps.remainingS} s` : POWERUPS[id].name;
+  b.title = POWERUPS[id].desc;
+}
+function renderDraft() {
+  const eff = Math.min(0.5, draft + powerUps.extraDraft);
+  $('draft-badge').classList.toggle('hidden', mode !== 'route' || eff < 0.02);
+  $('draft-pct').textContent = `−${Math.round(eff * 100)} %`;
+}
+
 let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected || calibrating) return;
   const target = currentErgTarget();
-  const grade = mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope;
-  const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}`;
+  const base = mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope;
+  const grade = Math.max(-10, Math.min(20, base + (gearUsed() ? gearGradeOffset(gear) : 0)));
+  // l'aspiration et le bonus « profilé » réduisent la traînée appliquée par le home trainer
+  const cw = mode === 'route' ? 0.51 * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor : 0.51;
+  const key = target !== undefined ? `p${target}` : `g${grade.toFixed(1)}c${cw.toFixed(2)}`;
   if (key === lastSent) return;
   lastSent = key;
-  const p = target !== undefined ? trainer.setTargetPower(target) : trainer.setSimulation(grade);
+  const p = target !== undefined ? trainer.setTargetPower(target) : trainer.setSimulation(grade, 0, 0.004, cw);
   p?.catch((e: Error) => console.warn('Commande refusée', e));
 }
 
@@ -296,6 +357,9 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
     scenery.overlay.groundFrac = mode === 'ftp' ? 0.72 : mode === 'workout' || mode === 'route' ? 0.8 : 0.97;
+    renderGear();
+    renderPowerUp();
+    renderDraft();
     requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
     applyResistance();
     render();
@@ -350,6 +414,8 @@ $('btn-start').onclick = async () => {
     routeD = 0;
     virtSpeed = 0;
     energyKj = 0;
+    powerUps.reset();
+    resetBots();
   }
   running = !running;
   $('btn-start').textContent = running ? '❚❚ Pause' : '▶ Reprendre';
@@ -394,10 +460,26 @@ setInterval(() => {
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
     const realGrade = positionAt(route, routeD).grade;
+    // partenaires virtuels : ils roulent à W/kg constant sur le même parcours
+    for (const b of bots) {
+      const g = positionAt(route, b.d).grade;
+      const watts = b.wkg * profile.weightKg * (g > 3 ? 1.08 : g < -2 ? 0.5 : 1);
+      for (let i = 0; i < 4; i++) {
+        b.v = stepSpeed(b.v, watts, g, { massKg, cda: cdaOf(profile) * 0.8, crr: 0.004 }, 0.25);
+        b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
+      }
+    }
+    const gaps = [...mp.active().map((o) => o.d), ...bots.map((b) => b.d)].map((d) => d - routeD);
+    draft = draftFactor(gaps);
+    powerUps.tick();
+    const cda = cdaOf(profile) * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor;
     for (let i = 0; i < 4; i++) {
-      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg, cda: cdaOf(profile), crr: 0.004 }, 0.25);
+      virtSpeed = stepSpeed(virtSpeed, live.powerW ?? 0, realGrade, { massKg: massKg * powerUps.massFactor, cda, crr: 0.004 }, 0.25);
       routeD = Math.min(route.lengthM, routeD + virtSpeed * 0.25);
     }
+    powerUps.onDistance(routeD);
+    renderPowerUp();
+    renderDraft();
     distance = routeD;
     pos = positionAt(route, routeD);
     scenery.update(routeD);
@@ -443,6 +525,10 @@ function render() {
   const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
     : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
   $('hud-grade').textContent = g.toFixed(1);
+  const showProfile = mode === 'route' && !!route;
+  $('grade-bar').classList.toggle('hidden', showProfile);
+  $('hud-profile').classList.toggle('hidden', !showProfile);
+  if (showProfile) drawHudProfile();
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   const speed = mode === 'route' ? virtSpeed * 3.6 : live.speedKmh;
@@ -472,6 +558,28 @@ function render() {
     }
     drawWorkout();
   }
+}
+
+/** Mini-profil des 1,5 km à venir, coloré selon la pente. */
+function drawHudProfile() {
+  const c = $<HTMLCanvasElement>('hud-profile');
+  if (!route || !c.clientWidth) return;
+  const dpr = devicePixelRatio, w = (c.width = c.clientWidth * dpr), h = (c.height = c.clientHeight * dpr);
+  const ctx = c.getContext('2d')!;
+  const span = 1500, n = 30;
+  const pts = Array.from({ length: n + 1 }, (_, i) => positionAt(route!, routeD + (i / n) * span));
+  const eles = pts.map((p) => p.ele);
+  const min = Math.min(...eles), max = Math.max(...eles, min + 15);
+  ctx.clearRect(0, 0, w, h);
+  for (let i = 0; i < n; i++) {
+    const g = ((pts[i + 1].ele - pts[i].ele) / (span / n)) * 100;
+    ctx.fillStyle = g > 8 ? '#e5484d' : g > 5 ? '#ff7a1a' : g > 2 ? '#e6c229' : g > -1 ? '#3ad07a' : '#2bb3ff';
+    const x0 = (i / n) * w, x1 = ((i + 1) / n) * w + 1;
+    const y = (e: number) => h - ((e - min) / (max - min)) * (h - 3);
+    ctx.beginPath(); ctx.moveTo(x0, h); ctx.lineTo(x0, y(pts[i].ele)); ctx.lineTo(x1, y(pts[i + 1].ele)); ctx.lineTo(x1, h); ctx.fill();
+  }
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 2 * dpr, h);
 }
 
 function drawWorkout() {
@@ -571,6 +679,7 @@ async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
     route = parseGpx(await getGpx(), fallbackName);
     routeD = 0;
     virtSpeed = 0;
+    resetBots();
     $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
     $('route-summary').textContent = $('route-info').textContent;
     await scenery.setRoute(route, keyInput.value.trim());
@@ -643,14 +752,16 @@ if (!mp.available) {
 }
 
 function renderRiders() {
-  const others = mp.active();
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, power: b.wkg * profile.weightKg, speed: b.v * 3.6, at: Date.now() })) : [];
+  const others = [...mp.active(), ...botRiders];
   scenery.setOthers(others);
   const ul = $('mp-list');
   ul.innerHTML = '';
-  if (!mp.joined) return;
+  if (!mp.joined && !botRiders.length) return;
   const all = [...others.map((o) => ({ ...o, me: false })), { id: mp.id, name: playerName(), d: routeD, power: live.powerW ?? 0, speed: virtSpeed * 3.6, me: true }]
     .sort((a, b) => b.d - a.d);
-  for (const r of all) {
+  const meIdx = all.findIndex((r) => r.me);
+  for (const r of all.slice(Math.max(0, meIdx - 2), meIdx + 2)) {
     const li = document.createElement('li');
     if (r.me) li.className = 'me';
     const gap = Math.round(r.d - routeD);
@@ -662,7 +773,7 @@ function renderRiders() {
     ul.append(li);
   }
 }
-setInterval(renderRiders, 2000);
+setInterval(renderRiders, 1000);
 
 // ---- Plans d'entraînement ----
 interface WeekMeta { title: string }

@@ -172,3 +172,28 @@ input[type=number] { width: 84px; }
 #ft-stop, #ft-close { width: 100%; margin-top: 6px; }
 .ft-result-text { font-size: 1rem; line-height: 1.4; margin: 6px 0 10px; }
 .ft-result-text b { font-size: 1.8rem; color: var(--accent); }
+
+.hud-profile { width: 100%; height: 40px; display: block; margin-top: 4px; }
+.draft-badge { position: absolute; left: 50%; top: 210px; transform: translateX(-50%); background: rgba(43,179,255,.85); color: #041018; font-weight: 700; padding: 6px 12px; border-radius: 999px; font-size: .9rem; white-space: nowrap; }
+.pu-btn { position: absolute; left: 8px; top: 42%; width: 72px; height: 72px; border-radius: 18px; background: var(--hud); border: 2px solid var(--warn); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; animation: pulse 1.2s infinite; }
+.pu-btn span { font-size: 1.8rem; line-height: 1; }
+.pu-btn small { color: var(--text); font-size: .6rem; }
+.pu-btn.active { animation: none; border-color: var(--ok); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(230,194,41,.25); } }
+.gear-widget { position: absolute; right: 8px; top: 42%; width: 116px; text-align: center; background: var(--hud); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 8px; }
+.gear-widget b { display: block; font-size: 1.9rem; font-weight: 800; }
+.gear-widget .pm { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.gear-widget .pm button { padding: 9px 0; background: rgba(255,255,255,.1); }
+.gear-bars { display: flex; align-items: flex-end; gap: 1px; height: 22px; margin: 4px 0 2px; }
+.gear-bars span { flex: 1; background: #3a4552; border-radius: 1px; }
+.gear-bars span.on { background: var(--accent2); }
+.gear-bars span.cur { background: #fff; }
+body.with-slope .gear-widget { top: auto; bottom: 90px; }
+body.with-slope #mode-slope { top: 37%; }
+body.with-slope .gear-widget { bottom: 14px; }
+.panel label.check { align-items: flex-start; color: var(--text); font-size: .9rem; }
+.panel label.check input { width: auto; margin-top: 3px; }
+
+.minimap .leaflet-control-attribution { font-size: 7px; line-height: 1.2; padding: 0 2px; }
+.mp-list { font-size: .72rem; min-width: 0; max-width: 62%; }
+.mp-list li { padding: 2px 6px; }
