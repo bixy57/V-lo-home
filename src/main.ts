@@ -994,6 +994,57 @@ $<HTMLInputElement>('gpx').onchange = (e) => {
   if (file) loadRoute(() => file.text(), file.name.replace(/\.gpx$/i, ''));
 };
 
+// ---- Lien Garmin Connect ----
+// Garmin ne laisse pas lire ses traces depuis une autre appli sans connexion : on ouvre la page
+// Garmin (où tu es déjà connecté), tu exportes le GPX et tu le partages vers Vélo Maison.
+function parseGarmin(link: string) {
+  const m = link.match(/(?:connect\.garmin\.com|garmin\.com)\/\S*?(course|activity)\/(\d+)/i);
+  if (m) return { kind: m[1].toLowerCase() as 'course' | 'activity', id: m[2] };
+  if (/gar\.mn\//i.test(link)) return { kind: 'short' as const, id: '' };
+  return null;
+}
+function garminSteps(kind: 'course' | 'activity' | 'short') {
+  const what = kind === 'activity' ? 'l’activité' : 'le parcours';
+  return `<b>La page Garmin vient de s’ouvrir.</b> Pour récupérer ${what} :<ol>
+    <li>Sur la page Garmin Connect, touche la roue ⚙ (ou ⋯) en haut à droite.</li>
+    <li>Choisis <b>Exporter au format GPX</b> : le fichier se télécharge.</li>
+    <li>Dans la notification de téléchargement, touche <b>Partager</b> puis <b>Vélo Maison</b> (appli installée sur l’écran d’accueil), ou reviens ici et utilise « Charger ta trace GPX ».</li></ol>
+    Ça marche pour tes parcours et activités, même privés, puisque c’est toi qui es connecté.`;
+}
+function openGarmin(link: string) {
+  const g = parseGarmin(link);
+  const help = $('garmin-help');
+  if (!g) { help.textContent = 'Lien non reconnu. Il faut un lien Garmin Connect de parcours (…/course/123…) ou d’activité (…/activity/123…).'; return false; }
+  const url = g.kind === 'short' ? link.trim() : `https://connect.garmin.com/modern/${g.kind}/${g.id}`;
+  window.open(url, '_blank', 'noopener');
+  help.innerHTML = garminSteps(g.kind);
+  return true;
+}
+$('garmin-go').onclick = () => openGarmin($<HTMLInputElement>('garmin-url').value);
+
+// Fichier ou lien partagé vers l'appli (menu Partager d'Android)
+navigator.serviceWorker?.register('./sw.js').catch(() => {});
+if (new URLSearchParams(location.search).has('shared')) {
+  history.replaceState(null, '', location.pathname);
+  (async () => {
+    const c = await caches.open('share');
+    const f = await c.match('shared.gpx');
+    const t = await c.match('shared.txt');
+    await c.delete('shared.gpx'); await c.delete('shared.txt');
+    if (f) {
+      const name = decodeURIComponent(f.headers.get('X-Name') ?? 'Parcours').replace(/\.gpx$/i, '');
+      const xml = await f.text();
+      showPage('route');
+      await loadRoute(async () => xml, name);
+    } else if (t) {
+      const text = await t.text();
+      showPage('route');
+      $<HTMLInputElement>('garmin-url').value = text;
+      if (parseGarmin(text)) $('garmin-help').innerHTML = 'Lien Garmin reçu. Touche <b>Importer</b> pour ouvrir la page Garmin et exporter le GPX.';
+    }
+  })().catch(() => {});
+}
+
 let libFilter = 'all';
 const TERRAIN_ICON = { plat: '▬', 'vallonné': '〰', montagne: '⛰' } as const;
 function renderLibrary() {

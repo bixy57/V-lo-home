@@ -272,3 +272,9 @@ body.racing .minimap { left: auto; right: 0; width: 104px; height: 84px; }
 .t-montagne { background: rgba(229,72,77,.2); color: #ff8a8e; }
 .lib-meta { font-size: .78rem; color: var(--accent); font-weight: 600; }
 .lib-desc { font-size: .8rem; color: var(--muted); }
+.url-row { display: flex; gap: 8px; margin-top: 4px; }
+.url-row input { flex: 1; min-width: 0; width: auto; }
+.url-row button { flex: none; }
+.garmin-box { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.garmin-box ol { margin: 6px 0 0; padding-left: 18px; }
+.garmin-box li { margin: 3px 0; }

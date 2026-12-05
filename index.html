@@ -181,6 +181,12 @@
           <button data-f="virtual">Hors ligne</button>
         </div>
         <div id="lib-list" class="lib-list"></div>
+        <div class="garmin-box">
+          <label class="col">Depuis Garmin Connect : colle le lien du parcours ou de l’activité
+            <div class="url-row"><input id="garmin-url" type="url" placeholder="https://connect.garmin.com/…/course/123…" /><button id="garmin-go" class="secondary">Importer</button></div>
+          </label>
+          <p id="garmin-help" class="hint"></p>
+        </div>
         <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
         <p id="route-summary" class="summary"></p>
         <label class="check"><input id="bots" type="checkbox" checked /> Rouler avec des partenaires virtuels (pour profiter de l'aspiration en solo)</label>

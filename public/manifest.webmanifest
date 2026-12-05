@@ -6,5 +6,33 @@
   "orientation": "portrait",
   "background_color": "#101418",
   "theme_color": "#101418",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "share_target": {
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "gpx",
+          "accept": [
+            ".gpx",
+            "application/gpx+xml",
+            "application/xml",
+            "text/xml",
+            "application/octet-stream"
+          ]
+        }
+      ]
+    }
+  }
 }
