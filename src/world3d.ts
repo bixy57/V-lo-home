@@ -854,6 +854,12 @@ export class World3D {
 
   private wrap(d: number) { return this.loop && this.length ? ((d % this.length) + this.length) % this.length : d; }
 
+  /** Pente à un point de la route (moyenne des deux côtés) : interpolée, elle ne change plus par à-coups tous les 8 m. */
+  private slopeAt(i: number) {
+    const s = this.samples, a = s[Math.max(0, i - 1)], b = s[Math.min(s.length - 1, i + 1)];
+    return (b.y - a.y) / ((b.d - a.d) || STEP);
+  }
+
   private at(d: number) {
     const s = this.samples;
     d = this.wrap(d);
@@ -861,7 +867,7 @@ export class World3D {
     const a = s[i], b = s[i + 1], t = Math.max(0, Math.min(1, (d - a.d) / ((b.d - a.d) || 1)));
     const dirX = a.dirX + (b.dirX - a.dirX) * t, dirZ = a.dirZ + (b.dirZ - a.dirZ) * t;
     const n = Math.hypot(dirX, dirZ) || 1;
-    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, dirX: dirX / n, dirZ: dirZ / n, slope: (b.y - a.y) / ((b.d - a.d) || STEP) };
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, dirX: dirX / n, dirZ: dirZ / n, slope: this.slopeAt(i) * (1 - t) + this.slopeAt(i + 1) * t };
   }
 
   /** Sans carte graphique : matières simples, deux à trois fois moins de calcul par point. */
@@ -1137,7 +1143,8 @@ export class World3D {
       r.setDetail(i < 8 && r.absGap < 45);
       // un coureur collé à la caméra (juste derrière toi) boucherait la vue : on le masque
       r.group.visible = r.group.position.distanceTo(this.camera.position) > 3.3;
-      r.far = r.absGap > 30 || (i >= 8 && r.absGap > 12);
+      // au loin, une version figée : assez loin pour qu'on ne voie pas les jambes arrêtées
+      r.far = r.absGap > [30, 50, 75][this.tier] || (i >= [6, 9, 12][this.tier] && r.absGap > 12);
       r.setFar(r.far);
       if (r.label) r.label.visible = i < 8 || r.absGap < 40;
     });
@@ -1161,7 +1168,7 @@ export class World3D {
     this.sun.target.position.copy(rp);
 
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
-    // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse et vibre
+    // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse
     const rush = Math.min(1, Math.max(0, (vis - 3) / 12)); // 0 à 11 km/h, 1 à 54 km/h
     const back = 4.1 - rush * 1.1, height = 1.85 - rush * 0.5;
     const fov = (cm0(this.camMode) ? 52 + rush * 28 : 58);
@@ -1184,10 +1191,6 @@ export class World3D {
     this.camLook.lerp(look, k);
     const camAbs = this.camPos.clone().add(base), lookAbs = this.camLook.clone().add(base);
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
-    if (cm0(cm) && !calmMotion.matches) { // grain de la route, d'autant plus vif qu'on va vite
-      const s = this.shownD;
-      camAbs.y += (Math.sin(s * 2.1) + Math.sin(s * 5.3 + 1)) * 0.006 * rush;
-    }
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
     this.dome.position.copy(camAbs); // sinon le ciel reste au départ et disparaît sur les longs parcours
