@@ -50,6 +50,11 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - « Faire une séance » : les mêmes blocs au même moment pour tout le monde, chacun à ses watts selon sa FTP ; un retardataire prend la séance en cours
 - En cas de coupure réseau, la sortie continue et la connexion se rétablit seule
 
+## Course
+- « Faire une course », sur l'accueil : circuit, 3, 8 ou 19 coureurs virtuels, trois niveaux par rapport à ta FTP, départ en grille, classement à l'arrivée
+- Avec le home trainer ou en simulation (boutons moins et plus, ou flèches du clavier, pour l'effort)
+- En roue libre, séance ou ERG, des compagnons roulent avec toi (nombre réglé dans Parcours › Partenaires virtuels)
+
 ## Lièvre
 - Sur un parcours, « Suivre un lièvre » place devant toi un coureur en jaune qui tient une allure fixe en W/kg, réglable pendant la sortie
 - Il peut t'attendre quand tu décroches

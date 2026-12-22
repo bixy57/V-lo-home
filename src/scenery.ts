@@ -148,7 +148,7 @@ export class Scenery {
   /** La télé dessine à ma place : le téléphone économise sa batterie. */
   setSuspended(on: boolean) { if (on !== this.suspended) { this.suspended = on; void this.applyView(); } }
   get currentMarkers() { return this.markers; }
-  others3d = () => this.otherDs;
+  others3d = () => this.riders3d;
 
   private async applyView() {
     if (!this.visible || this.suspended) { this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
@@ -207,7 +207,8 @@ export class Scenery {
       }
       if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
-      this.world.otherStates = target === this.freeRoute ? [] : this.otherDs;
+      this.world.otherStates = target === this.freeRoute ? this.mates : this.otherDs;
+      this.world.race = this.race;
       if (this.visible && !this.suspended) this.world.start(); // la page a pu changer pendant le chargement
     }
   }
@@ -346,6 +347,16 @@ export class Scenery {
     this.map?.invalidateSize();
     if (this.route) this.drawProfile(this.myD);
   }
+
+  private race = false;
+  /** Course : la route est fermée, personne n'arrive en face. */
+  setRace(on: boolean) { this.race = on; if (this.world) this.world.race = on; }
+  get soft() { return !!this.world?.soft; }
+
+  private mates: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[] = [];
+  /** Hors parcours : compagnons sur la boucle virtuelle. */
+  setMates(list: Scenery['mates']) { this.mates = list; if (this.world && !this.routeMode) this.world.otherStates = list; }
+  get riders3d() { return this.routeMode ? this.otherDs : this.mates; }
 
   /** Affiche les autres cyclistes sur la carte et le profil. */
   setOthers(list: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[]) {

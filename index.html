@@ -92,6 +92,7 @@
         <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
       </section>
       <div class="h-quick">
+        <button data-q="race" class="h-race"><svg class="i"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels, avec ou sans home trainer</small></span></button>
         <button data-q="free"><svg class="i"><use href="#i-bike"/></svg>Rouler libre</button>
         <button data-q="loop"><svg class="i"><use href="#i-map"/></svg>Un parcours</button>
         <button data-q="group"><svg class="i"><use href="#i-users"/></svg>À plusieurs</button>
@@ -203,6 +204,11 @@
               <button data-delta="-10" aria-label="Moins 10 watts"><svg class="i"><use href="#i-minus"/></svg></button>
               <div><b><span id="erg-target">150</span></b><small>watts visés</small></div>
               <button data-delta="10" aria-label="Plus 10 watts"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+            <div id="sim-effort" class="setter hidden">
+              <button data-e="-1" aria-label="Moins fort"><svg class="i"><use href="#i-minus"/></svg></button>
+              <div><b id="se-v">--</b><small>effort simulé</small></div>
+              <button data-e="1" aria-label="Plus fort"><svg class="i"><use href="#i-plus"/></svg></button>
             </div>
             <div id="mode-slope" class="mode setter hidden">
               <button data-delta="-0.5" aria-label="Pente moins forte"><svg class="i"><use href="#i-minus"/></svg></button>
@@ -725,6 +731,31 @@
         <div id="ride-body"></div>
         <div class="ride-actions"><button id="ride-strava" class="secondary">Envoyer sur Strava</button><button id="ride-fit" class="secondary">Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
         <button id="close-ride" class="big">Fermer</button>
+      </div>
+    </div>
+
+    <div id="race-sheet" class="sheet hidden">
+      <div class="sheet-body inv">
+        <h2 class="sheet-title">Faire une course</h2>
+        <h4 class="g-sub">Circuit</h4>
+        <div id="rc-course" class="seg2 rc-list"></div>
+        <h4 class="g-sub">Adversaires</h4>
+        <div id="rc-n" class="seg2 three"><button data-v="3"><b>3</b><span>échappée</span></button><button data-v="8"><b>8</b><span>petit groupe</span></button><button data-v="19"><b>19</b><span>peloton</span></button></div>
+        <h4 class="g-sub">Leur niveau</h4>
+        <div id="rc-level" class="seg2 three"><button data-v="cool"><b>Tranquille</b><span>sous ta FTP</span></button><button data-v="mid"><b>Serré</b><span>à ta portée</span></button><button data-v="hard"><b>Relevé</b><span>plus forts que toi</span></button></div>
+        <p id="rc-hint" class="hint"></p>
+        <button id="rc-go" class="big">Prendre le départ</button>
+        <button id="rc-connect" class="big ghost">Connecter mon home trainer</button>
+        <button id="rc-cancel" class="linkbtn center">Annuler</button>
+      </div>
+    </div>
+
+    <div id="race-end" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 id="re-title" class="sheet-title re-title"></h2>
+        <p id="re-sub" class="hint center"></p>
+        <ol id="re-list" class="board"></ol>
+        <button id="re-save" class="big">Voir mon bilan</button>
       </div>
     </div>
 

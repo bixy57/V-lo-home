@@ -11,6 +11,8 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor } from './multiplayer';
 import { setupGroup } from './group';
+import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
+import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
 import { $, ico, toast, drawElevation } from './ui';
@@ -532,6 +534,8 @@ let draft = 0;
 const powerUps = new PowerUps();
 let bots: Bot[] = [];
 const hare = loadHare();
+/** Course contre des coureurs virtuels en cours (grille, route, arrivée). */
+let race: { level: number; n: number; state: 'grid' | 'run' | 'end'; done: Map<string, number>; name: string } | null = null;
 const botsSel = $<HTMLSelectElement>('bots');
 const botCount = () => Number(botsSel.value) || 0;
 botsSel.value = localStorage.getItem('botCount') ?? (localStorage.getItem('bots') === '0' ? '0' : '3');
@@ -543,7 +547,8 @@ const primePts = new Map<string, number>();
 function resetBots() {
   const myWkg = ftp / profile.weightKg;
   // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
-  bots = mp.racing ? [] : makeBots(botCount(), myWkg, routeD, routeD < 5);
+  bots = mp.racing ? [] : race ? makeBots(race.n, myWkg * race.level, 0, true) : makeBots(botCount(), myWkg, routeD, routeD < 5);
+  race?.done.clear();
   placeHare();
   gapClock.clear();
   lanes = new Map();
@@ -554,7 +559,7 @@ function resetBots() {
 /** Le lièvre se place juste devant moi (jamais en groupe : on y roule entre vrais cyclistes). */
 function placeHare() {
   bots = bots.filter((b) => b.id !== HARE_ID);
-  if (!hare.on || mp.racing) return;
+  if (!hare.on || mp.racing || race) return;
   bots.push({ id: HARE_ID, first: 'Lièvre', name: `Lièvre · ${wkgText(hare.wkg)} W/kg`, wkg: hare.wkg, role: 'rouleur', d: routeD + HARE_START_M, v: running ? virtSpeed : 0, phase: 0, wkgRel: 1, reserve: 0 });
 }
 /** Prochaine prime devant une position. */
@@ -925,6 +930,8 @@ setFtp(ftp);
 
 // ---- Enregistrement ----
 $('btn-start').onclick = async () => {
+  if (race?.state === 'grid') return; // le départ est donné par le compte à rebours
+  if (race?.state === 'end') { showRaceEnd(); return; }
   if (!running && !startedAt) {
     startedAt = new Date().toISOString();
     samples = [];
@@ -956,7 +963,7 @@ startLabel();
 function resetRide() {
   running = false;
   wakeLock?.release();
-  groupWk = null;
+  groupWk = null; endRaceMode();
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
@@ -993,7 +1000,7 @@ $('btn-stop').onclick = async () => {
     const powers = samples.map((s) => s.power ?? 0);
     lastRide = {
       startedAt,
-      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : mode === 'route' && route ? route.name : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : race ? race.name : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -1043,7 +1050,7 @@ $('btn-stop').onclick = async () => {
     renderPlan();
   }
   startedAt = '';
-  groupWk = null;
+  groupWk = null; endRaceMode();
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -1141,6 +1148,7 @@ function simTick() {
         b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
         b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
       }
+      if (race && !race.done.has(b.id) && b.d >= route.lengthM) race.done.set(b.id, crossTime(from, b.v, route.lengthM, elapsed));
       if (!isHare) passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
     }
     const myFrom = routeD;
@@ -1170,6 +1178,7 @@ function simTick() {
     if (routeD >= route.lengthM) {
       $('route-info').textContent = `Arrivée ! ${route.name} terminé`;
       $('btn-start').click();
+      if (race) finishRace(crossTime(myFrom, virtSpeed, route.lengthM, elapsed));
     }
   } else {
     // Pente, test FTP, ERG, séance : même calcul que sur un parcours. La pente ressentie (currentGrade :
@@ -1177,6 +1186,7 @@ function simTick() {
     lastCda = baseCda();
     distance += advanceVirtual(currentGrade(), lastCda, massKg);
     scenery.freeRide(distance);
+    tickMates(1);
   }
   samples.push({
     lat: pos?.lat,
@@ -1249,7 +1259,7 @@ function render() {
   if (mode === 'ftp') renderFtpTest();
   $('m-kcal').textContent = String(Math.round(energyKj));
   $('m-wkg').textContent = p3 !== undefined ? (p3 / profile.weightKg).toFixed(1).replace('.', ',') : '--';
-  $('ride-title').textContent = mode === 'route' && route ? route.name : mode === 'workout' ? workout.name : mode === 'ftp' ? 'Test FTP' : 'Sortie libre';
+  $('ride-title').textContent = mode === 'route' && route ? race?.name ?? route.name : mode === 'workout' ? workout.name : mode === 'ftp' ? 'Test FTP' : 'Sortie libre';
   drawPowerChart();
   $('m-dist').textContent = (distance / 1000).toFixed(2).replace('.', ',');
   $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1).replace('.', ',') : '0,0';
@@ -1916,6 +1926,136 @@ const fmtKm = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m 
 const fmtGapM = (m: number) => (m < 1000 ? `${m} m` : fmtKm(m));
 function fmtGap(s: number) { return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; }
 setInterval(renderRiders, 1000);
+
+// ---- Compagnons hors parcours : ils roulent avec toi, devant puis derrière, sans jamais te semer ----
+const MATE_LANES = [0, 2.4, -1.2, 0.2, 2.2, -0.9, 0.4, 2.4];
+let mateT = 0;
+function tickMates(dt: number) {
+  const n = Math.min(botCount(), MATE_LANES.length), v = virtSpeed;
+  mateT += dt * Math.min(1, v / 6); // à l'arrêt, tout le monde attend
+  const names = makeBots(n, 1, 0, false);
+  scenery.setMates(names.map((b, i) => {
+    const amp = 9 + i * 3, w = 0.02 + i * 0.004, mid = [7, 16, -9, 30, -16, 42, 24, -24][i];
+    return { id: b.id, name: b.first, kit: kitFor(b.id), lane: MATE_LANES[i], d: distance + mid + amp * Math.sin(mateT * w + i * 1.9), speed: running ? Math.max(0, v + amp * w * Math.cos(mateT * w + i * 1.9) * Math.min(1, v / 6)) * 3.6 : 0 };
+  }));
+}
+// à l'arrêt, ils sont déjà là
+setInterval(() => { if (!running && mode !== 'route' && currentPage === 'ride') tickMates(0); }, 1000);
+
+// ---- Course contre des coureurs virtuels ----
+let raceCd = 0, raceTimer = 0, raceRows: ReturnType<typeof finalOrder> = [];
+const raceCfg: RaceCfg = loadRaceCfg();
+function endRaceMode() {
+  clearInterval(raceTimer);
+  if (!race) return;
+  race = null;
+  $('countdown').classList.add('hidden');
+  scenery.setRace(false);
+}
+function openRace() {
+  if (startedAt) { toast('Termine d’abord ta sortie en cours.'); showPage('ride'); return; }
+  if (group.live || mp.racing) { toast('Quitte d’abord ton groupe pour faire une course en solo.'); return; }
+  renderRaceSheet();
+  $('race-sheet').classList.remove('hidden');
+}
+function renderRaceSheet() {
+  const own = route && !RACES.some((r) => route!.name.startsWith(r.name)) ? route : undefined;
+  if (raceCfg.course === RACES.length && !own) raceCfg.course = 0;
+  $('rc-course').innerHTML = [...RACES.map((r) => `<b>${r.name}</b><span>${r.info}</span>`), ...(own ? [`<b></b><span>${(own.lengthM / 1000).toFixed(1).replace('.', ',')} km, ton parcours choisi</span>`] : [])]
+    .map((h, i) => `<button data-v="${i}" class="${i === raceCfg.course ? 'on' : ''}">${h}</button>`).join('');
+  if (own) $('rc-course').lastElementChild!.querySelector('b')!.textContent = own.name;
+  document.querySelectorAll<HTMLElement>('#rc-n button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === raceCfg.n));
+  document.querySelectorAll<HTMLElement>('#rc-level button').forEach((b) => b.classList.toggle('on', b.dataset.v === raceCfg.level));
+  const real = !!trainer?.connected && !isSim();
+  $('rc-go').textContent = real ? 'Prendre le départ' : 'Prendre le départ en simulation';
+  $('rc-connect').classList.toggle('hidden', real);
+  $('rc-hint').textContent = real ? 'Pédale pour avancer : reste dans les roues pour t’abriter, garde des forces pour le sprint.'
+    : 'Sans home trainer, tu règles ton effort avec les boutons moins et plus, ou les flèches du clavier.';
+}
+$('rc-course').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.course = Number(b.dataset.v); renderRaceSheet(); } };
+$('rc-n').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.n = Number(b.dataset.v); renderRaceSheet(); } };
+$('rc-level').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.level = b.dataset.v as RaceLevel; renderRaceSheet(); } };
+$('rc-cancel').onclick = () => $('race-sheet').classList.add('hidden');
+$('race-sheet').onclick = (e) => { if (e.target === $('race-sheet')) $('race-sheet').classList.add('hidden'); };
+$('rc-connect').onclick = () => { $('race-sheet').classList.add('hidden'); $('devices').classList.remove('hidden'); };
+$('rc-go').onclick = async () => {
+  const go = $<HTMLButtonElement>('rc-go');
+  go.disabled = true;
+  try {
+    saveRaceCfg(raceCfg);
+    if (!trainer?.connected) await startSimulation();
+    if (trainer instanceof SimulatedTrainer) { trainer.simMode = 'auto'; trainer.autoPct = 90; } // effort de course, réglable en route
+    const c = RACES[raceCfg.course];
+    let r = route;
+    if (c) {
+      const lib = LIBRARY.find((x) => x.id === c.id)!;
+      r = parseGpx(await fetchLibraryGpx(lib), lib.name);
+      if (c.laps > 1) r = { ...stretchRoute(r, r.lengthM * c.laps - 5), name: `${c.name}, ${c.laps} tours` };
+    }
+    if (!r) throw new Error('parcours introuvable');
+    race = { level: LEVELS[raceCfg.level], n: raceCfg.n, state: 'grid', done: new Map(), name: `Course · ${r.name}` };
+    $('minimap').classList.toggle('hidden', !!c);
+    selectMode('route');
+    await useRoute(r);
+    scenery.setRace(true);
+    $('race-sheet').classList.add('hidden');
+    showPage('ride');
+    unlockAudio();
+    renderSim(); renderRiders();
+    raceCd = 5;
+    const cd = $('countdown');
+    const show = () => { cd.classList.toggle('word', raceCd <= 0); cd.textContent = raceCd > 0 ? String(raceCd) : 'Partez !'; cd.classList.remove('hidden'); if (coachOn()) beep(raceCd > 0 ? 700 : 1100, raceCd > 0 ? 120 : 400); };
+    show();
+    clearInterval(raceTimer);
+    raceTimer = window.setInterval(() => {
+      if (!race) return;
+      if (--raceCd > 0) { show(); return; }
+      clearInterval(raceTimer);
+      show();
+      setTimeout(() => cd.classList.add('hidden'), 1200);
+      race.state = 'run';
+      $('btn-start').click();
+    }, 1000);
+  } catch (e) { endRaceMode(); toast(`Course impossible : ${(e as Error).message}`); }
+  finally { go.disabled = false; }
+};
+function finishRace(t: number) {
+  if (!race || !route) return;
+  race.state = 'end';
+  raceRows = finalOrder(t, bots.map((b) => ({ id: b.id, name: b.first, d: b.d, v: b.v })), race.done, route.lengthM);
+  showRaceEnd();
+}
+function showRaceEnd() {
+  const place = raceRows.findIndex((r) => r.me) + 1, win = raceRows[0]?.time ?? 0;
+  $('re-title').textContent = place === 1 ? 'Victoire !' : `${place}e sur ${raceRows.length}`;
+  $('re-sub').textContent = race?.name ?? '';
+  $('re-list').innerHTML = raceRows.map((r) => `<li class="${r.me ? 'me' : ''}"><span>${r.name}</span><b>${r.time === win ? fmtTime(Math.round(r.time)) : `+${fmtGap(Math.max(1, Math.round(r.time - win)))}`}</b></li>`).join('');
+  $('race-end').classList.remove('hidden');
+}
+$('re-save').onclick = () => { $('race-end').classList.add('hidden'); $('btn-stop').click(); };
+
+// Effort en simulation, sur un parcours : boutons (et flèches) sans ouvrir les options
+function renderEffort() {
+  const s = trainer instanceof SimulatedTrainer && mode === 'route' && !currentWk() && !gearUsed() ? trainer : null;
+  $('sim-effort').classList.toggle('hidden', !s);
+  if (s) $('se-v').textContent = `${s.simMode === 'auto' ? Math.round((s.autoPct / 100) * ftp) : s.manualPower} W`;
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('#sim-effort button')) b.onclick = () => {
+  if (!(trainer instanceof SimulatedTrainer)) return;
+  const k = Number(b.dataset.e);
+  if (trainer.simMode === 'auto') trainer.autoPct = Math.max(40, Math.min(150, trainer.autoPct + k * 5));
+  else trainer.manualPower = Math.max(0, Math.min(600, trainer.manualPower + k * 10));
+  if (!race) trainer.save();
+  renderSim(); renderEffort();
+};
+setInterval(renderEffort, 500);
+// le navigateur dessine sans carte graphique : on le dit, c'est la première cause de saccades sur ordinateur
+setInterval(() => {
+  if (!scenery.soft || currentPage !== 'ride' || sessionStorage.getItem('softTold')) return;
+  sessionStorage.setItem('softTold', '1');
+  diag('3D sans carte graphique : accélération matérielle coupée dans le navigateur');
+  toast('Ton navigateur n’utilise pas la carte graphique, l’image restera saccadée. Dans Chrome ou Edge : <b>Paramètres › Système</b>, active l’<b>accélération graphique</b>, puis relance le navigateur.');
+}, 1500);
 
 // ---- Plans d'entraînement ----
 interface WeekMeta { title: string }
@@ -2892,7 +3032,8 @@ $('h-today-go').onclick = () => {
 };
 document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (b.onclick = () => {
   const q = b.dataset.q;
-  if (q === 'free') { selectMode('erg'); showPage('ride'); }
+  if (q === 'race') openRace();
+  else if (q === 'free') { selectMode('erg'); showPage('ride'); }
   else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
   else showPage(q === 'group' ? 'group' : 'route');
 }));
@@ -3206,8 +3347,8 @@ function renderTv() {
       p: p3, c: live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm) : undefined, hr: live.heartRate,
       g: currentGrade(), wkg: p3 !== undefined ? +(p3 / profile.weightKg).toFixed(1) : undefined, climb: Math.round(st.climb),
       ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
-      others: mode === 'route' ? other().filter((o) => Math.abs(o.d - routeD) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })) : [],
-      cd: group.countdown(),
+      others: other().filter((o) => Math.abs(o.d - (mode === 'route' ? routeD : distance)) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })),
+      cd: race?.state === 'grid' ? raceCd : group.countdown(),
     });
   }, 1000);
 }
