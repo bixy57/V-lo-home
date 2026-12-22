@@ -19,6 +19,8 @@ export interface Bot {
   /** réserve d'effort au-dessus de son allure (J) */
   reserve: number;
   attackUntil?: number;
+  /** lièvre qui m'attend : part de sa vitesse qu'il garde (1 par défaut) */
+  pace?: number;
 }
 
 const NAMES = ['Lou', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];

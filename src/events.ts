@@ -1,6 +1,8 @@
 // Événements de groupe : sorties et courses à heure fixe, partagées par un code à 6 caractères.
 import { realtime as db } from './multiplayer';
 import { riderId } from './leaderboard';
+import { PackedWorkout, packWorkout, unpackWorkout } from './groupwk';
+import type { Workout } from './workout';
 import { haversine, Route, RoutePoint } from './route';
 
 export interface VeloEvent {
@@ -12,8 +14,11 @@ export interface VeloEvent {
   route_name: string;
   created_by: string;
   created_at: string;
-  route_points?: [number, number, number][];
+  /** le premier point peut porter la séance du groupe en 4e valeur (aucune colonne de plus à gérer en base) */
+  route_points?: ([number, number, number] | [number, number, number, PackedWorkout])[];
 }
+
+export const workoutOf = (e: VeloEvent): Workout | null => unpackWorkout(e.route_points?.[0]?.[3]);
 
 /**
  * Groupe « rouler maintenant » : pas d'heure, le créateur donne le départ. On le reconnaît à son heure
@@ -48,11 +53,13 @@ export function routeFromEvent(e: VeloEvent): Route {
 
 const newCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 
-export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date | null, route: Route, by: string): Promise<VeloEvent> {
+export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date | null, route: Route, by: string, workout?: Workout): Promise<VeloEvent> {
+  const pts: NonNullable<VeloEvent['route_points']> = compress(route);
+  if (workout) pts[0] = [pts[0][0], pts[0][1], pts[0][2], packWorkout(workout)];
   for (let i = 0; i < 3; i++) {
     const { data, error } = await db().from('events').insert({
       code: newCode(), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(Date.now() - 5 * 60_000)).toISOString(),
-      route_name: route.name.slice(0, 80), route_points: compress(route), created_by: by.slice(0, 24) || 'Cycliste',
+      route_name: route.name.slice(0, 80), route_points: pts, created_by: by.slice(0, 24) || 'Cycliste',
     }).select('id, code, title, kind, start_at, route_name, created_by, created_at').single();
     if (!error) return data as VeloEvent;
     if (!error.message.includes('duplicate')) throw new Error(error.message);

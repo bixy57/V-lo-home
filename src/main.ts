@@ -1,5 +1,6 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
+import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
@@ -10,6 +11,7 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor } from './multiplayer';
 import { setupGroup } from './group';
+import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
 import { $, ico, toast, drawElevation } from './ui';
 import { kitFor } from './rider3d';
@@ -229,7 +231,7 @@ function renderPill() {
 }
 setInterval(renderPill, 1000);
 $('open-settings').onclick = () => { $('close-profile').click(); showPage('settings'); };
-$('ride-menu').onclick = () => $('menu-sheet').classList.remove('hidden');
+$('ride-menu').onclick = () => { renderHare(); $('menu-sheet').classList.remove('hidden'); };
 $('menu-close').onclick = () => $('menu-sheet').classList.add('hidden');
 $('menu-sheet').onclick = (e) => { if (e.target === $('menu-sheet')) $('menu-sheet').classList.add('hidden'); };
 $('menu-dev').onclick = () => { $('menu-sheet').classList.add('hidden'); $('devices').classList.remove('hidden'); };
@@ -395,12 +397,24 @@ function renderSim() {
 setInterval(renderSim, 1500);
 setTimeout(renderSim, 0);
 
+// ---- Séance suivie : la mienne, ou celle du groupe pendant qu'on roule ensemble ----
+let groupWk: { w: Workout; startAt: number; shift: number } | null = null;
+/** Séance en cours et secondes écoulées ; celle du groupe avance avec l'heure de départ commune, pas avec mon chrono. */
+function currentWk(): { w: Workout; t: number } | null {
+  if (mode === 'workout') return { w: workout, t: elapsed };
+  if (mode !== 'route' || !groupWk) return null;
+  const real = (Date.now() - groupWk.startAt) / 1000;
+  if (Math.abs(real - elapsed - groupWk.shift) > 1.5) groupWk.shift = Math.round(real - elapsed);
+  return { w: groupWk.w, t: Math.max(0, elapsed + groupWk.shift) };
+}
+const currentStep = () => { const k = currentWk(); return k && stepAt(k.w, k.t); };
+
 // ---- Résistance ----
 function currentErgTarget(): number | undefined {
   if (mode === 'erg') return ergTarget;
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
-    return at ? Math.round((at.pct / 100) * ftp) : undefined;
+  if (mode === 'workout' || groupWk) {
+    const at = currentStep();
+    if (at || mode === 'workout') return at ? Math.round((at.pct / 100) * ftp) : undefined;
   }
   if (mode === 'ftp' && ftpTest && !ftpTest.done) {
     const ph = phaseAt(ftpTest.type, elapsed - ftpTest.start);
@@ -517,6 +531,7 @@ let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localSto
 let draft = 0;
 const powerUps = new PowerUps();
 let bots: Bot[] = [];
+const hare = loadHare();
 const botsSel = $<HTMLSelectElement>('bots');
 const botCount = () => Number(botsSel.value) || 0;
 botsSel.value = localStorage.getItem('botCount') ?? (localStorage.getItem('bots') === '0' ? '0' : '3');
@@ -529,11 +544,18 @@ function resetBots() {
   const myWkg = ftp / profile.weightKg;
   // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
   bots = mp.racing ? [] : makeBots(botCount(), myWkg, routeD, routeD < 5);
+  placeHare();
   gapClock.clear();
   lanes = new Map();
   primePts.clear();
-  primes = route ? makePrimes(detectSegments(route)) : [];
+  primes = route && !groupWk ? makePrimes(detectSegments(route)) : [];
   scenery.setMarkers(route ? [...primes.map((p) => ({ d: p.atM, kind: p.kind === 'climb' ? 'climb' as const : 'sprint' as const, label: p.name })), ...(route.lengthM > 300 ? [{ d: route.lengthM - 2, kind: 'finish' as const, label: 'Arrivée' }] : [])] : []);
+}
+/** Le lièvre se place juste devant moi (jamais en groupe : on y roule entre vrais cyclistes). */
+function placeHare() {
+  bots = bots.filter((b) => b.id !== HARE_ID);
+  if (!hare.on || mp.racing) return;
+  bots.push({ id: HARE_ID, first: 'Lièvre', name: `Lièvre · ${wkgText(hare.wkg)} W/kg`, wkg: hare.wkg, role: 'rouleur', d: routeD + HARE_START_M, v: running ? virtSpeed : 0, phase: 0, wkgRel: 1, reserve: 0 });
 }
 /** Prochaine prime devant une position. */
 const nextPrime = (d: number) => primes.find((p) => p.atM > d) ?? null;
@@ -625,7 +647,8 @@ let draftS = 0;
 let puUsed = 0;
 function setupSegments() {
   if (!route) return;
-  segTracker = new SegmentTracker(detectSegments(route), routeKey(route));
+  // en séance à plusieurs, le parcours est répété et la puissance imposée : pas de chrono
+  segTracker = new SegmentTracker(groupWk ? [] : detectSegments(route), routeKey(route));
   renderSegList();
 }
 function renderSegList() {
@@ -933,6 +956,7 @@ startLabel();
 function resetRide() {
   running = false;
   wakeLock?.release();
+  groupWk = null;
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
@@ -969,7 +993,7 @@ $('btn-stop').onclick = async () => {
     const powers = samples.map((s) => s.power ?? 0);
     lastRide = {
       startedAt,
-      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -985,7 +1009,9 @@ $('btn-stop').onclick = async () => {
         .then(() => { toast('Sortie envoyée sur Intervals.icu'); diag('Sortie envoyée sur Intervals.icu'); })
         .catch((e: Error) => { toast(`Intervals.icu : envoi impossible (${e.message})`); diag(`✗ Intervals.icu : ${e.message}`); });
     }
+    if (stravaLinked() && loadStrava().auto && elapsed >= 60) void sendStrava(lastRide);
   } else lastRide = undefined;
+  renderStravaRide();
   $('sum-fit').classList.toggle('hidden', !lastRide);
   const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
   if (elapsed >= 60) {
@@ -1017,6 +1043,7 @@ $('btn-stop').onclick = async () => {
     renderPlan();
   }
   startedAt = '';
+  groupWk = null;
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -1098,19 +1125,23 @@ function simTick() {
       const followed = ahead.some((x) => x.d < b.d && x.d > b.d - 8);
       const bd0 = draftFactor(ahead.map((x) => x.d - b.d));
       const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) };
-      const watts = botWatts(b, {
+      const isHare = b.id === HARE_ID;
+      const watts = isHare ? hare.wkg * profile.weightKg : botWatts(b, {
         massKg: profile.weightKg, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
         wheel: front ? { gapM: front.d - b.d, v: front.v } : null, followed,
         powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, 0) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
       });
       const from = b.d;
       // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
-      const bd = draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
+      // le lièvre, lui, tient ses watts sans jamais prendre de roue, et peut m'attendre
+      const pace = isHare && hare.waits ? harePace(b.d - routeD) : 1;
+      b.pace = pace;
+      const bd = isHare ? 0 : draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
         b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
-        b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
+        b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
       }
-      passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
+      if (!isHare) passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
     }
     const myFrom = routeD;
     const gaps = [...mp.active().map((o) => o.d), ...bots.map((b) => b.d)].map((d) => d - routeD);
@@ -1160,12 +1191,12 @@ function simTick() {
   });
   if (!pos) virtEle += (virtSpeed * currentGrade()) / 100;
   // tours : un par bloc de séance, sinon tous les 5 km
-  if (mode === 'workout') { const at = stepAt(workout, elapsed); if (at && at.index !== lapStep) { if (lapStep >= 0) laps.push(elapsed); lapStep = at.index; } }
+  if (currentWk()) { const at = currentStep(); if (at && at.index !== lapStep) { if (lapStep >= 0) laps.push(elapsed); lapStep = at.index; } }
   else if (Math.floor(distance / 5000) > Math.floor((samples[samples.length - 2]?.distance ?? 0) / 5000)) laps.push(elapsed);
   if (!pos && samples.length) samples[samples.length - 1].ele = Math.round(virtEle * 10) / 10;
   tickStats(pos?.ele ?? virtEle, currentGrade());
   coachTick();
-  if (mode === 'workout' && !stepAt(workout, elapsed)) {
+  if (currentWk() && !currentStep()) {
     $('wk-step').textContent = 'Séance terminée';
   }
   applyResistance();
@@ -1231,14 +1262,17 @@ function render() {
   $('mm-cad').textContent = mm(st.cSum, st.cN, st.cMax);
   $('erg-target').textContent = String(ergTarget);
   $('slope-target').textContent = slope.toFixed(1).replace('.', ',');
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
+  const wk = currentWk();
+  $('mode-workout').classList.toggle('hidden', !wk);
+  if (wk) {
+    const at = stepAt(wk.w, wk.t);
     if (at) {
-      $('wk-step').textContent = `${at.step.label} (${at.index + 1}/${workout.steps.length})`;
+      $('wk-step').textContent = `${at.step.label} (${at.index + 1}/${wk.w.steps.length})`;
       $('wk-target').textContent = String(Math.round((at.pct / 100) * ftp));
       $('wk-remaining').textContent = fmtTime(at.remainingS);
-    }
-    drawWorkout();
+    } else { $('wk-target').textContent = '--'; $('wk-remaining').textContent = '--'; }
+    if (groupWk && mode === 'route') drawWorkoutOn($<HTMLCanvasElement>('wk-chart'), wk.w, true, wk.t);
+    else drawWorkout();
   }
 }
 
@@ -1305,7 +1339,7 @@ function wkInfo() {
   const k = wkStats(workout);
   el.textContent = `${fmtTime(k.t)} · TSS prévu ≈ ${k.tss} · ${k.kj} kJ à FTP ${ftp} W`;
 }
-function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor = true) {
+function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor = true, at = elapsed) {
   if (!c.clientWidth) return;
   const w = (c.width = c.clientWidth * devicePixelRatio);
   const h = (c.height = c.clientHeight * devicePixelRatio);
@@ -1324,7 +1358,7 @@ function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor 
     t += st.durationS;
   }
   if (!cursor) return;
-  const x = (elapsed / total) * w;
+  const x = (Math.min(at, total) / total) * w;
   ctx.fillStyle = '#fff';
   ctx.fillRect(x - devicePixelRatio, 0, 2 * devicePixelRatio, h);
 }
@@ -1412,6 +1446,7 @@ function drawReports(root: HTMLElement, r: Ride) {
 let openedRide: Ride | null = null;
 function openRide(r: Ride, all: Ride[]) {
   openedRide = r;
+  renderStravaRide();
   $('ride-body').innerHTML = rideReport(r, all);
   $('ride-sheet').classList.remove('hidden');
   drawReports($('ride-body'), r);
@@ -1747,10 +1782,11 @@ const group = setupGroup({
   openRide() { selectMode('route'); showPage('ride'); },
   page: () => currentPage,
   showPage,
-  launch(fromM) {
+  launch(fromM, wk) {
     selectMode('route');
     showPage('ride');
     if (startedAt) resetRide();
+    groupWk = wk ? { ...wk, shift: 0 } : null;
     $('btn-start').click();
     routeD = joinD = fromM;
   },
@@ -1765,10 +1801,40 @@ const group = setupGroup({
   weight: () => profile.weightKg,
   setWeight(kg) { profile = { ...profile, weightKg: kg, ftp: Math.round((kg * 2.5) / 5) * 5 }; saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); },
   fmtTime,
+  workouts: () => [...loadCustom(), ...WORKOUTS.filter((w) => w.id !== 'ftp-ramp')],
+  workout: () => workout.id,
+  drawWorkout: (c, w) => drawWorkoutOn(c, w, false),
+  ftp: () => ftp,
 });
 
+// ---- Lièvre : mêmes réglages sur la fiche du parcours et dans les options pendant la sortie ----
+function renderHare() {
+  for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
+    const q = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+    q<HTMLInputElement>('[data-h=on]').checked = hare.on;
+    q('.hare-set').classList.toggle('hidden', !hare.on);
+    q('[data-h=wkg]').textContent = wkgText(hare.wkg);
+    const w = Math.round(hare.wkg * profile.weightKg);
+    q('[data-h=info]').textContent = `${w} W pour toi, soit ${Math.round((w / ftp) * 100)} % de ta FTP.`;
+    q<HTMLInputElement>('[data-h=waits]').checked = hare.waits;
+  }
+  $('hare-menu').classList.toggle('hidden', mode !== 'route' || mp.racing);
+}
+for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
+  const change = () => { saveHare(hare); renderHare(); renderRiders(); };
+  box.querySelector<HTMLInputElement>('[data-h=on]')!.onchange = (e) => { hare.on = (e.target as HTMLInputElement).checked; placeHare(); change(); };
+  box.querySelector<HTMLInputElement>('[data-h=waits]')!.onchange = (e) => { hare.waits = (e.target as HTMLInputElement).checked; change(); };
+  box.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => (b.onclick = () => {
+    hare.wkg = clampWkg(hare.wkg + Number(b.dataset.step));
+    const h = bots.find((x) => x.id === HARE_ID);
+    if (h) { h.wkg = hare.wkg; h.name = `Lièvre · ${wkgText(hare.wkg)} W/kg`; }
+    change();
+  }));
+}
+renderHare();
+
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : kitFor(b.id) })) : [];
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
     ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];
@@ -1784,6 +1850,22 @@ function renderRiders() {
   if (mode !== 'route' || !others.length) return;
   const me: RaceRider = { id: mp.id, name: 'Toi', d: routeD, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit };
   const all: RaceRider[] = [...others.map((o) => ({ id: o.id, name: o.name, d: o.d, speed: o.speed ?? 0, me: false, kit: o.kit })), me].sort((a, b) => b.d - a.d);
+  // avec le lièvre seul, ou dans une sortie de groupe sans course : pas de classement, juste qui est où
+  if (group.friendly || others.every((o) => o.id === HARE_ID || o.id === 'ghost')) {
+    $('race-pos').innerHTML = '';
+    const mine = all.findIndex((r) => r.me), from = Math.max(0, Math.min(mine - 3, all.length - 7));
+    for (const r of all.slice(from, from + 7)) {
+      const li = document.createElement('li');
+      if (r.me) li.className = 'me';
+      const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = r.kit?.base ?? '#888';
+      const name = document.createElement('span'); name.textContent = r.id === HARE_ID ? `Lièvre ${wkgText(hare.wkg)}` : r.name.split(' · ')[0];
+      const b = document.createElement('b'), gap = Math.round(r.d - routeD);
+      b.textContent = r.me ? '' : Math.abs(gap) < 3 ? 'à côté' : `${gap > 0 ? '+' : '−'}${fmtGapM(Math.abs(gap))}`;
+      li.append(dot, name, b);
+      ul.append(li);
+    }
+    return;
+  }
   const meIdx = all.findIndex((r) => r.me);
   const np = nextPrime(routeD);
   const pts = primePts.get(mp.id);
@@ -1831,6 +1913,7 @@ function renderRiders() {
   }
 }
 const fmtKm = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
+const fmtGapM = (m: number) => (m < 1000 ? `${m} m` : fmtKm(m));
 function fmtGap(s: number) { return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; }
 setInterval(renderRiders, 1000);
 
@@ -2225,6 +2308,87 @@ applyKit();
 drawWorkout();
 render();
 renderHistory();
+
+// ---- Strava ----
+const stravaBusy = new Set<string>();
+const stravaMsg = (t: string) => { $('strava-msg').textContent = t; };
+/** Envoie une sortie ; si le réseau manque, elle repart toute seule plus tard. */
+async function sendStrava(r: Ride, quiet = false) {
+  if (stravaBusy.has(r.startedAt)) return;
+  stravaBusy.add(r.startedAt);
+  queueRide(r.startedAt); // gardée jusqu'à confirmation, même si l'appli est fermée entre-temps
+  renderStravaRide();
+  try {
+    const { rideToFit } = await import('./fit');
+    const id = await stravaUpload(r, rideToFit(r), r.samples.some((s) => s.lat !== undefined));
+    markSent(r.startedAt, id);
+    toast('Sortie envoyée sur Strava'); diag('Sortie envoyée sur Strava');
+  } catch (e) {
+    const err = e as StravaError;
+    if (!err.retry) unqueue(r.startedAt);
+    diag(`✗ Strava : ${err.message}`);
+    if (!quiet) toast(`Strava : ${err.message}.${err.retry ? ' La sortie est gardée, je réessaierai.' : ''}`);
+  } finally { stravaBusy.delete(r.startedAt); renderStrava(); renderStravaRide(); }
+}
+async function flushStrava() {
+  if (!stravaLinked() || !stravaQueued().length || !navigator.onLine) return;
+  const wait = new Set(stravaQueued());
+  const rides = (await listRides()).filter((r) => wait.has(r.startedAt));
+  for (const s of wait) if (!rides.some((r) => r.startedAt === s)) unqueue(s); // sortie supprimée depuis
+  for (const r of rides) await sendStrava(r, true);
+}
+/** Bouton Strava sur le bilan et sur la fiche d'une sortie. */
+function renderStravaRide() {
+  for (const [id, r] of [['sum-strava', lastRide], ['ride-strava', openedRide]] as const) {
+    const b = $<HTMLButtonElement>(id);
+    b.classList.toggle('hidden', !r);
+    if (!r) continue;
+    const sent = stravaSent(r.startedAt), busy = stravaBusy.has(r.startedAt);
+    b.disabled = busy || sent === '';
+    b.textContent = busy ? 'Envoi sur Strava…' : sent ? 'Voir sur Strava' : sent === '' ? 'Envoyée sur Strava' : 'Envoyer sur Strava';
+    b.onclick = () => {
+      if (sent) open(`https://www.strava.com/activities/${sent}`, '_blank', 'noopener');
+      else if (stravaLinked()) void sendStrava(r);
+      else void stravaByHand(r);
+    };
+  }
+}
+/** Sans compte relié : le fichier est enregistré et la page d'import de Strava s'ouvre. */
+async function stravaByHand(r: Ride) {
+  try { (await import('./fit')).downloadFit(r); open(STRAVA_UPLOAD, '_blank', 'noopener'); toast('Fichier enregistré : choisis-le sur la page Strava qui vient de s’ouvrir.'); }
+  catch (e) { toast(`Export impossible : ${(e as Error).message}`); }
+}
+function renderStrava() {
+  const c = loadStrava(), on = stravaLinked(), n = stravaQueued().length;
+  $('tile-strava').textContent = on ? `Relié${c.athlete ? ` · ${c.athlete}` : ''}${n ? ` · ${n} en attente` : ''}` : 'Relier';
+  $('strava-setup').classList.toggle('hidden', on);
+  $('strava-on').classList.toggle('hidden', !on);
+  $('strava-domain').textContent = location.hostname;
+}
+{
+  const c = loadStrava();
+  const id = $<HTMLInputElement>('strava-id'), sec = $<HTMLInputElement>('strava-secret'), auto = $<HTMLInputElement>('strava-auto');
+  id.value = c.clientId; sec.value = c.clientSecret; auto.checked = c.auto;
+  id.onchange = sec.onchange = () => saveStrava({ clientId: id.value.trim(), clientSecret: sec.value.trim() });
+  auto.onchange = () => saveStrava({ auto: auto.checked });
+  $('btn-strava').onclick = () => { const d = $<HTMLDetailsElement>('strava-panel'); d.open = !d.open; if (d.open) d.scrollIntoView({ behavior: 'smooth' }); };
+  $('strava-apps').onclick = () => open(STRAVA_APPS, '_blank', 'noopener');
+  $('strava-go').onclick = () => {
+    saveStrava({ clientId: id.value.trim(), clientSecret: sec.value.trim() });
+    if (!/^\d+$/.test(id.value.trim())) { stravaMsg('L’identifiant client est un nombre.'); return; }
+    if (sec.value.trim().length < 20) { stravaMsg('Colle aussi le code secret du client.'); return; }
+    stravaConnect();
+  };
+  $('strava-out').onclick = () => { if (confirm('Ne plus envoyer tes sorties sur Strava ?')) { stravaForget(); renderStrava(); renderStravaRide(); stravaMsg('Compte détaché.'); } };
+  renderStrava();
+  stravaReturn().then((ok) => {
+    if (!ok) return;
+    stravaMsg('C’est fait. Tes prochaines sorties partiront toutes seules.');
+    toast('Strava est relié', true); diag('Strava relié');
+  }).catch((e: Error) => { stravaMsg(`${e.message}.`); toast(`Strava : ${e.message}`); diag(`✗ Strava : ${e.message}`); }).finally(() => { renderStrava(); void flushStrava(); });
+  addEventListener('online', () => void flushStrava());
+  setInterval(() => void flushStrava(), 5 * 60_000);
+}
 
 // ---- Intervals.icu ----
 const icuCfg = loadIcu();
@@ -2795,8 +2959,9 @@ let coachStep = -1, lastCoachKm = 0;
 function coachTick() {
   if (!coachOn()) return;
   const W = (p: number) => Math.round((p / 100) * ftp);
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
+  const k = currentWk();
+  if (k) {
+    const at = stepAt(k.w, k.t);
     if (!at) { if (coachStep >= 0) { coachStep = -1; beep(660, 450); say('Séance terminée. Bravo !', true); } return; }
     const st = at.step;
     if (at.index !== coachStep) {
@@ -2804,7 +2969,7 @@ function coachTick() {
       beep(1046, 350);
       say(`${st.label}. ${W(st.from)}${st.to !== st.from ? ` à ${W(st.to)}` : ''} watts, ${spokenDur(st.durationS)}.`, true);
     }
-    const next = workout.steps[at.index + 1];
+    const next = k.w.steps[at.index + 1];
     if (next && at.remainingS === 15 && st.durationS >= 45) say(`Dans 15 secondes : ${next.label}, ${W(next.from)} watts.`);
     if (next && at.remainingS >= 1 && at.remainingS <= 3) beep(880, 120);
     const sinceStart = st.durationS - at.remainingS;
@@ -2975,9 +3140,10 @@ async function loadGhost(r: Route) {
 
 // ===================== Télé : la route et les compteurs sur grand écran =====================
 const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
-    return at ? { line: `${at.step.label} (${at.index + 1}/${workout.steps.length})`, big: `${Math.round((at.pct / 100) * ftp)} W · ${fmtTime(at.remainingS)}` } : { line: 'Séance terminée' };
+  const k = currentWk();
+  if (k) {
+    const at = stepAt(k.w, k.t);
+    return at ? { line: `${at.step.label} (${at.index + 1}/${k.w.steps.length})`, big: `${Math.round((at.pct / 100) * ftp)} W · ${fmtTime(at.remainingS)}` } : { line: 'Séance terminée' };
   }
   if (mode === 'route' && route) return { line: route.name, big: `reste ${((route.lengthM - routeD) / 1000).toFixed(1).replace('.', ',')} km` };
   if (mode === 'erg') return { line: 'Puissance visée', big: `${ergTarget} W` };

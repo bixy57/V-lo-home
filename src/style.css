@@ -434,3 +434,15 @@ body.tv-eco .power-row .main b { font-size: 7.4rem; } body.tv-eco .power-row b {
   body.riding { padding: 0; }
 }
 .keys { color: var(--muted); font-size: .9rem; margin: 12px 0 0; } .keys b { color: var(--text); font-weight: 600; } @media (hover: none) { .keys { display: none; } }
+
+/* Lièvre */
+.hare { background: var(--card2); border-radius: var(--r); padding: 4px 14px; margin: 12px 0; }
+.hare label.check { margin: 10px 0; }
+.stepper { display: grid; grid-template-columns: 56px 1fr 56px; align-items: center; text-align: center; }
+.stepper button { height: 52px; padding: 0; font-size: 1.6rem; }
+.stepper b { font: 600 2.1rem/1 var(--num); }
+.hare [data-h=info] { text-align: center; margin: 6px 0 2px; }
+/* Séance à plusieurs */
+.seg2 .wide2 { grid-column: 1 / -1; }
+.wk-mini { width: 100%; height: 72px; display: block; margin-top: 10px; }
+.steps { margin: 10px 0; padding-left: 1.3em; } .steps li { margin: 6px 0; }

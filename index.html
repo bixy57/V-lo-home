@@ -272,6 +272,14 @@
         <canvas id="rt-preview"></canvas>
         <p id="route-summary" class="summary"></p>
         <div class="rt-actions"><button id="ride-route" class="big"><svg class="i"><use href="#i-play"/></svg> Rouler</button><button id="rt-group" class="big ghost"><svg class="i"><use href="#i-users"/></svg> À plusieurs</button></div>
+        <div class="hare">
+          <label class="check"><input type="checkbox" data-h="on" /> <span><b>Suivre un lièvre</b><br><span class="hint">Un coureur en jaune roule devant toi à allure fixe.</span></span></label>
+          <div class="hare-set hidden">
+            <div class="stepper"><button data-step="-0.1" aria-label="Ralentir le lièvre">−</button><span><b data-h="wkg">2,5</b> W/kg</span><button data-step="0.1" aria-label="Accélérer le lièvre">+</button></div>
+            <p class="hint" data-h="info"></p>
+            <label class="check"><input type="checkbox" data-h="waits" /> Il m’attend si je décroche</label>
+          </div>
+        </div>
         <details class="fold in">
           <summary>Partenaires virtuels, fantôme, segments</summary>
           <label class="col">Partenaires virtuels <select id="bots"><option value="0">Aucun, je roule seul</option><option value="3">3 partenaires</option><option value="8">Petit groupe (8)</option><option value="19">Peloton de 20</option></select></label>
@@ -342,6 +350,7 @@
         <h2 id="lob-title" class="title"></h2>
         <canvas id="lob-prof" class="lob-prof"></canvas>
         <p id="lob-route" class="lob-route"></p>
+        <p id="lob-wk-txt" class="hint hidden"></p>
         <div class="lob-count"><small id="lob-when-l">Départ</small><b id="lob-when">--</b></div>
 
         <div class="lob-invite">
@@ -559,6 +568,14 @@
           <p id="sim-note" class="hint hidden"></p>
           <button id="sim-off" class="ghost wide">Arrêter la simulation</button>
         </section>
+        <div class="hare" id="hare-menu">
+          <label class="check"><input type="checkbox" data-h="on" /> <span><b>Suivre un lièvre</b><br><span class="hint">Un coureur en jaune roule devant toi à allure fixe.</span></span></label>
+          <div class="hare-set hidden">
+            <div class="stepper"><button data-step="-0.1" aria-label="Ralentir le lièvre">−</button><span><b data-h="wkg">2,5</b> W/kg</span><button data-step="0.1" aria-label="Accélérer le lièvre">+</button></div>
+            <p class="hint" data-h="info"></p>
+            <label class="check"><input type="checkbox" data-h="waits" /> Il m’attend si je décroche</label>
+          </div>
+        </div>
         <div class="menu">
           <button id="hud-more"><svg class="i"><use href="#i-gauge"/></svg><span>Tous les compteurs</span><em></em></button>
           <button id="cam-btn"><svg class="i"><use href="#i-camera"/></svg><span>Vue</span><em></em></button>
@@ -639,7 +656,13 @@
           <p id="inv-when-txt" class="inv-when-txt"></p>
         </div>
         <h4 class="g-sub">Ambiance</h4>
-        <div class="seg2" id="inv-kind"><button data-k="sortie" class="on"><b>Rouler ensemble</b><span>Pas de classement</span></button><button data-k="course"><b>Faire la course</b><span>Chrono et résultats</span></button></div>
+        <div class="seg2" id="inv-kind"><button data-k="sortie" class="on"><b>Rouler ensemble</b><span>Pas de classement</span></button><button data-k="course"><b>Faire la course</b><span>Chrono et résultats</span></button><button data-k="seance" class="wide2"><b>Faire une séance</b><span>Les mêmes blocs ensemble, chacun selon sa FTP</span></button></div>
+        <div id="inv-wk-box" class="hidden">
+          <h4 class="g-sub">Séance</h4>
+          <select id="inv-wk"></select>
+          <canvas id="inv-wk-c" class="wk-mini"></canvas>
+          <p id="inv-wk-txt" class="hint"></p>
+        </div>
         <label class="col">Nom (facultatif) <input id="inv-title" type="text" maxlength="60" placeholder="Sortie du samedi" /></label>
         <button id="inv-go" class="big">Créer le groupe</button>
         <button id="inv-cancel" class="linkbtn center">Annuler</button>
@@ -691,6 +714,7 @@
         <h2 class="sheet-title">Bravo !</h2>
         <div id="sum-body"></div>
         <div id="sum-report"></div>
+        <button id="sum-strava" class="big ghost hidden">Envoyer sur Strava</button>
         <button id="sum-fit" class="big ghost hidden">Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
       </div>
@@ -699,7 +723,7 @@
     <div id="ride-sheet" class="sheet hidden">
       <div class="sheet-body">
         <div id="ride-body"></div>
-        <div class="ride-actions"><button id="ride-fit" class="secondary">Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
+        <div class="ride-actions"><button id="ride-strava" class="secondary">Envoyer sur Strava</button><button id="ride-fit" class="secondary">Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
         <button id="close-ride" class="big">Fermer</button>
       </div>
     </div>
@@ -786,6 +810,33 @@
           <label class="check"><input id="icu-auto" type="checkbox" /> Envoyer chaque sortie terminée sur Intervals.icu</label>
           <p id="icu-msg" class="hint">Identifiant et clé : sur intervals.icu, Réglages › Developer Settings. Ils restent sur ce téléphone.</p>
           <ul id="icu-list" class="icu-list"></ul>
+        </details>
+        <button id="btn-strava" class="tile">
+          <span class="tile-title">Strava</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-share"/></svg></span>
+          <span class="tile-sub">Tes sorties y partent toutes seules</span>
+          <span id="tile-strava" class="tile-state">Relier</span>
+        </button>
+        <details id="strava-panel" class="dev-panel">
+          <summary>Strava</summary>
+          <div id="strava-setup">
+            <p class="hint">À faire une seule fois. Strava réserve l’envoi automatique aux abonnés Strava. Sans abonnement, le bouton « Envoyer sur Strava » en fin de sortie enregistre le fichier et ouvre la page d’import, gratuitement.</p>
+            <ol class="steps">
+              <li>Ouvre la page des applications Strava et crée une application (nom et site au choix).</li>
+              <li>Dans « Domaine du rappel pour l’autorisation », écris <b id="strava-domain"></b></li>
+              <li>Copie ici l’identifiant client et le code secret du client.</li>
+            </ol>
+            <button id="strava-apps" class="secondary wide">Ouvrir la page Strava</button>
+            <label>Identifiant client <input id="strava-id" type="text" inputmode="numeric" placeholder="123456" autocomplete="off" /></label>
+            <label>Code secret <input id="strava-secret" type="password" autocomplete="off" /></label>
+            <button id="strava-go" class="big">Relier mon compte</button>
+            <p class="hint">Les deux codes restent sur cet appareil. Ne les envoie à personne.</p>
+          </div>
+          <div id="strava-on" class="hidden">
+            <label class="check"><input id="strava-auto" type="checkbox" /> Envoyer chaque sortie terminée (1 minute ou plus)</label>
+            <button id="strava-out" class="ghost">Détacher le compte</button>
+          </div>
+          <p id="strava-msg" class="hint"></p>
         </details>
         <button id="btn-diag" class="tile ghosttile">
           <span class="tile-title">Diagnostic</span>

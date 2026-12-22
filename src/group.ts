@@ -1,7 +1,9 @@
 // « Rouler ensemble » : créer ou rejoindre un groupe, salon d'attente, départ commun, arrivée.
 import qrcode from 'qrcode-generator';
 import { Multiplayer, GroupMsg } from './multiplayer';
-import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults, isOpenGroup } from './events';
+import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf } from './events';
+import { roadFor, stretchRoute } from './groupwk';
+import { Workout, totalDuration, stepAt } from './workout';
 import { LIBRARY, approxKm, knownKm } from './library';
 import type { Route } from './route';
 import type { Kit } from './avatar';
@@ -16,8 +18,13 @@ export interface GroupHost {
   openRide(): void;
   page(): string;
   showPage(p: 'home' | 'group' | 'ride'): void;
-  /** lance la sortie sur le parcours du groupe, depuis la distance donnée */
-  launch(fromM: number): void;
+  /** lance la sortie sur le parcours du groupe, depuis la distance donnée, avec la séance commune s'il y en a une */
+  launch(fromM: number, wk?: { w: Workout; startAt: number }): void;
+  workouts(): Workout[];
+  /** séance choisie dans l'onglet Séances */
+  workout(): string;
+  drawWorkout(c: HTMLCanvasElement, w: Workout): void;
+  ftp(): number;
   jumpTo(d: number): void;
   running(): boolean;
   riding(): boolean;
@@ -39,11 +46,13 @@ export function setupGroup(h: GroupHost) {
   const { mp } = h;
   let ev: VeloEvent | null = null;
   let evRoute: Route | null = null;
+  let evWk: Workout | null = null;
   let startAt: number | null = null;
   let host = false, ready = false, started = false, finished = false;
   let catchUp = 0; // instant où j'ai rejoint une sortie déjà partie (0 : rien à rattraper)
   let power = { sum: 0, n: 0 };
   let prevDt = Infinity;
+  let wkDone = false;
 
   const name = () => localStorage.getItem(NAME)?.trim() || 'Cycliste';
   const mine = (): string[] => { try { return JSON.parse(localStorage.getItem(MINE) ?? '[]'); } catch { return []; } };
@@ -84,6 +93,7 @@ export function setupGroup(h: GroupHost) {
     if (ev && ev.code !== full.code) leave(false);
     ev = full;
     evRoute = routeFromEvent(full);
+    evWk = workoutOf(full);
     host = !!opt.host; ready = false; started = false; finished = false; catchUp = 0; prevDt = Infinity;
     startAt = isOpenGroup(full) ? opt.startAt ?? null : Date.parse(full.start_at);
     localStorage.setItem(MINE, JSON.stringify([full.code, ...mine().filter((c) => c !== full.code)].slice(0, 20)));
@@ -94,7 +104,7 @@ export function setupGroup(h: GroupHost) {
   }
   function leave(refresh = true) {
     mp.leave();
-    ev = null; evRoute = null; startAt = null; started = false; finished = false;
+    ev = null; evRoute = null; evWk = null; startAt = null; started = false; finished = false;
     remember();
     show('ev-banner', false); show('countdown', false);
     if (refresh) { render(); void renderList(); }
@@ -121,6 +131,9 @@ export function setupGroup(h: GroupHost) {
     hg.innerHTML = `<span><b>${esc(ev.title)}</b>${startAt === null ? 'Groupe ouvert' : startAt > now ? `Départ ${rel(startAt)}` : 'Le groupe roule'} · ${others.length + 1} dans le groupe</span>`;
     $('lob-title').textContent = ev.title;
     $('lob-route').textContent = `${ev.route_name} · ${(evRoute.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${evRoute.climbM} m de montée${ev.kind === 'course' ? ' · course' : ''}`;
+    if (evWk) $('lob-route').textContent = `${evWk.name} · ${h.fmtTime(totalDuration(evWk))} · sur ${ev.route_name}`;
+    show('lob-wk-txt', !!evWk);
+    if (evWk) $('lob-wk-txt').textContent = `Mêmes blocs au même moment pour tout le monde, à tes watts : ta FTP est réglée sur ${h.ftp()} W.`;
     $('lob-code').textContent = ev.code;
     show('lob-cal', !isOpenGroup(ev));
     const net = $('lob-net');
@@ -147,7 +160,7 @@ export function setupGroup(h: GroupHost) {
     $('lob-ready').textContent = ready ? 'Prêt' : 'Je suis prêt';
     $('lob-ready').classList.toggle('on', ready);
     document.querySelector('.lob-bar')!.classList.toggle('one', !(canGo && !late && !started));
-    $('lob-wait').textContent = started ? '' : late ? (ev.kind === 'sortie' ? 'Tu arriveras directement à côté du groupe.' : 'La course est partie : ton chrono tourne depuis le départ.')
+    $('lob-wait').textContent = started ? '' : late ? (evWk ? 'Tu prendras la séance là où en est le groupe.' : ev.kind === 'sortie' ? 'Tu arriveras directement à côté du groupe.' : 'La course est partie : ton chrono tourne depuis le départ.')
       : startAt !== null ? 'Reste sur cette page : le départ est automatique.'
       : canGo ? (others.length ? '' : 'Envoie le lien, tes amis apparaîtront ici.') : 'L’organisateur donne le départ.';
     renderCount();
@@ -161,7 +174,7 @@ export function setupGroup(h: GroupHost) {
   }
   function drawLobby() {
     if (!ev || !evRoute || h.page() !== 'group') return;
-    drawElevation($<HTMLCanvasElement>('lob-prof'), evRoute);
+    if (evWk) h.drawWorkout($<HTMLCanvasElement>('lob-prof'), evWk); else drawElevation($<HTMLCanvasElement>('lob-prof'), evRoute);
     drawQr($<HTMLCanvasElement>('lob-qr'), url(ev));
   }
   $('lob-ready').onclick = () => { ready = !ready; announce(); render(); };
@@ -201,10 +214,11 @@ export function setupGroup(h: GroupHost) {
     if (!ev || !evRoute || started) return;
     started = true;
     power = { sum: 0, n: 0 };
+    wkDone = !!evWk && startAt !== null && !stepAt(evWk, (Date.now() - startAt) / 1000);
     mp.racing = true;
     if (h.route() !== evRoute) await h.useRoute(evRoute);
     catchUp = late && ev.kind === 'sortie' ? Date.now() : 0;
-    h.launch(0);
+    h.launch(0, evWk && startAt !== null ? { w: evWk, startAt } : undefined);
     if (!h.trainer()) toast('Connecte ton home trainer pour avancer : bouton Options, puis Appareils.');
     render();
   }
@@ -253,6 +267,7 @@ export function setupGroup(h: GroupHost) {
       if (h.running()) { power.sum += h.power() / 4; power.n += 0.25; }
       const t = Math.max(0, Math.round(-dt));
       banner.textContent = ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
+      if (evWk && !wkDone && t >= totalDuration(evWk)) { wkDone = true; toast('Séance terminée, bravo ! Tu peux continuer à rouler avec le groupe.', true); }
       if (h.distance() >= evRoute.lengthM - 1) {
         finished = true;
         const e = ev;
@@ -333,7 +348,7 @@ export function setupGroup(h: GroupHost) {
   };
 
   // ---- Créer : maintenant ou plus tard ----
-  let nowMode = true, kind: 'sortie' | 'course' = 'sortie', whenId = '30';
+  let nowMode = true, kind: 'sortie' | 'course' | 'seance' = 'sortie', whenId = '30';
   const date = inputOf('inv-date'), time = inputOf('inv-time');
   const at = (days: number, hh: number, mm: number) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(hh, mm, 0, 0); return x; };
   const evening = () => (new Date().getHours() >= 18 ? 1 : 0);
@@ -355,13 +370,27 @@ export function setupGroup(h: GroupHost) {
   document.querySelectorAll<HTMLButtonElement>('#inv-kind button').forEach((b) => (b.onclick = () => {
     kind = b.dataset.k as typeof kind;
     document.querySelectorAll('#inv-kind button').forEach((x) => x.classList.toggle('on', x === b));
+    show('inv-wk-box', kind === 'seance');
+    renderWk();
   }));
+  const wkSel = $<HTMLSelectElement>('inv-wk');
+  const chosenWk = () => h.workouts().find((w) => w.id === wkSel.value);
+  function renderWk() {
+    const w = chosenWk();
+    if (kind !== 'seance' || !w) return;
+    requestAnimationFrame(() => h.drawWorkout($<HTMLCanvasElement>('inv-wk-c'), w));
+    $('inv-wk-txt').textContent = `${h.fmtTime(totalDuration(w))}. Le parcours est répété s’il est plus court que la séance.`;
+  }
+  wkSel.onchange = renderWk;
   function openCreate(now: boolean) {
     if (!mp.available) { toast('Le serveur multijoueur n’est pas configuré.'); return; }
     nowMode = now;
     const r = h.route();
     $('inv-route').innerHTML = (r ? `<option value="__current">${esc(r.name)} (${(r.lengthM / 1000).toFixed(1).replace(".", ",")} km), déjà choisi</option>` : '')
       + LIBRARY.map((x) => `<option value="${x.id}">${esc(x.name)}${x.virtual ? ' (imaginaire)' : ''} · ${knownKm(x) ?? approxKm(x)} km</option>`).join('');
+    wkSel.innerHTML = h.workouts().map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+    wkSel.value = h.workout();
+    if (!wkSel.value) wkSel.selectedIndex = 0;
     const t = at(1, 18, 30);
     date.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
     time.value = '18:30';
@@ -369,6 +398,7 @@ export function setupGroup(h: GroupHost) {
     show('inv-when-box', !now);
     renderWhen();
     show('inv-sheet', true);
+    renderWk();
   }
   $('grp-now').onclick = $('rt-group').onclick = () => openCreate(true);
   $('grp-plan').onclick = () => openCreate(false);
@@ -384,11 +414,13 @@ export function setupGroup(h: GroupHost) {
     try {
       const v = $<HTMLSelectElement>('inv-route').value;
       if (v !== '__current') await h.loadLibrary(v);
-      const r = h.route();
+      const wk = kind === 'seance' ? chosenWk() : undefined;
+      const base = h.route();
+      const r = base && wk ? stretchRoute(base, roadFor(wk)) : base;
       if (!r) throw new Error('parcours introuvable');
       btn.textContent = 'Création du groupe…';
-      const title = inputOf('inv-title').value.trim() || `${kind === 'course' ? 'Course' : 'Sortie'} de ${name()}`;
-      const e = await createEvent(title, kind, start, r, name());
+      const title = inputOf('inv-title').value.trim() || (wk ? `${wk.name} avec ${name()}` : `${kind === 'course' ? 'Course' : 'Sortie'} de ${name()}`);
+      const e = await createEvent(title, kind === 'course' ? 'course' : 'sortie', start, r, name(), wk);
       inputOf('inv-title').value = '';
       await enter(e, { host: true });
       show('inv-sheet', false);
@@ -410,13 +442,14 @@ export function setupGroup(h: GroupHost) {
     const r = routeFromEvent(e);
     $('gst-kind').textContent = `${e.created_by} t’invite`;
     $('gst-title').textContent = e.title;
-    $('gst-info').textContent = `${e.route_name} · ${(r.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${isOpenGroup(e) ? 'départ dès que vous êtes prêts' : when(Date.parse(e.start_at))}`;
+    const gw = workoutOf(e);
+    $('gst-info').textContent = `${gw ? `${gw.name}, ${h.fmtTime(totalDuration(gw))}` : `${e.route_name} · ${(r.lengthM / 1000).toFixed(1).replace('.', ',')} km`} · ${isOpenGroup(e) ? 'départ dès que vous êtes prêts' : when(Date.parse(e.start_at))}`;
     inputOf('gst-name').value = localStorage.getItem(NAME) ?? '';
     inputOf('gst-weight').value = String(h.weight());
     show('gst-weight-row', !localStorage.getItem('onboarded'));
     show('gst-bt', !('bluetooth' in navigator));
     show('guest-sheet', true);
-    requestAnimationFrame(() => drawElevation($<HTMLCanvasElement>('gst-prof'), r));
+    requestAnimationFrame(() => (gw ? h.drawWorkout($<HTMLCanvasElement>('gst-prof'), gw) : drawElevation($<HTMLCanvasElement>('gst-prof'), r)));
     $('gst-no').onclick = () => show('guest-sheet', false);
     $('gst-go').onclick = async () => {
       const n = inputOf('gst-name').value.trim();
@@ -454,6 +487,8 @@ export function setupGroup(h: GroupHost) {
     /** la page Ensemble devient visible */
     onShow() { render(); requestAnimationFrame(drawLobby); if (!ev) void renderList(); },
     redraw: drawLobby,
+    /** je roule avec un groupe qui ne fait pas la course */
+    get friendly() { return started && ev?.kind === 'sortie'; },
     get live() { return started && !!ev; },
     /** « rester groupés » actif pour cette sortie ? */
     get together() { return started && !finished && ev?.kind === 'sortie' && tog.checked; },
