@@ -42,6 +42,18 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - Le plan suit une périodisation à la Friel : Fondamentale 1-3, Spécifique 1-2, Pré-compétition, Affûtage, semaine de course,
   avec une semaine allégée toutes les 4 semaines ; les blocs « allure course » sont calés sur la puissance visée
 
+## Rouler ensemble
+- « Rouler maintenant » crée un groupe : lien, QR code ou code à 6 caractères à envoyer, salon d'attente, départ donné par l'organisateur
+- « Prévoir une sortie » fixe un jour et une heure : le départ est automatique
+- Un invité ouvre le lien, donne son prénom et rejoint ; un retardataire arrive à hauteur du groupe
+- « Rester groupés » rapproche les cyclistes à l'écran sans toucher à la puissance ni à la résistance
+- En cas de coupure réseau, la sortie continue et la connexion se rétablit seule
+
+## Sur la télé
+- Ouvre `https://bixy57.github.io/V-lo-home/tv` dans le navigateur de la télé, ou d'un ordinateur branché en HDMI
+- Dans l'appli, touche l'icône télé et tape le code affiché (ou vise le QR code)
+- La télé dessine le parcours et les compteurs ; le téléphone garde le Bluetooth et peut couper sa 3D
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.

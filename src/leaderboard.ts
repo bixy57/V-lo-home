@@ -1,9 +1,6 @@
 // Classements de segments partagés (table Supabase segment_efforts, lecture et ajout publics).
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config';
-
-let client: SupabaseClient | undefined;
-const db = () => (client ??= createClient(SUPABASE_URL, SUPABASE_KEY));
+import { SUPABASE_URL } from './config';
+import { realtime as db } from './multiplayer';
 
 /** Identifiant anonyme et stable de ce téléphone. */
 export function riderId() {

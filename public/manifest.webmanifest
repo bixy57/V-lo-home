@@ -3,14 +3,15 @@
   "short_name": "Vélo Maison",
   "start_url": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#101418",
-  "theme_color": "#101418",
+  "orientation": "any",
+  "background_color": "#15181b",
+  "theme_color": "#15181b",
   "icons": [
     {
-      "src": "icon.svg",
+      "src": "icon-app.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ],
   "share_target": {

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Route } from './route';
 import type { Kit } from './avatar';
+import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBale, fence, cow, wind } from './flora';
 import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
 
 interface Sample { x: number; y: number; z: number; d: number; dirX: number; dirZ: number }
@@ -67,22 +68,36 @@ function roadTexture() {
 }
 function grassTexture() {
   return canvasTex(256, 256, (ctx) => {
-    ctx.fillStyle = '#7a9a52'; ctx.fillRect(0, 0, 256, 256);
-    speckle(ctx, 256, 256, 14000, ['#6b8c45', '#86a65c', '#5f7f3e', '#93b066', '#718f4a'], [1, 3]);
-    speckle(ctx, 256, 256, 60, ['#d9d27a', '#e9e3a8', '#c9a3d6'], [1.5, 2.5]);
+    ctx.fillStyle = '#7d9650'; ctx.fillRect(0, 0, 256, 256);
+    // larges nuances, répétables sur les bords, puis brins
+    for (let i = 0; i < 70; i++) {
+      const x = Math.random() * 256, y = Math.random() * 256, r = 14 + Math.random() * 34, c = i % 2 ? '150,172,96' : '92,118,60';
+      for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, `rgba(${c},.34)`); g.addColorStop(1, `rgba(${c},0)`);
+        ctx.fillStyle = g; ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+    for (let i = 0; i < 9000; i++) { ctx.fillStyle = ['rgba(92,116,58,.5)', 'rgba(160,180,106,.45)', 'rgba(118,143,76,.6)', 'rgba(178,184,122,.35)'][i % 4]; ctx.fillRect(Math.random() * 256, Math.random() * 256, 1, 2 + Math.random() * 4); }
   });
 }
+/** Cumulus : base plate et grisée, sommets clairs. */
 function cloudTexture() {
-  return canvasTex(256, 128, (ctx) => {
-    for (let i = 0; i < 14; i++) {
-      const x = 40 + Math.random() * 176, y = 50 + Math.random() * 40, r = 18 + Math.random() * 30;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 128);
+  return canvasTex(512, 256, (ctx) => {
+    const puffs = Array.from({ length: 46 }, () => { const u = Math.random() * 2 - 1, top = (1 - u * u) * 120; return { x: 256 + u * 175, y: 178 - Math.random() * top, r: 22 + Math.random() * 30 * (1.2 - Math.abs(u)) }; }).sort((p, q) => q.y - p.y);
+    for (const [dy, k, c] of [[7, 1, '176,190,206'], [0, 0.92, '236,241,246'], [-5, 0.62, '255,255,255']] as const) for (const p of puffs) {
+      const y = Math.min(178, p.y) + dy, r = p.r * k, g = ctx.createRadialGradient(p.x, y, r * 0.25, p.x, y, r);
+      g.addColorStop(0, `rgba(${c},.62)`); g.addColorStop(1, `rgba(${c},0)`);
+      ctx.fillStyle = g; ctx.fillRect(p.x - r, y - r, r * 2, r * 2);
     }
+    // base plate, fondue
+    ctx.globalCompositeOperation = 'destination-out';
+    const g = ctx.createLinearGradient(0, 176, 0, 214); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = g; ctx.fillRect(0, 176, 512, 80);
   }, false);
 }
 
+const NEAR_TUFTS = 110;
 const NEAR_SEGS = 22; // 220 m de détails autour du cycliste
 
 /** Deux plans croisés (touffe vue de tous les côtés). */
@@ -90,18 +105,6 @@ function crossQuads(w: number, h: number) {
   const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
   const b = a.clone().rotateY(Math.PI / 2);
   return mergeGeometries([a, b]);
-}
-function tuftTexture() {
-  const t = canvasTex(256, 192, (ctx) => {
-    for (let i = 0; i < 90; i++) {
-      const x = 20 + Math.random() * 216, h = 50 + Math.random() * 136, lean = (Math.random() - 0.5) * 60;
-      ctx.strokeStyle = ['#5c7f35', '#6f9640', '#4c6d2b', '#87a94f', '#9bb85e', '#b7c27a'][i % 6];
-      ctx.lineWidth = 2 + Math.random() * 2.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(x, 192); ctx.quadraticCurveTo(x + lean * 0.2, 192 - h * 0.6, x + lean, 192 - h); ctx.stroke();
-    }
-  }, false);
-  return t;
 }
 function flowerTexture() {
   return canvasTex(64, 48, (ctx) => {
@@ -126,7 +129,9 @@ function skyDome() {
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sun; varying vec3 vDir;
       void main(){ float h = vDir.y; vec3 c = mix(bottom, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h));
         float s = max(dot(vDir, sun), 0.0); c += vec3(1.0,0.92,0.75) * (pow(s, 600.0) * 1.5 + pow(s, 12.0) * 0.18);
-        gl_FragColor = vec4(c, 1.0); }`,
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
   });
   skyMat = mat;
   const m = new THREE.Mesh(geo, mat);
@@ -148,55 +153,6 @@ function colorize(parts: THREE.BufferGeometry[], colors: string[]) {
   });
   return mergeGeometries(flat)!;
 }
-/** Boule de feuillage irrégulière (sommets bruités), pour des houppiers moins « jeu vidéo ». */
-function blob(r: number, seed: number, squash = 0.85) {
-  const g = new THREE.IcosahedronGeometry(r, 1);
-  const p = g.getAttribute('position') as THREE.BufferAttribute, v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const n = Math.sin(v.x * 2.1 + seed) * Math.sin(v.y * 2.7 - seed * 1.3) * Math.sin(v.z * 2.3 + seed * 0.7);
-    v.multiplyScalar(1 + n * 0.22 + (rand(seed * 31 + i) - 0.5) * 0.12);
-    v.y *= squash;
-    p.setXYZ(i, v.x, v.y, v.z);
-  }
-  g.computeVertexNormals();
-  return g;
-}
-/** Teinte avec un dégradé vertical (le bas du feuillage est plus sombre : occlusion simulée). */
-function shadeByHeight(g: THREE.BufferGeometry, dark = 0.62) {
-  const p = g.getAttribute('position'), c = g.getAttribute('color');
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < p.count; i++) { lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); }
-  for (let i = 0; i < p.count; i++) {
-    const k = dark + (1 - dark) * ((p.getY(i) - lo) / (hi - lo || 1)) ** 0.8;
-    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
-  }
-  return g;
-}
-/** Sapin : tronc et cinq étages de branches tombantes, irréguliers. */
-function coniferGeo() {
-  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.12, 0.24, 2, 7).translate(0, 1, 0)];
-  const tiers = [[2.5, 2.6, 2.2], [2.15, 2.4, 3.4], [1.8, 2.2, 4.5], [1.4, 2.0, 5.5], [0.95, 1.8, 6.5], [0.5, 1.4, 7.4]];
-  tiers.forEach(([r, h, y], t) => {
-    const c = new THREE.ConeGeometry(r, h, 11, 2, true);
-    const p = c.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), z = p.getZ(i), yy = p.getY(i);
-      const a = Math.atan2(z, x), jag = 1 + 0.16 * Math.sin(a * 5 + t * 1.7) + 0.08 * Math.sin(a * 11 + t);
-      p.setXYZ(i, x * jag, yy - (yy < 0 ? 0.25 * Math.sin(a * 7 + t) ** 2 : 0), z * jag);
-    }
-    c.computeVertexNormals();
-    parts.push(c.translate(0, y, 0));
-  });
-  return shadeByHeight(colorize(parts, ['#4a3423', '#244d2d', '#285532', '#2c5c36', '#2f633a', '#336a3d', '#37703f']), 0.55);
-}
-function broadleafGeo() {
-  const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.16, 0.3, 3, 7).translate(0, 1.5, 0),
-    new THREE.CylinderGeometry(0.07, 0.12, 1.6, 5).rotateZ(0.7).translate(0.55, 3.1, 0), new THREE.CylinderGeometry(0.07, 0.12, 1.5, 5).rotateZ(-0.6).translate(-0.5, 3.1, 0.1)];
-  [[0, 4.1, 0, 2.0], [1.3, 3.7, 0.4, 1.45], [-1.2, 3.8, -0.3, 1.55], [0.2, 5.3, -0.2, 1.45], [-0.4, 4.0, 1.2, 1.35], [0.5, 4.2, -1.2, 1.3], [-0.8, 5.0, 0.6, 1.1]].forEach(([x, y, z, r], k) =>
-    parts.push(blob(r, k * 3.7 + 1).translate(x, y, z)));
-  return shadeByHeight(colorize(parts, ['#5e452c', '#5e452c', '#5e452c', '#4f7f34', '#5a8c3b', '#4b7a31', '#62953f', '#55873a', '#4d7c33', '#5c903d']), 0.5);
-}
 function houseGeo(wall: string, roof: string) {
   const walls = new THREE.BoxGeometry(8, 5, 11).translate(0, 2.5, 0);
   const shape = new THREE.Shape([new THREE.Vector2(-4.6, 0), new THREE.Vector2(4.6, 0), new THREE.Vector2(0, 3.4)]);
@@ -214,14 +170,14 @@ export interface Marker { d: number; kind: 'finish' | 'sprint' | 'climb'; label:
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
 export type Weather = 'clear' | 'cloudy' | 'rain' | 'fog';
 const AMBIENCE: Record<TimeOfDay, { top: string; mid: string; bottom: string; cloud: string; sun: [number, number, number]; sunColor: string; sunI: number; hemiColor: string; hemi: number; fog: number; exposure: number }> = {
-  morning: { top: '#5a86c4', mid: '#f0c6a4', bottom: '#f6dcc2', cloud: '#ffe6d2', sun: [40, 14, 30], sunColor: '#ffd2a0', sunI: 2.0, hemiColor: '#ffe7d0', hemi: 1.2, fog: 1.3, exposure: 1.1 },
-  day: { top: '#3f82cc', mid: '#93c3ea', bottom: '#d9e8f1', cloud: '#ffffff', sun: [-30, 45, 20], sunColor: '#fff1d6', sunI: 2.6, hemiColor: '#e2f1ff', hemi: 1.45, fog: 1, exposure: 1.15 },
-  evening: { top: '#34508a', mid: '#d6a585', bottom: '#ead2bb', cloud: '#ffd2b0', sun: [-45, 11, -35], sunColor: '#ffc08a', sunI: 2.1, hemiColor: '#ffe6d0', hemi: 1.15, fog: 1.1, exposure: 1.12 },
+  morning: { top: '#6f9fd0', mid: '#c9d6dc', bottom: '#f6e2cb', cloud: '#ffe6d2', sun: [40, 14, 30], sunColor: '#ffdcb4', sunI: 2.4, hemiColor: '#ffeedd', hemi: 1.6, fog: 1.3, exposure: 1.1 },
+  day: { top: '#3d7fc4', mid: '#8fbfe6', bottom: '#dfeaf0', cloud: '#ffffff', sun: [-30, 45, 20], sunColor: '#fff1d6', sunI: 2.6, hemiColor: '#e2f1ff', hemi: 1.45, fog: 1, exposure: 1.15 },
+  evening: { top: '#4f74ab', mid: '#c4b1b8', bottom: '#f3cfa8', cloud: '#ffdcc0', sun: [-45, 11, -35], sunColor: '#ffc08a', sunI: 2.4, hemiColor: '#ffe9d8', hemi: 1.4, fog: 1.1, exposure: 1.12 },
   night: { top: '#04081a', mid: '#0d1830', bottom: '#1b2640', cloud: '#56607a', sun: [20, 40, -30], sunColor: '#b8c8ff', sunI: 0.55, hemiColor: '#8fa8d8', hemi: 0.42, fog: 1.4, exposure: 0.95 },
 };
 const WEATHER: Record<Weather, { grey: number; sun: number; hemi: number; fog: number }> = {
   clear: { grey: 0, sun: 1, hemi: 1, fog: 1 },
-  cloudy: { grey: 0.45, sun: 0.45, hemi: 1.1, fog: 1.4 },
+  cloudy: { grey: 0.45, sun: 0.55, hemi: 1.3, fog: 1.4 },
   rain: { grey: 0.7, sun: 0.3, hemi: 0.95, fog: 2.4 },
   fog: { grey: 0.55, sun: 0.4, hemi: 1.1, fog: 5.5 },
 };
@@ -239,21 +195,25 @@ export function realTimeOfDay(d = new Date()): TimeOfDay {
 export class World3D {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(62, 1, 0.1, 6000);
+  private camera = new THREE.PerspectiveCamera(62, 1, 0.1, 12000);
   private samples: Sample[] = [];
   me?: Rider3D;
   private others = new Map<string, Other>();
   /** nombre de cyclistes qui projettent une ombre (les plus proches) */
   shadowRiders = 6;
+  /** définition minimale quand l'appareil est lent */
+  minPr = 0.75;
   drawCalls = 0;
   /** temps de calcul moyen d'une image (ms, côté processeur) */
   cpuMs = 0;
   renderMs = 0;
   private worldGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
+  private dome: THREE.Mesh;
   private sky!: THREE.ShaderMaterial;
   private hemi!: THREE.HemisphereLight;
   private cloudMat?: THREE.SpriteMaterial;
+  private ridges: { mat: THREE.MeshBasicMaterial; base: THREE.Color; k: number }[] = [];
   private rain?: THREE.LineSegments;
   private sunDir = new THREE.Vector3(-30, 45, 20);
   ambience: { time: TimeOfDay; weather: Weather } = { time: 'day', weather: 'clear' };
@@ -266,6 +226,9 @@ export class World3D {
   shownD = 0;
   private pr = 1;
   private perf = { t: 0, n: 0 };
+  /** décor découpé par carrés : seuls les proches sont dessinés */
+  private tiles: { m: THREE.InstancedMesh; x: number; z: number; far: number }[] = [];
+  private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
   private nearKey = NaN;
   d = 0;
@@ -285,7 +248,7 @@ export class World3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(HORIZON);
     this.scene.fog = new THREE.FogExp2(HORIZON, 0.00105); // perspective aérienne : le lointain bleuit
-    this.scene.add(skyDome());
+    this.scene.add((this.dome = skyDome()));
     this.sky = skyMat;
     this.hemi = new THREE.HemisphereLight('#e2f1ff', '#6b7a45', 1.45);
     this.scene.add(this.hemi);
@@ -342,6 +305,12 @@ export class World3D {
     // ---- Terrain (profils en travers) ----
     const offsets = [-420, -260, -150, -90, -50, -28, -16, -9, -5.5, -ROAD_W / 2 - 0.9, -ROAD_W / 2 - 0.1, ROAD_W / 2 + 0.1, ROAD_W / 2 + 0.9, 5.5, 9, 16, 28, 50, 90, 150, 260, 420];
     const cols = offsets.length;
+    /** Hauteur du sol tel qu'il est dessiné (entre deux profils) : rien ne flotte ni ne s'enterre. */
+    const groundH = (d: number, o: number) => {
+      const j = Math.max(1, offsets.findIndex((x) => x >= o)), a = offsets[j - 1], b = offsets[j];
+      const t = Math.min(1, (o - a) / (b - a));
+      return terrainH(d, a) * (1 - t) + terrainH(d, b) * t;
+    };
     const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
     const grassA = new THREE.Color('#ffffff'), grassB = new THREE.Color('#c9d8b4'), gravel = new THREE.Color('#b7ad98');
     const wheat = new THREE.Color('#f6dc86'), plough = new THREE.Color('#c9a27a'), meadow = new THREE.Color('#e6f2c8');
@@ -370,13 +339,16 @@ export class World3D {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide }));
+    // dans les virages serrés le terrain se replie : ses normales restent vers le ciel
+    const gn = geo.getAttribute('normal');
+    for (let i = 0; i < gn.count; i++) if (gn.getY(i) < 0) gn.setXYZ(i, -gn.getX(i), -gn.getY(i), -gn.getZ(i));
+    const ground = new THREE.Mesh(geo, breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide })));
     ground.receiveShadow = true;
     this.worldGroup.add(ground);
 
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
     for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(160, 32), new THREE.MeshStandardMaterial({ color: '#7d9a58', roughness: 1 }));
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(160, 32), new THREE.MeshStandardMaterial({ color: '#7d9650', roughness: 1 }));
       disc.rotation.x = -Math.PI / 2; disc.position.set(e.x, e.y - 0.35, e.z); disc.receiveShadow = true;
       this.worldGroup.add(disc);
     }
@@ -401,7 +373,7 @@ export class World3D {
     this.worldGroup.add(road);
 
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-    const placeAt = (s: Sample, o: number, yOff = 0) => new THREE.Vector3(s.x - s.dirZ * o, s.y + terrainH(s.d, o) + yOff, s.z + s.dirX * o);
+    const placeAt = (s: Sample, o: number, yOff = 0) => new THREE.Vector3(s.x - s.dirZ * o, s.y + groundH(s.d, o) + yOff, s.z + s.dirX * o);
     // grille des points de route : rien (arbre, maison) ne doit tomber sur une autre portion de la route
     const CELL = 25, grid = new Map<string, Sample[]>();
     for (const s of S) { const k = `${Math.floor(s.x / CELL)},${Math.floor(s.z / CELL)}`; (grid.get(k) ?? grid.set(k, []).get(k)!).push(s); }
@@ -429,12 +401,45 @@ export class World3D {
     post.count = np;
     this.worldGroup.add(post);
 
+    // ---- Bornes kilométriques : chapeau jaune des départementales, avec le vrai kilomètre ----
+    const kms = Math.min(120, Math.floor((route.lengthM - 1) / 1000));
+    if (kms > 0) {
+      const shape = new THREE.Shape();
+      shape.moveTo(-0.3, 0); shape.lineTo(-0.3, 0.55); shape.absarc(0, 0.55, 0.3, Math.PI, 0, true); shape.lineTo(0.3, 0); shape.closePath();
+      const bodyG = new THREE.ExtrudeGeometry(shape, { depth: 0.26, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 1, curveSegments: 14 }).translate(0, 0, -0.13);
+      const stone = new THREE.MeshStandardMaterial({ color: '#f3f1ea', roughness: 0.85 });
+      const plate = new THREE.PlaneGeometry(0.6, 0.85).translate(0, 0.425, 0);
+      for (let km = 1; km <= kms; km++) {
+        const s = S[Math.min(S.length - 1, Math.round((km * 1000) / STEP))];
+        const at = placeAt(s, ROAD_W / 2 + 0.95);
+        if (!clear(at, ROAD_W / 2 + 0.4)) continue;
+        const tex = canvasTex(128, 182, (ctx) => {
+          ctx.beginPath(); ctx.moveTo(0, 182); ctx.lineTo(0, 64); ctx.arc(64, 64, 64, Math.PI, 0); ctx.lineTo(128, 182); ctx.closePath(); ctx.clip();
+          ctx.fillStyle = '#f7f5ef'; ctx.fillRect(0, 0, 128, 182);
+          ctx.fillStyle = '#ffc914'; ctx.fillRect(0, 0, 128, 62);
+          ctx.fillStyle = '#17191b'; ctx.textAlign = 'center';
+          ctx.font = "700 30px 'Barlow Condensed', sans-serif"; ctx.fillText('km', 64, 48);
+          ctx.font = "700 74px 'Barlow Condensed', sans-serif"; ctx.fillText(String(km), 64, 142);
+        }, false);
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(bodyG, stone); body.castShadow = true;
+        const face = new THREE.Mesh(plate, new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.5, roughness: 0.8 }));
+        face.position.z = 0.15;
+        g.add(body, face);
+        g.position.copy(at);
+        g.rotation.y = Math.atan2(-s.dirX, -s.dirZ) + 0.35; // tournée vers le cycliste qui arrive
+        g.scale.setScalar(1.25);
+        this.worldGroup.add(g);
+      }
+    }
+
     // ---- Arbres, bosquets et haies ----
-    const nTrees = Math.min(7000, Math.round(route.lengthM / 5));
-    const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
-    const conifers = new THREE.InstancedMesh(coniferGeo(), vegMat, nTrees);
-    const leafy = new THREE.InstancedMesh(broadleafGeo(), vegMat, nTrees);
-    let nc = 0, nl = 0;
+    const nTrees = Math.min(8000, Math.round(route.lengthM / 3.6));
+    const vegMat = (this.flora ??= floraMaterial());
+    // deux silhouettes par essence : une forêt n'est pas un tampon répété
+    const conifers = [3, 8].map((k) => new THREE.InstancedMesh(conifer(k), vegMat, nTrees));
+    const leafy = [5, 12].map((k) => new THREE.InstancedMesh(broadleaf(k, k === 5 ? 1 : 1.22), vegMat, nTrees));
+    const nc = [0, 0], nl = [0, 0];
     for (let k = 0; k < nTrees; k++) {
       const s = S[Math.floor(rand(k + 1) * S.length)];
       const grove = hill(s.d * 1.7, k % 2 ? 50 : -50) > 0.1;
@@ -446,25 +451,64 @@ export class World3D {
       if (!clear(at, ROAD_W / 2 + 3 * sc)) continue;
       q.setFromAxisAngle(up, rand(k + 13) * 6.28);
       m4.compose(at, q, new THREE.Vector3(sc, sc * (0.9 + rand(k + 17) * 0.3), sc));
-      tint.setHSL(0.27 + rand(k + 19) * 0.08, 0.3, 0.75 + rand(k + 29) * 0.25);
-      if (s.y > 120 || rand(k + 5) < 0.4) { conifers.setMatrixAt(nc, m4); conifers.setColorAt(nc++, tint); }
-      else { leafy.setMatrixAt(nl, m4); leafy.setColorAt(nl++, tint); }
+      const v = rand(k + 23) < 0.5 ? 0 : 1;
+      if (s.y > 120 || rand(k + 5) < 0.4) { conifers[v].setMatrixAt(nc[v], m4); conifers[v].setColorAt(nc[v]++, tint.setHSL(0.24 + rand(k + 19) * 0.1, 0.16, 0.56 + rand(k + 29) * 0.22)); }
+      else { leafy[v].setMatrixAt(nl[v], m4); leafy[v].setColorAt(nl[v]++, tint.setHSL(0.2 + rand(k + 19) * 0.13, 0.4, 0.56 + rand(k + 29) * 0.24)); }
     }
-    conifers.count = nc; leafy.count = nl;
-    this.worldGroup.add(conifers, leafy);
+    conifers.forEach((m, i) => (m.count = nc[i])); leafy.forEach((m, i) => (m.count = nl[i]));
+    this.worldGroup.add(...conifers, ...leafy);
+    const blobs = new THREE.InstancedMesh(new THREE.CircleGeometry(2.7, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1d2a14', transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }), nc[0] + nc[1] + nl[0] + nl[1]);
+    const tp = new THREE.Vector3(), ts = new THREE.Vector3(), tq = new THREE.Quaternion();
+    let nb = 0;
+    for (const mesh of [...conifers, ...leafy]) for (let k = 0; k < mesh.count; k++) {
+      mesh.getMatrixAt(k, m4); m4.decompose(tp, tq, ts);
+      tp.y += 0.22; tp.x += 0.7 * ts.x;
+      m4.compose(tp, q.identity(), ts); blobs.setMatrixAt(nb++, m4);
+    }
+    this.worldGroup.add(blobs);
     const nBush = Math.min(5000, Math.round(route.lengthM / 4));
-    const bush = new THREE.InstancedMesh(colorize([blob(0.9, 5, 0.6).scale(1.4, 1, 1)], ['#4f7a35']), vegMat, nBush);
+    const bush = new THREE.InstancedMesh(shrub(21), vegMat, nBush);
     for (let k = 0; k < nBush; k++) {
       const s = S[Math.floor(rand(k + 401) * S.length)];
       const o = (rand(k + 403) < 0.5 ? -1 : 1) * (5 + rand(k + 407) * 5);
       const sc = 0.6 + rand(k + 409) * 0.9;
-      const at = placeAt(s, o, 0.2);
+      const at = placeAt(s, o, -0.05);
       if (!clear(at, ROAD_W / 2 + 1.4 * sc)) { m4.makeScale(0, 0, 0); bush.setMatrixAt(k, m4); continue; }
       m4.compose(at, q.setFromAxisAngle(up, rand(k + 411) * 6), new THREE.Vector3(sc, sc, sc));
       bush.setMatrixAt(k, m4);
-      bush.setColorAt(k, tint.setHSL(0.25 + rand(k + 413) * 0.07, 0.3, 0.75 + rand(k + 417) * 0.3));
+      bush.setColorAt(k, tint.setHSL(0.22 + rand(k + 413) * 0.12, 0.38, 0.52 + rand(k + 417) * 0.24));
     }
     this.worldGroup.add(bush);
+
+    // ---- Prés : clôtures, meules, vaches ----
+    const farmMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const nF = Math.min(2400, Math.round(route.lengthM / 7)), fences = new THREE.InstancedMesh(fence(), farmMat, nF);
+    const nM = Math.min(500, Math.round(route.lengthM / 60)), bales = new THREE.InstancedMesh(hayBale(), farmMat, nM), cows = new THREE.InstancedMesh(cow(), farmMat, nM);
+    let kf = 0, kb = 0, kc = 0;
+    const one = new THREE.Vector3(1, 1, 1);
+    for (let run = 0; run * 170 < route.lengthM; run++) {
+      const kind = rand(run + 801), side = rand(run + 803) < 0.5 ? -1 : 1, from = run * 170 + rand(run + 805) * 40;
+      if (kind < 0.55) for (let d = from; d < from + 110 && kf < nF; d += 4) { // clôture le long du pré
+        const s = S[Math.floor(d / STEP)], b = S[Math.floor(d / STEP) + 1];
+        if (!b) break;
+        const t = (d - s.d) / STEP, o = side * 6.4;
+        const p = placeAt(s, o).lerp(placeAt(b, o), t);
+        if (!clear(p, ROAD_W / 2 + 1.5)) continue;
+        q.setFromAxisAngle(up, Math.atan2(b.x - s.x, b.z - s.z));
+        fences.setMatrixAt(kf++, m4.compose(p, q, one));
+      }
+      const herd = kind < 0.3 ? 'cow' : kind > 0.62 ? 'bale' : '';
+      for (let k = 0; herd && k < 4 + rand(run + 807) * 5; k++) {
+        const s = S[Math.min(S.length - 1, Math.floor((from + rand(run * 9 + k + 809) * 110) / STEP))];
+        const p = placeAt(s, side * (10 + rand(run * 9 + k + 811) * 26), -0.05);
+        if (!clear(p, ROAD_W / 2 + 4)) continue;
+        q.setFromAxisAngle(up, rand(run * 9 + k + 813) * 6.28);
+        m4.compose(p, q, one);
+        if (herd === 'cow' && kc < nM) cows.setMatrixAt(kc++, m4); else if (herd === 'bale' && kb < nM) bales.setMatrixAt(kb++, m4);
+      }
+    }
+    fences.count = kf; bales.count = kb; cows.count = kc;
+    this.worldGroup.add(fences, bales, cows);
 
     // ---- Villages : maisons groupées, crépis et toits variés ----
     const styles = [['#f1e8d8', '#a9472f'], ['#e9d9bf', '#8f3b2a'], ['#f4efe6', '#5b6066'], ['#e2cfb0', '#b8583a'], ['#d9dfe3', '#7a3a2a']];
@@ -491,19 +535,32 @@ export class World3D {
     }
     houseSets.forEach((h, i) => { h.count = counts[i]; this.worldGroup.add(h); });
 
+    this.tiles = [];
+    for (const m of [...conifers, ...leafy, ...houseSets]) this.split(m, 1700);
+    for (const m of [bush, blobs, fences, bales, cows]) this.split(m, 600);
+
     // ---- Montagnes à l'horizon et nuages ----
+    this.ridges = [];
     let cx = 0, cz = 0, rMax = 0;
     S.forEach((s) => { cx += s.x; cz += s.z; }); cx /= S.length; cz /= S.length;
     S.forEach((s) => { rMax = Math.max(rMax, Math.hypot(s.x - cx, s.z - cz)); });
-    const mounts = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7), new THREE.MeshLambertMaterial({ color: '#ffffff', fog: false, flatShading: true }), 48);
-    for (let k = 0; k < 48; k++) {
-      const a = (k / 48) * Math.PI * 2 + rand(k + 601) * 0.1, r = rMax + 1900 + rand(k + 603) * 500;
-      const h = 160 + rand(k + 607) * 320;
-      m4.compose(new THREE.Vector3(cx + Math.cos(a) * r, -40, cz + Math.sin(a) * r), q.identity(), new THREE.Vector3(h * 2.2 + 200, h, h * 2.2 + 200));
-      mounts.setMatrixAt(k, m4);
-      mounts.setColorAt(k, tint.setHSL(0.57, 0.18, 0.6 + rand(k + 609) * 0.12));
-    }
-    this.worldGroup.add(mounts);
+    // trois plans de crêtes arrondies, de plus en plus pâles : le relief des Vosges vu de loin
+    [[1300, 150, '#5f7a72'], [1900, 270, '#7f9aa0'], [2600, 400, '#a3b9c4']].forEach(([dist, height, color], k) => {
+      const N = 180, rp2: number[] = [], ri2: number[] = [], r = rMax + (dist as number);
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const f = 0.5 + 0.26 * Math.sin(a * 5 + k * 1.9) + 0.16 * Math.sin(a * 11 + k * 4.1) + 0.06 * Math.sin(a * 23 + k * 2.3);
+        const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+        rp2.push(x, -160, z, x, 20 + (height as number) * Math.max(0.12, f), z);
+        if (i) { const b = i * 2; ri2.push(b - 2, b - 1, b, b, b - 1, b + 1); }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(rp2, 3));
+      g.setIndex(ri2);
+      const mat = new THREE.MeshBasicMaterial({ color: color as string, fog: false, side: THREE.DoubleSide });
+      this.ridges.push({ mat, base: new THREE.Color(color as string), k });
+      this.worldGroup.add(new THREE.Mesh(g, mat));
+    });
     const cloudMat = (this.cloudMat = new THREE.SpriteMaterial({ map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.75 }));
     for (let k = 0; k < 26; k++) {
       const a = rand(k + 701) * Math.PI * 2, r = 600 + rand(k + 703) * (rMax + 1600);
@@ -517,12 +574,12 @@ export class World3D {
     // ---- Arches de départ et d'arrivée ----
     const archAt = (s: Sample, text: string) => {
       const arch = new THREE.Group();
-      const postM = new THREE.MeshStandardMaterial({ color: '#ff6a13', roughness: 0.5 });
+      const postM = new THREE.MeshStandardMaterial({ color: '#ffc914', roughness: 0.5 });
       for (const side of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 6.5, 12), postM); p.position.set(side * (ROAD_W / 2 + 0.8), 3.25, 0); arch.add(p); }
       const banner = canvasTex(512, 96, (ctx) => {
-        ctx.fillStyle = '#ff6a13'; ctx.fillRect(0, 0, 512, 96);
+        ctx.fillStyle = '#ffc914'; ctx.fillRect(0, 0, 512, 96);
         for (let x = 0; x < 512; x += 32) { ctx.fillStyle = (x / 32) % 2 ? '#111' : '#fff'; ctx.fillRect(x, 0, 32, 12); ctx.fillStyle = (x / 32) % 2 ? '#fff' : '#111'; ctx.fillRect(x, 84, 32, 12); }
-        ctx.fillStyle = '#fff'; ctx.font = '900 56px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 256, 50);
+        ctx.fillStyle = '#17191b'; ctx.font = "700 64px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 256, 50);
       }, false);
       const bm = new THREE.MeshStandardMaterial({ map: banner });
       const beam = new THREE.Mesh(new THREE.BoxGeometry(ROAD_W + 2.6, 1.3, 0.4), [postM, postM, postM, postM, bm, bm]);
@@ -535,8 +592,7 @@ export class World3D {
 
     // ---- Détails proches (touffes d'herbe, fleurs, cailloux) : recyclés autour du cycliste ----
     this.near?.forEach((m) => { this.scene.remove(m); m.geometry.dispose(); });
-    const grassMat = new THREE.MeshStandardMaterial({ map: tuftTexture(), alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, vertexColors: false });
-    const tuft = new THREE.InstancedMesh(crossQuads(0.7, 0.42), grassMat, NEAR_SEGS * 34);
+    const tuft = new THREE.InstancedMesh(grassTuft(), vegMat, NEAR_SEGS * NEAR_TUFTS);
     const flowerMat = new THREE.MeshStandardMaterial({ map: flowerTexture(), alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1 });
     const flowers = new THREE.InstancedMesh(crossQuads(0.45, 0.3), flowerMat, NEAR_SEGS * 6);
     const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: '#9a958a', roughness: 1, flatShading: true }), NEAR_SEGS * 4);
@@ -552,6 +608,27 @@ export class World3D {
     this.shownD = this.d;
   }
 
+  /** Découpe un décor répété en carrés de 500 m, masqués quand ils sont loin ou hors champ. */
+  private split(src: THREE.InstancedMesh, far: number) {
+    const CELL = 500, cells = new Map<string, number[]>(), m4 = new THREE.Matrix4(), c = new THREE.Color();
+    for (let i = 0; i < src.count; i++) {
+      src.getMatrixAt(i, m4);
+      if (m4.elements[0] === 0 && m4.elements[5] === 0) continue; // emplacement laissé vide
+      const k = `${Math.floor(m4.elements[12] / CELL)},${Math.floor(m4.elements[14] / CELL)}`;
+      (cells.get(k) ?? cells.set(k, []).get(k)!).push(i);
+    }
+    for (const [k, ids] of cells) {
+      const m = new THREE.InstancedMesh(src.geometry, src.material, ids.length);
+      ids.forEach((id, i) => { src.getMatrixAt(id, m4); m.setMatrixAt(i, m4); if (src.instanceColor) { src.getColorAt(id, c); m.setColorAt(i, c); } });
+      m.computeBoundingSphere();
+      const [x, z] = k.split(',').map((v) => (Number(v) + 0.5) * CELL);
+      this.tiles.push({ m, x, z, far: far + CELL * 0.7 });
+      this.worldGroup.add(m);
+    }
+    this.worldGroup.remove(src);
+    src.dispose();
+  }
+
   setKit(k: Kit) {
     this.kit = k;
     if (this.me) { this.scene.remove(this.me.group); this.me.dispose(); }
@@ -565,6 +642,8 @@ export class World3D {
     const seg0 = Math.floor((this.shownD - 30) / 10);
     if (seg0 === this.nearKey) return;
     this.nearKey = seg0;
+    const here = this.at(this.shownD);
+    for (const t of this.tiles) t.m.visible = Math.hypot(t.x - here.x, t.z - here.z) < t.far;
     const [tuft, flowers, stones] = this.near;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const tint = new THREE.Color();
@@ -585,9 +664,9 @@ export class World3D {
         mesh.setMatrixAt(i, m4);
         return n(k, salt + 6);
       };
-      for (let k = 0; k < 34; k++) {
-        const r = put(tuft, nt, k, 1, ROAD_W / 2 + 0.7, 16, 1);
-        tuft.setColorAt(nt++, tint.setHSL(0.2 + r * 0.08, 0.35 + r * 0.2, 0.62 + r * 0.25));
+      for (let k = 0; k < NEAR_TUFTS; k++) {
+        const r = put(tuft, nt, k, 1, ROAD_W / 2 + 0.7, 18, 0.85);
+        tuft.setColorAt(nt++, tint.setHSL(0.22 + r * 0.08, 0.34, 0.54 + r * 0.2));
       }
       for (let k = 0; k < 6; k++) put(flowers, nf++, k, 51, ROAD_W / 2 + 1.2, 12, 1);
       for (let k = 0; k < 4; k++) put(stones, ns++, k, 91, ROAD_W / 2 + 0.25, ROAD_W / 2 + 1.4, 1);
@@ -602,7 +681,7 @@ export class World3D {
     const fps = this.perf.n / this.perf.t;
     this.perf = { t: 0, n: 0 };
     const max = Math.min(2, devicePixelRatio);
-    const next = fps < 42 ? Math.max(0.75, this.pr - 0.25) : fps > 57 && this.pr < max ? Math.min(max, this.pr + 0.25) : this.pr;
+    const next = fps < 42 ? Math.max(this.minPr, this.pr - 0.25) : fps > 57 && this.pr < max ? Math.min(max, this.pr + 0.25) : this.pr;
     if (next !== this.pr) { this.pr = next; this.renderer.setPixelRatio(next); }
   }
 
@@ -626,11 +705,13 @@ export class World3D {
     return p;
   }
 
+  private run = 0;
   start() {
     if (this.running) return;
     this.running = true;
+    const run = ++this.run; // arrêt puis reprise dans la même image : une seule boucle survit
     const loop = (now: number) => {
-      if (!this.running) return;
+      if (!this.running || run !== this.run) return;
       const t0 = performance.now();
       this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.cpuMs += (performance.now() - t0 - this.cpuMs) * 0.2;
@@ -667,7 +748,7 @@ export class World3D {
         if (mk.kind === 'finish') { for (let x = 0; x < 1024; x += 32) for (let y = 0; y < 128; y += 32) { ctx.fillStyle = ((x + y) / 32) % 2 ? '#111' : '#f5f5f5'; ctx.fillRect(x, y, 32, 32); } ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(200, 22, 624, 84); }
         else if (mk.kind === 'climb') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1024, 128); ctx.fillStyle = '#e5484d'; for (let x = 20; x < 1024; x += 60) for (let y = 20; y < 128; y += 50) { ctx.beginPath(); ctx.arc(x + ((y / 50) % 2) * 30, y, 13, 0, 7); ctx.fill(); } ctx.fillStyle = 'rgba(160,20,30,.88)'; ctx.fillRect(200, 22, 624, 84); }
         else { ctx.fillStyle = '#1f9d57'; ctx.fillRect(0, 0, 1024, 128); ctx.fillStyle = '#16804a'; ctx.fillRect(200, 22, 624, 84); }
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 64px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff'; ctx.font = "700 72px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(mk.label.toUpperCase().slice(0, 22), 512, 66);
       }, false);
       const banner = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.4, 1.0, 0.18), [postMat, postMat, postMat, postMat, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 })]);
@@ -768,6 +849,9 @@ export class World3D {
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(horizon);
     fog.density = 0.00105 * P.fog * W.fog;
+    // les crêtes prennent la lumière du moment et se fondent dans l'horizon
+    const dim = time === 'night' ? 0.16 : time === 'day' ? 1 : 0.72;
+    for (const r of this.ridges) r.mat.color.copy(r.base).multiplyScalar(dim).lerp(horizon, Math.min(0.96, 0.12 + r.k * 0.17 + W.grey * 0.35 + (weather === 'fog' ? 0.5 : 0)));
     this.hemi.color.set(P.hemiColor);
     this.hemi.intensity = P.hemi * W.hemi;
     this.sun.color.set(P.sunColor);
@@ -801,6 +885,7 @@ export class World3D {
     if (Math.abs(this.d - this.shownD) > 30) this.shownD = this.d;
     else this.shownD += (this.d - this.shownD) * Math.min(1, dt * 1.5);
     const myLane = 1.2;
+    wind.value += dt;
     this.updateNear();
     this.adapt(dt);
     const p = this.place(this.me, this.shownD, myLane);
@@ -885,6 +970,7 @@ export class World3D {
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
+    this.dome.position.copy(camAbs); // sinon le ciel reste au départ et disparaît sur les longs parcours
     const tr = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
@@ -943,11 +1029,13 @@ export class RiderStage {
     this.me.group.position.x = -0.9;
   }
 
+  private run = 0;
   start() {
     if (this.running) return;
     this.running = true;
+    const run = ++this.run; // arrêt puis reprise dans la même image : une seule boucle survit
     const loop = (now: number) => {
-      if (!this.running) return;
+      if (!this.running || run !== this.run) return;
       this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.last = now;
       requestAnimationFrame(loop);

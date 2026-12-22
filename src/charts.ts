@@ -8,7 +8,7 @@ function setup(c: HTMLCanvasElement) {
   const w = (c.width = Math.max(1, c.clientWidth) * dpr), h = (c.height = Math.max(1, c.clientHeight) * dpr);
   const x = c.getContext('2d')!;
   x.clearRect(0, 0, w, h);
-  x.font = `${10 * dpr}px system-ui, sans-serif`;
+  x.font = `${12 * dpr}px Barlow, sans-serif`;
   return { x, w, h, dpr };
 }
 
@@ -27,11 +27,11 @@ export function drawPmc(c: HTMLCanvasElement, s: DayLoad[]) {
     x.fillRect(X(i) - 1 * dpr, Math.min(mid, mid - bh), Math.max(1, w / s.length - 1), Math.abs(bh));
   });
   // charge du jour (petits traits)
-  s.forEach((d, i) => { if (d.tss) { x.fillStyle = 'rgba(255,255,255,.25)'; const th = Math.min(H * 0.4, (d.tss / 300) * H * 0.4); x.fillRect(X(i) - dpr, H - th, 2 * dpr, th); } });
+  s.forEach((d, i) => { if (d.tss) { x.fillStyle = 'rgba(139,149,156,.45)'; const th = Math.min(H * 0.4, (d.tss / 300) * H * 0.4); x.fillRect(X(i) - dpr, H - th, 2 * dpr, th); } });
   const line = (k: 'ctl' | 'atl', col: string) => { x.beginPath(); s.forEach((d, i) => { const y = H - (d[k] / max) * H; i ? x.lineTo(X(i), y) : x.moveTo(X(i), y); }); x.strokeStyle = col; x.lineWidth = 2 * dpr; x.stroke(); };
-  line('atl', '#e6c229'); line('ctl', '#2bb3ff');
+  line('atl', '#e6c229'); line('ctl', '#4b9bff');
   // repères de mois
-  x.fillStyle = '#8b97a5';
+  x.fillStyle = '#8b959c';
   s.forEach((d, i) => { if (d.date.endsWith('-01')) { x.fillRect(X(i), 0, dpr, H); x.fillText(new Date(d.date).toLocaleDateString('fr-FR', { month: 'short' }), X(i) + 3 * dpr, h - 4 * dpr); } });
 }
 
@@ -41,12 +41,12 @@ export function drawCurve(c: HTMLCanvasElement, lines: { pts: CurvePoint[]; colo
   const { x, w, h, dpr } = setup(c);
   const pad = 16 * dpr, H = h - pad, L = 30 * dpr;
   const all = lines.flatMap((l) => l.pts.filter((p) => p.w > 0));
-  if (!all.length) { x.fillStyle = '#8b97a5'; x.fillText('Pas encore de données', L, H / 2); return; }
+  if (!all.length) { x.fillStyle = '#8b959c'; x.fillText('Pas encore de données', L, H / 2); return; }
   const max = Math.max(...all.map((p) => p.w)) * 1.08;
   const s0 = Math.log(5), s1 = Math.log(3600);
   const X = (s: number) => L + ((Math.log(s) - s0) / (s1 - s0)) * (w - L - 6 * dpr);
   const Y = (v: number) => H - (v / max) * (H - 6 * dpr);
-  x.fillStyle = '#8b97a5'; x.strokeStyle = 'rgba(255,255,255,.07)'; x.lineWidth = dpr;
+  x.fillStyle = '#8b959c'; x.strokeStyle = 'rgba(139,149,156,.25)'; x.lineWidth = dpr;
   for (const s of [5, 60, 300, 1200, 3600]) { x.beginPath(); x.moveTo(X(s), 0); x.lineTo(X(s), H); x.stroke(); x.fillText(durLabel(s), X(s) - 8 * dpr, h - 3 * dpr); }
   for (let v = 100; v < max; v += max > 700 ? 200 : 100) { x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w, Y(v)); x.stroke(); x.fillText(String(v), 2 * dpr, Y(v) + 3 * dpr); }
   for (const l of lines) {
@@ -66,11 +66,11 @@ export function drawBars(c: HTMLCanvasElement, vals: number[], labels: string[],
   const bw = w / vals.length;
   vals.forEach((v, i) => {
     const bh = (v / max) * H;
-    x.fillStyle = highlightLast && i === vals.length - 1 ? '#ff6a13' : 'rgba(43,179,255,.75)';
+    x.fillStyle = highlightLast && i === vals.length - 1 ? '#ffc914' : '#4b9bff';
     x.fillRect(i * bw + bw * 0.15, top + H - bh, bw * 0.7, bh);
     x.fillStyle = '#cfd6de';
-    if (v > 0) x.fillText(fmt(v), i * bw + bw * 0.15, top + H - bh - 3 * dpr);
-    x.fillStyle = '#8b97a5';
+    if (v > 0) x.fillText(fmt(v).replace('.', ','), i * bw + bw * 0.15, top + H - bh - 3 * dpr);
+    x.fillStyle = '#8b959c';
     x.fillText(labels[i], i * bw + bw * 0.15, h - 2 * dpr);
   });
 }

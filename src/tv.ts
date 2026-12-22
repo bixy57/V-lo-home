@@ -1,0 +1,113 @@
+// Page pour la télé : affiche un code, attend le téléphone, puis dessine la route et les compteurs reçus.
+import { SteadyChannel } from './multiplayer';
+import { TvSetup, TvTick, TV_ALPHABET, cleanCode, unpackRoute } from './tvlink';
+import { Route, virtualLoop } from './route';
+import { drawQr } from './group';
+import { drawElevation, esc } from './ui';
+import type { World3D, TimeOfDay, Weather } from './world3d';
+
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
+const clock = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(Math.floor(s % 60)).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+
+let code = cleanCode(localStorage.getItem('tvScreen') ?? '');
+if (code.length !== 5) {
+  code = Array.from(crypto.getRandomValues(new Uint8Array(5)), (n) => TV_ALPHABET[n % 32]).join('');
+  localStorage.setItem('tvScreen', code);
+}
+el('code').textContent = code;
+drawQr(el<HTMLCanvasElement>('qr'), `${location.origin}${location.pathname.replace(/tv(\.html)?$/, '')}?tv=${code}`);
+
+let setup: TvSetup | undefined;
+let route: Route | undefined;
+let world: World3D | undefined;
+let worldKey = '';
+let ftp = 200;
+let lastTick = 0;
+
+
+async function applySetup(s: TvSetup) {
+  setup = s;
+  ftp = s.ftp || 200;
+  route = unpackRoute(s);
+  try {
+    const m = await import('./world3d');
+    world ??= Object.assign(new m.World3D(el<HTMLCanvasElement>('world')), { minPr: 0.5 });
+    (window as unknown as { __world: World3D }).__world = world;
+    const key = route ? `${s.routeName}|${s.pts!.length}` : 'libre';
+    world.kit = s.kit;
+    if (key !== worldKey) { world.build(route ?? virtualLoop(), !route); worldKey = key; }
+    world.setKit(s.kit);
+    world.camMode = s.cam as World3D['camMode'];
+    world.setMarkers(route ? s.markers : []);
+    world.setAmbience((s.ambience.time === 'auto' ? m.realTimeOfDay() : s.ambience.time) as TimeOfDay, s.ambience.weather as Weather);
+    world.start();
+  } catch (e) {
+    console.warn('3D indisponible sur cette télé', e); // les compteurs restent affichés
+    world = undefined;
+  }
+}
+
+function drawProfile(d: number, others: TvTick['others']) {
+  const c = el<HTMLCanvasElement>('prof');
+  c.hidden = !route;
+  if (!route || !c.clientWidth) return;
+  drawElevation(c, route);
+  const x = c.getContext('2d')!, w = c.width, h = c.height, X = (m: number) => (Math.min(m, route!.lengthM) / route!.lengthM) * w;
+  x.fillStyle = 'rgba(18,21,24,.55)'; x.fillRect(X(d), 0, w, h);
+  for (const o of others) { x.fillStyle = o.kit?.base ?? '#7cc4ff'; x.fillRect(X(o.d) - h * 0.02, h * 0.3, h * 0.04, h); }
+  x.fillStyle = '#ffc914'; x.fillRect(X(d) - h * 0.035, 0, h * 0.07, h);
+}
+
+function applyTick(k: TvTick) {
+  lastTick = Date.now();
+  el('wait').hidden = true; el('hud').hidden = false;
+  if (world) {
+    world.d = k.d; world.speedMs = k.v / 3.6; world.cadence = k.run ? k.c ?? 0 : 0;
+    world.otherStates = k.others;
+  }
+  const pct = k.p === undefined ? -1 : (k.p / ftp) * 100;
+  const z = pct < 0 ? -1 : [55, 75, 90, 105, 120].findIndex((v) => pct < v);
+  const zi = pct >= 120 ? 5 : z;
+  el('zones').childNodes.forEach((n, i) => ((n as HTMLElement).className = i === zi ? 'on' : ''));
+  el('p').textContent = k.p === undefined ? '--' : String(k.p);
+  el('wkg').textContent = k.wkg === undefined ? '' : `${num(k.wkg)} W/kg`;
+  el('hr').textContent = String(k.hr ?? '--'); el('c').textContent = String(k.c ?? '--');
+  el('v').textContent = num(k.v); el('dist').textContent = num(k.dist / 1000, k.dist < 10000 ? 2 : 1); el('t').textContent = clock(k.t);
+  el('g').textContent = `${num(k.g)} %`; el('climb').textContent = String(k.climb);
+  el('line').textContent = k.line ?? ''; el('big').textContent = k.big ?? '';
+  const all = [...k.others.map((o) => ({ n: o.name, d: o.d, c: o.kit?.base ?? '#7cc4ff', me: false })), { n: setup?.name || 'Toi', d: k.d, c: setup?.kit.base ?? '#ffc914', me: true }].sort((a, b) => b.d - a.d);
+  el('race').hidden = all.length < 2;
+  if (all.length > 1) {
+    const i = all.findIndex((r) => r.me);
+    el('pos').innerHTML = k.pos ? `<b>${esc(k.pos)}</b>` : '';
+    el('list').innerHTML = all.slice(Math.max(0, Math.min(i - 3, all.length - 7)), Math.max(7, i + 4)).map((r) => {
+      const gap = Math.round(r.d - k.d);
+      return `<li class="${r.me ? 'me' : ''}"><i style="background:${esc(r.c)}"></i><span>${esc(r.n.split(' · ')[0])}</span><b>${r.me ? '' : Math.abs(gap) < 3 ? 'roue' : `${gap > 0 ? '+' : '−'}${Math.abs(gap)} m`}</b></li>`;
+    }).join('');
+  }
+  drawProfile(k.d, k.others);
+  el('cd').hidden = !k.cd; if (k.cd) el('cd').textContent = String(k.cd);
+  el('note').innerHTML = !k.run && k.t > 0 ? '<span>En pause</span>' : '';
+}
+
+const net: SteadyChannel = new SteadyChannel(`velo-tv:${code}`, 'tv', (ch) => {
+  ch.on('broadcast', { event: 'setup' }, ({ payload }) => { void applySetup(payload as TvSetup); net.send('tv', {}); });
+  ch.on('broadcast', { event: 'ping' }, () => net.send('tv', { hello: true }));
+  ch.on('broadcast', { event: 'tick' }, ({ payload }) => { if (setup) applyTick(payload as TvTick); else net.send('tv', { hello: true }); });
+}, () => net.send('tv', { hello: true }), (s) => { el('w-net').textContent = s === 'on' ? 'Prêt, en attente du téléphone' : s === 'lost' ? 'Pas de réseau, je réessaie…' : 'Connexion…'; });
+
+setInterval(() => { if (net.status === 'on') net.send('tv', {}); }, 8000);
+setInterval(() => {
+  if (!lastTick) return;
+  const age = Date.now() - lastTick;
+  if (age > 4000 && world) world.speedMs = 0;
+  if (age > 6000) el('note').innerHTML = '<span>Téléphone injoignable, je réessaie…</span>';
+  if (age > 60000) { lastTick = 0; setup = undefined; world?.stop(); el('hud').hidden = true; el('wait').hidden = false; }
+}, 1000);
+
+// écran allumé et plein écran dès qu'on touche une touche de la télécommande
+const awake = () => { void navigator.wakeLock?.request('screen').catch(() => {}); };
+awake();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') awake(); });
+for (const t of ['click', 'keydown']) addEventListener(t, () => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); });

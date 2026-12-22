@@ -48,7 +48,7 @@ export class Scenery {
   onSvGap?: (gap: boolean, keyProblem?: boolean) => void;
   private route?: Route;
   private others = new Map<string, L.CircleMarker>();
-  private otherDs: { id: string; name: string; d: number; speed?: number; kit?: Kit }[] = [];
+  private otherDs: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[] = [];
 
   private myD = 0;
   readonly overlay: RiderOverlay;
@@ -138,7 +138,17 @@ export class Scenery {
     return this.view;
   }
 
+  private visible = false;
+  private suspended = false;
+  /** Écran de roulage affiché ou non : inutile de dessiner la 3D derrière les menus. */
+  setVisible(on: boolean) { if (on !== this.visible) { this.visible = on; void this.applyView(); } }
+  /** La télé dessine à ma place : le téléphone économise sa batterie. */
+  setSuspended(on: boolean) { if (on !== this.suspended) { this.suspended = on; void this.applyView(); } }
+  get currentMarkers() { return this.markers; }
+  others3d = () => this.otherDs;
+
   private async applyView() {
+    if (!this.visible || this.suspended) { this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
     const v = this.effectiveView;
     this.svEl.classList.toggle('hidden', v !== 'streetview');
     this.worldEl.classList.toggle('hidden', v !== '3d');
@@ -184,14 +194,17 @@ export class Scenery {
       const target = this.routeMode && this.route ? this.route : (this.freeRoute ??= virtualLoop());
       if (!this.world) {
         const { World3D } = await import('./world3d');
-        this.world = new World3D(this.worldEl);
-        (window as unknown as { __world: unknown }).__world = this.world;
-        this.world.setKit(this.overlay.kit);
+        // deux appels rapprochés attendent le même chargement : un seul monde par écran
+        if (!this.world) {
+          this.world = new World3D(this.worldEl);
+          (window as unknown as { __world: unknown }).__world = this.world;
+          this.world.setKit(this.overlay.kit);
+        }
       }
       if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? [] : this.otherDs;
-      this.world.start();
+      if (this.visible && !this.suspended) this.world.start(); // la page a pu changer pendant le chargement
     }
   }
 
@@ -223,9 +236,9 @@ export class Scenery {
     }
     this.map.eachLayer((l) => { if (l instanceof L.Polyline || l instanceof L.CircleMarker) l.remove(); });
     this.others.clear();
-    const line = L.polyline(route.points.map((p) => [p.lat, p.lon] as [number, number]), { color: '#ff7a1a', weight: 4 }).addTo(this.map);
+    const line = L.polyline(route.points.map((p) => [p.lat, p.lon] as [number, number]), { color: '#ffc914', weight: 5 }).addTo(this.map);
     this.map.fitBounds(line.getBounds(), { padding: [10, 10] });
-    this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#2bb3ff', fillOpacity: 1 }).addTo(this.map);
+    this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#15181b', fillOpacity: 1 }).addTo(this.map);
     setTimeout(() => this.map?.invalidateSize(), 50);
 
     if (googleKey !== this.key) this.pano = undefined;
@@ -369,7 +382,7 @@ export class Scenery {
     ctx.moveTo(0, h);
     for (const p of route.points) ctx.lineTo(x(p.d), y(p.ele));
     ctx.lineTo(w, h);
-    ctx.fillStyle = '#2a3542';
+    ctx.fillStyle = 'rgba(244,242,236,.34)';
     ctx.fill();
     // partie déjà parcourue
     ctx.save();
@@ -380,7 +393,7 @@ export class Scenery {
     ctx.moveTo(0, h);
     for (const p of route.points) ctx.lineTo(x(p.d), y(p.ele));
     ctx.lineTo(w, h);
-    ctx.fillStyle = '#ff7a1a';
+    ctx.fillStyle = '#ffc914';
     ctx.fill();
     ctx.restore();
     // coureurs sur le profil : pastille à leur couleur de maillot
@@ -391,6 +404,6 @@ export class Scenery {
       ctx.lineWidth = dpr; ctx.strokeStyle = '#fff'; ctx.stroke();
     };
     for (const o of this.otherDs) dot(Math.min(route.lengthM, o.d), o.kit?.base ?? '#3ad07a', 3.5 * dpr);
-    dot(d, '#ff6a13', 5 * dpr);
+    dot(d, '#15181b', 5 * dpr);
   }
 }

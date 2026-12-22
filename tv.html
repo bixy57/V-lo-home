@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#15181b" />
+    <meta name="robots" content="noindex" />
+    <title>Vélo Maison, écran télé</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./src/tv.css" />
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+
+    <section id="wait">
+      <div class="w-left">
+        <p class="brand"><img src="./icon.svg" alt="" />Vélo Maison</p>
+        <h1 id="w-title">Relie ton téléphone</h1>
+        <p id="w-text">Dans l'appli, touche l'icône télé en haut de l'écran, puis tape ce code.</p>
+        <p id="code" aria-label="Code de la télé"></p>
+        <p id="w-net">Connexion…</p>
+      </div>
+      <div class="w-right"><canvas id="qr"></canvas><p>ou vise ce carré avec l'appareil photo</p></div>
+    </section>
+
+    <section id="hud" hidden>
+      <div id="main" class="plate">
+        <div id="zones"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="pw"><b id="p">--</b><span>watts<br /><em id="wkg"></em></span></div>
+        <div class="two"><div><b id="hr">--</b><span>bpm</span></div><div><b id="c">--</b><span>tr/min</span></div></div>
+      </div>
+      <div id="top" class="plate">
+        <div><b id="v">0</b><span>km/h</span></div><div><b id="dist">0,0</b><span>km</span></div><div><b id="t">0:00</b><span>temps</span></div><div><b id="g">0,0 %</b><span>pente</span></div><div><b id="climb">0</b><span>m de montée</span></div>
+      </div>
+      <div id="race" class="plate"><p id="pos"></p><ol id="list"></ol></div>
+      <div id="bottom" class="plate"><p><span id="line"></span><b id="big"></b></p><canvas id="prof"></canvas></div>
+      <p id="note"></p>
+    </section>
+    <div id="cd" hidden></div>
+    <script type="module" src="./src/tv.ts"></script>
+  </body>
+</html>
