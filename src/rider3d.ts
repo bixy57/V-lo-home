@@ -105,7 +105,9 @@ function placeLimb(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
 /** Cinématique inverse à deux segments : renvoie l'articulation du milieu. */
 function ik(a: THREE.Vector3, c: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3) {
   const ac = c.clone().sub(a);
-  const d = Math.min(ac.length(), l1 + l2 - 1e-4);
+  // jambe presque tendue : on freine l'extension au lieu de la bloquer d'un coup, sinon le genou claque
+  const full = l1 + l2, soft = full * 0.95, room = full * 0.045, len = ac.length();
+  const d = len <= soft ? len : soft + room * (1 - Math.exp(-(len - soft) / room));
   const dir = ac.normalize();
   const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
@@ -158,6 +160,7 @@ function wheel(): THREE.Group {
   const valve = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), M.metal);
   valve.position.set(0, WHEEL_R - 0.075, 0);
   const spin = new THREE.Group();
+  spokes.name = 'spokes'; valve.name = 'valve';
   spin.add(tire, rim, spokes, valve);
   // à vive allure l'œil ne distingue plus les rayons : voile de flou qui apparaît avec la vitesse
   const blur = new THREE.Mesh(new THREE.CircleGeometry(WHEEL_R - 0.06, 32), new THREE.MeshBasicMaterial({ color: '#9aa3ab', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
@@ -304,28 +307,45 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     group.add(label);
   }
 
-  let crankA = Math.random() * 6, stand = 0, aero = 0, t = 0, wheelA = 0;
-  const update = (dt: number, cadence: number, speedMs: number, gradePct: number) => {
+  let crankA = Math.random() * 6, stand = 0, wantStand = 0, aero = 0, t = 0, wheelA = 0;
+  // rayons propres à ce vélo : ils s'effacent avec la vitesse
+  const spokeMat = (M.spoke as THREE.Material).clone();
+  spokeMat.transparent = true;
+  const spinning = [rearW, frontW].map((w) => ({ spokes: w.getObjectByName('spokes')!, valve: w.getObjectByName('valve')! }));
+  for (const s of spinning) (s.spokes as THREE.LineSegments).material = spokeMat;
+  let coast = 0, cad = -1;
+  const update = (dt: number, target: number, speedMs: number, gradePct: number) => {
     t += dt;
+    // la cadence arrive une fois par seconde : on passe de l'une à l'autre en douceur
+    cad = cad < 0 ? target : cad + (target - cad) * Math.min(1, dt * 3);
+    if (Math.abs(cad - target) < 0.2) cad = target;
+    const cadence = cad;
+    // au-delà d'environ 14 km/h, des rayons nets semblent sauter ou tourner à l'envers à l'écran
+    const seen = Math.max(0, 1 - Math.max(0, speedMs - 2) / 2.2);
+    spokeMat.opacity = seen * 0.6;
+    for (const s of spinning) { s.spokes.visible = seen > 0.02; s.valve.visible = seen > 0.3; }
     crankA += (cadence / 60) * Math.PI * 2 * dt;
     wheelA += (speedMs / WHEEL_R) * dt;
     for (const w of [rearW, frontW]) {
       w.getObjectByName('spin')!.rotation.z = -wheelA;
-      ((w.getObjectByName('blur') as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(0.45, Math.max(0, (speedMs - 2) / 10) * 0.45);
+      ((w.getObjectByName('blur') as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(0.4, Math.max(0, (speedMs - 1.5) / 4) * 0.4);
     }
     crank.rotation.x = crankA;
     // danseuse dans les fortes pentes, à cadence modérée
-    const wantStand = gradePct > 7 && cadence > 30 && cadence < 80 ? 1 : 0;
+    // on se lève au-dessus de 7,5 % et on se rassoit sous 6 % : pas d'hésitation autour du seuil
+    if (gradePct > 7.5 && cadence > 30 && cadence < 80) wantStand = 1;
+    else if (gradePct < 6 || cadence < 25 || cadence > 86) wantStand = 0;
     stand += (wantStand - stand) * Math.min(1, dt * 2);
     const rock = Math.sin(crankA) * stand;
     body.rotation.z = rock * 0.13;
 
     // bassin : sur la selle, ou relevé et avancé en danseuse ; léger roulis au pédalage
     const sway = Math.sin(crankA) * 0.012 * (1 - stand);
-    const hip = v3(sway, 0.985 + stand * 0.07 + Math.abs(Math.cos(crankA)) * 0.006, -0.3 + stand * 0.2);
+    const hip = v3(sway, 0.985 + stand * 0.05 + Math.cos(crankA) ** 2 * 0.006, -0.3 + stand * 0.2);
     // relevé quand on flâne, couché sur le vélo quand on file
     aero += (Math.min(1, Math.max(0, (speedMs - 5) / 8)) - aero) * Math.min(1, dt * 1.2);
-    const lean = 0.92 + aero * 0.33 * (1 - stand) - stand * 0.2 + (cadence > 0 ? 0 : 0.1); // angle du dos (rad depuis la verticale)
+    coast += ((cadence > 5 ? 0 : 1) - coast) * Math.min(1, dt * 2.5);
+    const lean = 0.92 + aero * 0.33 * (1 - stand) - stand * 0.2 + coast * 0.1; // angle du dos (rad depuis la verticale)
     const backLen = 0.5;
     const breath = Math.sin(t * 2.2) * 0.004;
     const shoulder = hip.clone().add(v3(-rock * 0.05, Math.cos(lean) * backLen + breath, Math.sin(lean) * backLen));
@@ -374,7 +394,7 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
     });
-    farMat.dispose(); jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
+    spokeMat.dispose(); farMat.dispose(); jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
   };
   // ---- version lointaine : tout le cycliste figé en un seul maillage à couleurs par sommet ----
   group.updateMatrixWorld(true);
