@@ -1,5 +1,6 @@
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
+import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
@@ -8,12 +9,15 @@ import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
-import { Multiplayer } from './multiplayer';
+import { Multiplayer, togetherFactor } from './multiplayer';
+import { setupGroup } from './group';
+import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
+import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
+import { $, ico, toast, drawElevation } from './ui';
 import { kitFor } from './rider3d';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
-import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults } from './events';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
@@ -27,8 +31,6 @@ import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, 
 
 type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---- État ----
 const live: BikeData = {};
@@ -48,6 +50,7 @@ let wakeLock: WakeLockSentinel | null = null;
 let planSessionKey: string | null = null; // séance du plan en cours
 let route: Route | undefined;
 let routeD = 0; // distance parcourue sur le parcours (m)
+let joinD = 0; // sortie de groupe rejointe en route : distance que je n'ai pas roulée (m)
 let virtSpeed = 0; // vitesse virtuelle (m/s)
 let profile = loadProfile();
 let massKg = totalMass(profile);
@@ -92,34 +95,25 @@ function envNow() {
 }
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
 scenery.onSvGap = (gap, keyProblem) => {
-  toast(!gap ? '📷 Retour sur Street View' : keyProblem ? '🔑 Clé Google refusée : vue 3D. Touche « 📷 Street View ⟳ » pour le détail.' : '📷 Pas de photo ici : vue 3D en attendant');
+  toast(!gap ? 'Retour sur Street View' : keyProblem ? 'Clé Google refusée : vue 3D. Touche « Street View : réessayer » pour le détail.' : 'Pas de photo ici : vue 3D en attendant');
   renderSvStatus();
 };
-// les widgets se placent juste sous les compteurs, quelle que soit leur hauteur
-new ResizeObserver(([e]) => $('scene').style.setProperty('--hud-h', `${Math.round(e.contentRect.height)}px`)).observe(document.querySelector('.hud')!);
-// ---- Plein écran immersif : la scène prend tout l'écran, l'écran reste allumé ----
-async function setImmersive(on: boolean) {
-  document.body.classList.toggle('immersive', on);
-  $('imm-pause').classList.toggle('hidden', !on);
+// ---- Plein écran : l'écran de roulage occupe déjà toute la page, on masque aussi les barres du téléphone ----
+async function setFullscreen(on: boolean) {
   try {
     if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
     if (!on && document.fullscreenElement) await document.exitFullscreen();
   } catch { /* plein écran refusé : la scène occupe quand même toute la page */ }
-  if (on) wakeLock ??= await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
-  requestAnimationFrame(() => scenery.refresh());
 }
-$('imm-toggle').onclick = () => setImmersive(false);
-$('btn-full').onclick = () => setImmersive(true);
-$('imm-pause').onclick = () => { $('btn-start').click(); };
-document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('immersive')) setImmersive(false); });
+$('btn-full').onclick = () => { void setFullscreen(!document.fullscreenElement); $('menu-sheet').classList.add('hidden'); };
 setInterval(() => {
-  $('imm-pause').textContent = running ? '❚❚' : '▶';
-  document.body.classList.toggle('route-mode', mode === 'route');
-}, 500);
+  document.body.classList.toggle('running', running);
+  document.body.classList.toggle('paused', !running && !!startedAt);
+}, 250);
 function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
 setInterval(renderSvStatus, 2000);
 $('sv-status').onclick = () => {
-  toast(`📷 ${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai dans 3 s…</small>`);
+  toast(`${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai dans 3 s…</small>`);
   setTimeout(() => scenery.retryStreetView(), 3000);
 };
 
@@ -131,11 +125,9 @@ function setStatus() {
   if (powerMeter?.connected) parts.push(`✓ ${powerMeter.name}`);
   $('status').textContent = parts.length ? parts.join(' · ') : 'Non connecté';
   const t = !!trainer?.connected, h = !!hrStrap?.connected || live.heartRate !== undefined && t;
-  $('chip-trainer').textContent = `HT : ${trainer instanceof SimulatedTrainer && t ? 'sim' : t ? 'on' : 'off'}`;
   $('chip-trainer').classList.toggle('on', t);
-  $('chip-hr').textContent = `FC : ${hrStrap?.connected ? 'on' : 'off'}`;
   $('h-connect').classList.toggle('on', t);
-  $('h-connect-txt').textContent = t ? `${trainer instanceof SimulatedTrainer ? 'Simulation active' : `Connecté · ${trainer!.name}`}${hrStrap?.connected ? ' · ceinture cardio ✓' : ''}` : 'Home trainer non connecté';
+  $('h-connect-txt').textContent = t ? `${trainer instanceof SimulatedTrainer ? 'Simulation active' : `Connecté · ${trainer!.name}`}${hrStrap?.connected ? ' · ceinture cardio' : ''}` : 'Home trainer non connecté';
   $('h-connect').querySelector('b')!.textContent = t ? 'Appareils' : 'Connecter';
   $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
   const realT = t && !(trainer instanceof SimulatedTrainer);
@@ -147,7 +139,7 @@ function setStatus() {
   $('tile-pm').textContent = powerMeter?.connected ? `Connecté · ${powerMeter.name} (prioritaire)` : 'Rechercher';
   document.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((b) => {
     b.classList.toggle('connected', b.dataset.tmode === trainerMode);
-    b.querySelector('.tile-state')!.textContent = b.dataset.tmode === trainerMode ? '✓ Actif' : 'Choisir';
+    b.querySelector('.tile-state')!.textContent = b.dataset.tmode === trainerMode ? 'Actif' : 'Choisir';
   });
   $('tmode-climb-sub').textContent = `Puissance cible qui monte avec la pente · délai ${climbDelay} s`;
   $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
@@ -198,28 +190,52 @@ function calibReminder() {
   const last = Number(localStorage.getItem('lastCalib') ?? 0);
   const days = last ? Math.floor((Date.now() - last) / 864e5) : -1;
   if (days >= 0 && days < 14) return;
-  toast(`🎯 ${days < 0 ? 'Home trainer jamais étalonné dans l’appli' : `Dernier étalonnage il y a ${days} jours`} : fais-le après 10 min d’échauffement (Appareils › Étalonnage).`, true);
+  toast(`${days < 0 ? 'Home trainer jamais étalonné dans l’appli' : `Dernier étalonnage il y a ${days} jours`} : fais-le après 10 min d’échauffement (Appareils › Étalonnage).`, true);
 }
 let calibNagged = false;
 setInterval(() => {
   if (calibNagged || !running || elapsed < 600 || isSim() || !trainer?.connected) return;
   const last = Number(localStorage.getItem('lastCalib') ?? 0);
-  if (!last || Date.now() - last > 14 * 864e5) { calibNagged = true; toast('🎯 Tu es chaud : c’est le bon moment pour étalonner (mets en pause, Appareils › Étalonnage).', true); }
+  if (!last || Date.now() - last > 14 * 864e5) { calibNagged = true; toast('Tu es chaud : c’est le bon moment pour étalonner (mets en pause, Appareils › Étalonnage).', true); }
 }, 5000);
 
 // ---- Navigation ----
-type Page = 'home' | 'ride' | 'workouts' | 'route' | 'plan' | 'history';
+type Page = 'home' | 'ride' | 'workouts' | 'route' | 'group' | 'plan' | 'history' | 'settings';
 let currentPage: Page = 'home';
+let backPage: Page = 'home'; // page où revenir en quittant l'écran de roulage
 function showPage(p: Page) {
+  if (p === 'ride' && currentPage !== 'ride') backPage = currentPage;
   currentPage = p;
   document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
+  document.body.classList.toggle('riding', p === 'ride');
+  scenery.setVisible(p === 'ride');
   if (p === 'home') renderToday();
   if (p === 'history') renderHistory();
-  document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => b.classList.toggle('active', b.dataset.page === p));
+  if (p === 'group') group.onShow();
+  if (p === 'route') renderRouteCard();
+  if (p === 'settings') fillPhys();
+  if (p !== 'ride') void setFullscreen(false);
+  const tab = p === 'plan' ? 'workouts' : p;
+  document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => b.classList.toggle('active', b.dataset.page === tab));
   window.scrollTo(0, 0);
+  renderPill();
   requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
 }
-document.querySelectorAll<HTMLButtonElement>('.bottomnav button').forEach((b) => (b.onclick = () => showPage(b.dataset.page as Page)));
+document.querySelectorAll<HTMLButtonElement>('.bottomnav button, .switch button').forEach((b) => (b.onclick = () => showPage(b.dataset.page as Page)));
+$('ride-back').onclick = () => showPage(backPage);
+$('ride-pill').onclick = () => showPage('ride');
+/** Sortie en cours : un rappel reste au-dessus du menu tant qu'elle n'est pas terminée. */
+function renderPill() {
+  $('ride-pill').classList.toggle('hidden', !startedAt || currentPage === 'ride');
+  if (startedAt) $('ride-pill').innerHTML = `<span>${running ? 'Sortie en cours' : 'Sortie en pause'} · ${fmtTime(elapsed)}</span><span>Revenir</span>`;
+}
+setInterval(renderPill, 1000);
+$('open-settings').onclick = () => { $('close-profile').click(); showPage('settings'); };
+$('ride-menu').onclick = () => { renderHare(); $('menu-sheet').classList.remove('hidden'); };
+$('menu-close').onclick = () => $('menu-sheet').classList.add('hidden');
+$('menu-sheet').onclick = (e) => { if (e.target === $('menu-sheet')) $('menu-sheet').classList.add('hidden'); };
+$('menu-dev').onclick = () => { $('menu-sheet').classList.add('hidden'); $('devices').classList.remove('hidden'); };
+$('ride-sim').onclick = () => $('menu-sheet').classList.remove('hidden');
 $('open-devices').onclick = () => $('devices').classList.remove('hidden');
 $('close-devices').onclick = () => $('devices').classList.add('hidden');
 $('devices').onclick = (e) => { if (e.target === $('devices')) $('devices').classList.add('hidden'); };
@@ -240,7 +256,7 @@ function onData(d: BikeData) {
   if (d.powerW !== undefined && !isSim()) d.powerW = corrected(d.powerW);
   Object.assign(live, d);
   if (d.powerW !== undefined) pushPower(d.powerW);
-  if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1) : '--';
+  if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1).replace('.', ',') : '--';
   if (d.heartRate && !hrStrap?.connected) live.heartRate = d.heartRate;
   render();
 }
@@ -350,7 +366,8 @@ for (const [id, set] of simInputs) {
 function renderSim() {
   const s = trainer instanceof SimulatedTrainer ? trainer : undefined;
   const real = !!trainer?.connected && !s;
-  $('sim-cta').classList.toggle('hidden', !!trainer?.connected);
+  $('sim-start').classList.toggle('hidden', !!trainer?.connected);
+  $('ride-sim').classList.toggle('hidden', !s);
   $('sim-bar').classList.toggle('hidden', !s);
   document.body.classList.toggle('sim-on', !!s);
   document.body.classList.toggle('sim-manual', s?.simMode === 'manual');
@@ -380,12 +397,24 @@ function renderSim() {
 setInterval(renderSim, 1500);
 setTimeout(renderSim, 0);
 
+// ---- Séance suivie : la mienne, ou celle du groupe pendant qu'on roule ensemble ----
+let groupWk: { w: Workout; startAt: number; shift: number } | null = null;
+/** Séance en cours et secondes écoulées ; celle du groupe avance avec l'heure de départ commune, pas avec mon chrono. */
+function currentWk(): { w: Workout; t: number } | null {
+  if (mode === 'workout') return { w: workout, t: elapsed };
+  if (mode !== 'route' || !groupWk) return null;
+  const real = (Date.now() - groupWk.startAt) / 1000;
+  if (Math.abs(real - elapsed - groupWk.shift) > 1.5) groupWk.shift = Math.round(real - elapsed);
+  return { w: groupWk.w, t: Math.max(0, elapsed + groupWk.shift) };
+}
+const currentStep = () => { const k = currentWk(); return k && stepAt(k.w, k.t); };
+
 // ---- Résistance ----
 function currentErgTarget(): number | undefined {
   if (mode === 'erg') return ergTarget;
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
-    return at ? Math.round((at.pct / 100) * ftp) : undefined;
+  if (mode === 'workout' || groupWk) {
+    const at = currentStep();
+    if (at || mode === 'workout') return at ? Math.round((at.pct / 100) * ftp) : undefined;
   }
   if (mode === 'ftp' && ftpTest && !ftpTest.done) {
     const ph = phaseAt(ftpTest.type, elapsed - ftpTest.start);
@@ -439,7 +468,7 @@ function finishFtpTest() {
   if (trainer?.connected) trainer.setTargetPower(ergTarget).catch(() => {});
   const r = ftpTest.result;
   $('ft-result-text').innerHTML = r
-    ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2)} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).`
+    ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).`
     : 'Test trop court pour calculer une FTP fiable. Réessaie en allant au bout de l’effort.';
   $<HTMLButtonElement>('ft-apply').classList.toggle('hidden', !r);
   ftView('result');
@@ -493,7 +522,7 @@ function renderFtpTest() {
     : avg !== undefined && ph.phase.measured ? Math.round(avg * (ftpTest.type === 'twenty' ? 0.95 : 0.9)) : null;
   $('ft-est').textContent = est ? `${est} W` : '--';
   $('ft-free').classList.toggle('hidden', !!ph.phase.ergPct || ftpTest.type === 'ramp');
-  $('ft-slope').textContent = ftpSlope.toFixed(1);
+  $('ft-slope').textContent = ftpSlope.toFixed(1).replace('.', ',');
   $('ft-stop').textContent = ftpTest.type === 'ramp' ? 'Je m’arrête (fin du test)' : 'Arrêter le test';
 }
 
@@ -502,6 +531,7 @@ let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localSto
 let draft = 0;
 const powerUps = new PowerUps();
 let bots: Bot[] = [];
+const hare = loadHare();
 const botsSel = $<HTMLSelectElement>('bots');
 const botCount = () => Number(botsSel.value) || 0;
 botsSel.value = localStorage.getItem('botCount') ?? (localStorage.getItem('bots') === '0' ? '0' : '3');
@@ -512,12 +542,20 @@ let lanes = new Map<string, number>();
 const primePts = new Map<string, number>();
 function resetBots() {
   const myWkg = ftp / profile.weightKg;
-  bots = makeBots(botCount(), myWkg, routeD, routeD < 5);
+  // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
+  bots = mp.racing ? [] : makeBots(botCount(), myWkg, routeD, routeD < 5);
+  placeHare();
   gapClock.clear();
   lanes = new Map();
   primePts.clear();
-  primes = route ? makePrimes(detectSegments(route)) : [];
+  primes = route && !groupWk ? makePrimes(detectSegments(route)) : [];
   scenery.setMarkers(route ? [...primes.map((p) => ({ d: p.atM, kind: p.kind === 'climb' ? 'climb' as const : 'sprint' as const, label: p.name })), ...(route.lengthM > 300 ? [{ d: route.lengthM - 2, kind: 'finish' as const, label: 'Arrivée' }] : [])] : []);
+}
+/** Le lièvre se place juste devant moi (jamais en groupe : on y roule entre vrais cyclistes). */
+function placeHare() {
+  bots = bots.filter((b) => b.id !== HARE_ID);
+  if (!hare.on || mp.racing) return;
+  bots.push({ id: HARE_ID, first: 'Lièvre', name: `Lièvre · ${wkgText(hare.wkg)} W/kg`, wkg: hare.wkg, role: 'rouleur', d: routeD + HARE_START_M, v: running ? virtSpeed : 0, phase: 0, wkgRel: 1, reserve: 0 });
 }
 /** Prochaine prime devant une position. */
 const nextPrime = (d: number) => primes.find((p) => p.atM > d) ?? null;
@@ -530,7 +568,7 @@ function checkPrimes(passes: { id: string; name: string; from: number; to: numbe
       const rank = pr.order.push(x.id);
       const pts = pr.points[rank - 1] ?? 0;
       if (pts) primePts.set(x.id, (primePts.get(x.id) ?? 0) + pts);
-      const icon = pr.kind === 'sprint' ? '🟢' : '⛰️';
+      const icon = pr.kind === 'sprint' ? 'Sprint' : 'Grimpeur';
       if (x.me) toast(`${icon} ${pr.name} : tu passes <b>${rank}${rank === 1 ? 'er' : 'e'}</b>${pts ? ` (+${pts} pts)` : ''}`, rank === 1);
       else if (rank === 1) toast(`${icon} ${pr.name} remporté par ${x.name.split(' · ')[0]}`);
     }
@@ -560,6 +598,15 @@ $('gear-front').onclick = () => shiftFront();
 // Raccourcis clavier (clavier Bluetooth, télécommande) : haut/bas = pignons, gauche/droite = plateaux
 document.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
+  if (currentPage === 'ride' && !typing && !e.ctrlKey && !e.metaKey && !document.querySelector('.sheet:not(.hidden)')) {
+    const press = (sel: string) => { document.querySelector<HTMLButtonElement>(sel)?.click(); e.preventDefault(); };
+    if (e.key === ' ') { (document.activeElement as HTMLElement | null)?.blur(); if (!e.repeat) press('#btn-start'); }
+    if (e.key === 'c') press('#cam-btn');
+    if (e.key === 'f') press('#btn-full');
+    if (!gearUsed() && e.key === 'ArrowUp') press('.setter:not(.hidden) button:last-child');
+    if (!gearUsed() && e.key === 'ArrowDown') press('.setter:not(.hidden) button:first-child');
+  }
   if (e.key === 'ArrowUp') shift(1);
   if (e.key === 'ArrowDown') shift(-1);
   if (e.key === 'ArrowRight') shiftFront(1);
@@ -570,7 +617,7 @@ function renderGear() {
   document.body.classList.toggle('with-slope', mode === 'slope');
   $('gear').textContent = gearLabel(gear);
   const dev = gearDevelopment(gear);
-  $('gear-dev').textContent = `${dev.toFixed(2)} m · ${(gearSpeed(gear, 90) * 3.6).toFixed(0)} km/h à 90`;
+  $('gear-dev').textContent = `${dev.toFixed(2).replace('.', ',')} m · ${(gearSpeed(gear, 90) * 3.6).toFixed(0)} km/h à 90`;
   $('gear-front').textContent = `Plateau ${CHAINRINGS[gear.front]}`;
   const bars = $('gear-bars');
   if (!bars.childElementCount) for (let i = 0; i < CASSETTE.length; i++) { const el = document.createElement('span'); el.style.height = `${(CASSETTE[i] / 34) * 100}%`; bars.append(el); }
@@ -598,18 +645,10 @@ let segTracker: SegmentTracker | null = null;
 let segPower = { sum: 0, n: 0 };
 let draftS = 0;
 let puUsed = 0;
-let toastTimer = 0;
-function toast(html: string, pr = false) {
-  const t = $('toast');
-  t.innerHTML = html;
-  t.className = `toast${pr ? ' pr' : ''}`;
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => t.classList.add('hidden'), html.length > 90 ? 8000 : 3500);
-  t.onclick = () => t.classList.add('hidden');
-}
 function setupSegments() {
   if (!route) return;
-  segTracker = new SegmentTracker(detectSegments(route), routeKey(route));
+  // en séance à plusieurs, le parcours est répété et la puissance imposée : pas de chrono
+  segTracker = new SegmentTracker(groupWk ? [] : detectSegments(route), routeKey(route));
   renderSegList();
 }
 function renderSegList() {
@@ -620,7 +659,7 @@ function renderSegList() {
     const li = document.createElement('li');
     const pr = getPR(segTracker.rk, sg.id);
     const name = document.createElement('span');
-    name.textContent = `${sg.kind === 'climb' ? '⛰️' : '⚡'} ${sg.name} · km ${(sg.startM / 1000).toFixed(1)}${pr ? ` · record ${fmtTime(pr)}` : ''}`;
+    name.textContent = `${sg.kind === 'climb' ? 'Montée' : 'Sprint'} · ${sg.name} · km ${(sg.startM / 1000).toFixed(1).replace('.', ',')}${pr ? ` · record ${fmtTime(pr)}` : ''}`;
     const b = document.createElement('button');
     b.textContent = 'Classement';
     b.onclick = () => openBoard(sg.id, sg.name);
@@ -657,8 +696,8 @@ function tickSegments() {
     segPower = { sum: 0, n: 0 };
     const delta = res.pr ? res.time - res.pr : 0;
     toast(res.isPR
-      ? `🥇 ${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
-      : `🏁 ${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
+      ? `${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
+      : `${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
     submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
     renderSegList();
   }
@@ -668,7 +707,7 @@ function tickSegments() {
   if (cur) {
     const t = elapsed - cur.startT;
     const pr = getPR(segTracker.rk, cur.seg.id);
-    el.innerHTML = `${cur.seg.kind === 'climb' ? '⛰️' : '⚡'} <b>${cur.seg.name.split(' · ')[0]}</b> · ${fmtTime(t)} · reste ${Math.max(0, Math.round(cur.seg.endM - routeD))} m${pr ? ` · record ${fmtTime(pr)}` : ''}`;
+    el.innerHTML = `<b>${cur.seg.name.split(' · ')[0]}</b> · ${fmtTime(t)} · reste ${Math.max(0, Math.round(cur.seg.endM - routeD))} m${pr ? ` · record ${fmtTime(pr)}` : ''}`;
   }
 }
 
@@ -692,7 +731,7 @@ function renderProgress() {
       const b = document.createElement('button');
       b.className = `kit${it.id === sel ? ' sel' : ''}`;
       b.disabled = it.level > lv.level;
-      b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${it.level > lv.level ? `🔒 niv. ${it.level}` : it.name}`;
+      b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${it.level > lv.level ? `Niveau ${it.level}` : it.name}`;
       b.onclick = () => { const q = loadProgress(); q[key] = it.id; saveProgress(q); applyKit(); renderProgress(); };
       el.append(b);
     }
@@ -875,7 +914,7 @@ function setFtp(v: number) {
 ftpInput.onchange = () => setFtp(Number(ftpInput.value));
 // FTP bien en vue : pastille sur l'écran Rouler et champ dans Parcours › Physique, synchronisés avec le profil
 const ftpQuick = $<HTMLInputElement>('ftp-quick');
-const ftpWkg = () => { $('ftp-wkg').textContent = `${(Number(ftpQuick.value) / profile.weightKg).toFixed(2)} W/kg pour ${profile.weightKg} kg`; };
+const ftpWkg = () => { $('ftp-wkg').textContent = `${(Number(ftpQuick.value) / profile.weightKg).toFixed(2).replace('.', ',')} W/kg pour ${profile.weightKg} kg`; };
 $('chip-ftp').onclick = () => { ftpQuick.value = String(ftp); ftpWkg(); $('ftp-sheet').classList.remove('hidden'); };
 ftpQuick.oninput = ftpWkg;
 document.querySelectorAll<HTMLButtonElement>('[data-fd]').forEach((b) => (b.onclick = () => { ftpQuick.value = String(Math.max(50, Math.min(600, Number(ftpQuick.value) + Number(b.dataset.fd)))); ftpWkg(); }));
@@ -892,6 +931,7 @@ $('btn-start').onclick = async () => {
     elapsed = 0;
     distance = 0;
     routeD = 0;
+    joinD = 0;
     virtSpeed = 0;
     energyKj = 0;
     virtEle = 200; laps = [0]; lapStep = -1;
@@ -903,28 +943,32 @@ $('btn-start').onclick = async () => {
     setupSegments();
   }
   running = !running;
-  $('btn-start').textContent = running ? '❚❚ Pause' : '▶ Reprendre';
+  startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = false;
   if (running) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   else wakeLock?.release();
 };
 
+function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : 'Démarrer'; }
+startLabel();
+
 // ---- Remise à zéro (sans enregistrer) et départ/pause automatiques ----
 function resetRide() {
   running = false;
   wakeLock?.release();
-  startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; virtSpeed = 0; energyKj = 0;
+  groupWk = null;
+  startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
-  $('btn-start').textContent = '▶ Démarrer';
+  startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
   render();
 }
-$('btn-reset').onclick = () => { if (!running) resetRide(); };
+$('btn-reset').onclick = () => { if (!running && confirm('Effacer cette sortie sans l’enregistrer ?')) { group.endRide(); resetRide(); $('menu-sheet').classList.add('hidden'); } };
 let autoStart = localStorage.getItem('autoStart') === '1';
 let activeS = 0, idleS = 0;
 function renderAuto() {
-  $('btn-auto').textContent = `⏯ Départ/pause auto : ${autoStart ? 'on' : 'off'}`;
+  $('btn-auto').querySelector('em')!.textContent = autoStart ? 'Oui' : 'Non';
   $('btn-auto').classList.toggle('on', autoStart);
   $<HTMLButtonElement>('btn-reset').disabled = running || !startedAt;
 }
@@ -949,7 +993,7 @@ $('btn-stop').onclick = async () => {
     const powers = samples.map((s) => s.power ?? 0);
     lastRide = {
       startedAt,
-      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : mode === 'route' && route ? route.name : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : mode === 'route' && route ? route.name : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -962,10 +1006,12 @@ $('btn-stop').onclick = async () => {
     if (icuCfg.apiKey && localStorage.getItem('icuAuto') === '1') {
       const r = lastRide;
       import('./fit').then((m) => icuUpload(icuCfg, m.rideToFit(r), `${r.name}.fit`))
-        .then(() => { toast('📤 Sortie envoyée sur Intervals.icu'); diag('Sortie envoyée sur Intervals.icu'); })
+        .then(() => { toast('Sortie envoyée sur Intervals.icu'); diag('Sortie envoyée sur Intervals.icu'); })
         .catch((e: Error) => { toast(`Intervals.icu : envoi impossible (${e.message})`); diag(`✗ Intervals.icu : ${e.message}`); });
     }
+    if (stravaLinked() && loadStrava().auto && elapsed >= 60) void sendStrava(lastRide);
   } else lastRide = undefined;
+  renderStravaRide();
   $('sum-fit').classList.toggle('hidden', !lastRide);
   const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
   if (elapsed >= 60) {
@@ -978,10 +1024,10 @@ $('btn-stop').onclick = async () => {
     });
     const lv = levelOf(loadProgress().xp);
     $('sum-body').innerHTML = `<div class="sum-xp">+${rw.xp} XP</div>
-      <p class="sum-line">${rw.levelAfter > rw.levelBefore ? `🎉 <b>Niveau ${rw.levelAfter} atteint !</b>` : `Niveau ${lv.level} · encore ${lv.next - lv.cur} XP pour le suivant`}</p>
-      <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1)} km · ${Math.round(energyKj)} kJ${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
+      <p class="sum-line">${rw.levelAfter > rw.levelBefore ? `<b>Niveau ${rw.levelAfter} atteint !</b>` : `Niveau ${lv.level} · encore ${lv.next - lv.cur} XP pour le suivant`}</p>
+      <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(energyKj)} kJ${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
       ${rw.newBadges.length ? `<div class="sum-badges">${rw.newBadges.map((b) => `<div class="badge on"><span>${b.icon}</span>${b.name}</div>`).join('')}</div>` : ''}
-      ${rw.unlocked.length ? `<p class="sum-line">🔓 Débloqué : ${rw.unlocked.join(', ')} (dans ton profil)</p>` : ''}`;
+      ${rw.unlocked.length ? `<p class="sum-line">Débloqué : ${rw.unlocked.join(', ')} (dans ton profil)</p>` : ''}`;
     $('sum-report').innerHTML = '';
     if (lastRide) {
       const r = lastRide;
@@ -997,8 +1043,9 @@ $('btn-stop').onclick = async () => {
     renderPlan();
   }
   startedAt = '';
-  void 0;
-  $('btn-start').textContent = '▶ Démarrer';
+  groupWk = null;
+  group.endRide();
+  startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
   renderHistory();
 };
@@ -1078,19 +1125,23 @@ function simTick() {
       const followed = ahead.some((x) => x.d < b.d && x.d > b.d - 8);
       const bd0 = draftFactor(ahead.map((x) => x.d - b.d));
       const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) };
-      const watts = botWatts(b, {
+      const isHare = b.id === HARE_ID;
+      const watts = isHare ? hare.wkg * profile.weightKg : botWatts(b, {
         massKg: profile.weightKg, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
         wheel: front ? { gapM: front.d - b.d, v: front.v } : null, followed,
         powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, 0) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
       });
       const from = b.d;
       // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
-      const bd = draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
+      // le lièvre, lui, tient ses watts sans jamais prendre de roue, et peut m'attendre
+      const pace = isHare && hare.waits ? harePace(b.d - routeD) : 1;
+      b.pace = pace;
+      const bd = isHare ? 0 : draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
         b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
-        b.d = Math.min(route.lengthM, b.d + b.v * 0.25);
+        b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
       }
-      passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
+      if (!isHare) passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
     }
     const myFrom = routeD;
     const gaps = [...mp.active().map((o) => o.d), ...bots.map((b) => b.d)].map((d) => d - routeD);
@@ -1098,7 +1149,10 @@ function simTick() {
     powerUps.tick();
     const cda = baseCda() * (1 - Math.min(0.5, draft + powerUps.extraDraft)) * powerUps.cdaFactor;
     lastCda = cda;
-    routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor));
+    // « rester groupés » : ma progression s'adapte à l'écart avec le groupe, jamais ma puissance ni ma résistance
+    const pack = group.together ? mp.active().filter((o) => o.speed > 3) : [];
+    const keep = pack.length && virtSpeed > 0.8 ? togetherFactor(pack.reduce((a, o) => a + o.d, 0) / pack.length - routeD) : 1;
+    routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor) * keep);
     powerUps.onDistance(routeD);
     passes.push({ id: mp.id, name: 'Toi', from: myFrom, to: routeD, me: true });
     checkPrimes(passes);
@@ -1109,12 +1163,12 @@ function simTick() {
     tickSegments();
     renderPowerUp();
     renderDraft();
-    distance = routeD;
+    distance = routeD - joinD;
     pos = positionAt(route, routeD);
     scenery.update(routeD);
-    if (mp.joined) mp.send(playerName(), routeD, live.powerW ?? 0, virtSpeed * 3.6);
+    if (mp.racing) mp.send(routeD, live.powerW ?? 0, virtSpeed * 3.6 * keep);
     if (routeD >= route.lengthM) {
-      $('route-info').textContent = `Arrivée ! ${route.name} terminé 🎉`;
+      $('route-info').textContent = `Arrivée ! ${route.name} terminé`;
       $('btn-start').click();
     }
   } else {
@@ -1137,13 +1191,13 @@ function simTick() {
   });
   if (!pos) virtEle += (virtSpeed * currentGrade()) / 100;
   // tours : un par bloc de séance, sinon tous les 5 km
-  if (mode === 'workout') { const at = stepAt(workout, elapsed); if (at && at.index !== lapStep) { if (lapStep >= 0) laps.push(elapsed); lapStep = at.index; } }
+  if (currentWk()) { const at = currentStep(); if (at && at.index !== lapStep) { if (lapStep >= 0) laps.push(elapsed); lapStep = at.index; } }
   else if (Math.floor(distance / 5000) > Math.floor((samples[samples.length - 2]?.distance ?? 0) / 5000)) laps.push(elapsed);
   if (!pos && samples.length) samples[samples.length - 1].ele = Math.round(virtEle * 10) / 10;
   tickStats(pos?.ele ?? virtEle, currentGrade());
   coachTick();
-  if (mode === 'workout' && !stepAt(workout, elapsed)) {
-    $('wk-step').textContent = 'Séance terminée 🎉';
+  if (currentWk() && !currentStep()) {
+    $('wk-step').textContent = 'Séance terminée';
   }
   applyResistance();
   render();
@@ -1161,12 +1215,12 @@ function render() {
   $('m-power').textContent = p3?.toString() ?? '--';
   const pct = p3 !== undefined ? (p3 / ftp) * 100 : -1;
   const zone = pct < 0 ? -1 : pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
-  const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#e6c229', '#ff7a1a', '#ff4d55'];
+  const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#f2d02c', '#ff8a2b', '#ff4d55'];
   document.querySelectorAll('#zones span').forEach((el, i) => el.classList.toggle('on', i === zone));
   $('m-power').style.color = zone >= 0 ? ZC[zone] : '';
   const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
     : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
-  $('hud-grade').textContent = g.toFixed(1);
+  $('hud-grade').textContent = g.toFixed(1).replace('.', ',');
   if (windCfg.kmh > 0) {
     if (!running) envNow();
     $('hud-wind').classList.remove('hidden');
@@ -1183,21 +1237,22 @@ function render() {
   const speed = virtSpeed * 3.6;
   scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
-  $('m-speed').textContent = speed !== undefined ? speed.toFixed(1) : '--';
+  $('m-speed').textContent = speed !== undefined ? speed.toFixed(1).replace('.', ',') : '--';
   if (mode === 'route' && route) {
     const p = positionAt(route, routeD);
-    $('rt-grade').textContent = p.grade.toFixed(1);
-    $('rt-left').textContent = ((route.lengthM - routeD) / 1000).toFixed(2);
+    $('rt-grade').textContent = p.grade.toFixed(1).replace('.', ',');
+    $('rt-left').textContent = ((route.lengthM - routeD) / 1000).toFixed(2).replace('.', ',');
     $('rt-ele').textContent = Math.round(p.ele).toString();
   }
   $('m-hr').textContent = live.heartRate?.toString() ?? '--';
   $('m-time').textContent = fmtTime(elapsed);
   if (mode === 'ftp') renderFtpTest();
   $('m-kcal').textContent = String(Math.round(energyKj));
-  $('m-wkg').textContent = p3 !== undefined ? (p3 / profile.weightKg).toFixed(1) : '--';
+  $('m-wkg').textContent = p3 !== undefined ? (p3 / profile.weightKg).toFixed(1).replace('.', ',') : '--';
+  $('ride-title').textContent = mode === 'route' && route ? route.name : mode === 'workout' ? workout.name : mode === 'ftp' ? 'Test FTP' : 'Sortie libre';
   drawPowerChart();
-  $('m-dist').textContent = (distance / 1000).toFixed(2);
-  $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1) : '0.0';
+  $('m-dist').textContent = (distance / 1000).toFixed(2).replace('.', ',');
+  $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1).replace('.', ',') : '0,0';
   $('m-climb').textContent = String(Math.round(st.climb));
   $('m-tss').textContent = String(tssOf());
   $('m-np').textContent = st.pN ? String(npOf()) : '--';
@@ -1206,15 +1261,18 @@ function render() {
   $('mm-hr').textContent = mm(st.hSum, st.hN, st.hMax);
   $('mm-cad').textContent = mm(st.cSum, st.cN, st.cMax);
   $('erg-target').textContent = String(ergTarget);
-  $('slope-target').textContent = slope.toFixed(1);
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
+  $('slope-target').textContent = slope.toFixed(1).replace('.', ',');
+  const wk = currentWk();
+  $('mode-workout').classList.toggle('hidden', !wk);
+  if (wk) {
+    const at = stepAt(wk.w, wk.t);
     if (at) {
-      $('wk-step').textContent = `${at.step.label} (${at.index + 1}/${workout.steps.length})`;
+      $('wk-step').textContent = `${at.step.label} (${at.index + 1}/${wk.w.steps.length})`;
       $('wk-target').textContent = String(Math.round((at.pct / 100) * ftp));
       $('wk-remaining').textContent = fmtTime(at.remainingS);
-    }
-    drawWorkout();
+    } else { $('wk-target').textContent = '--'; $('wk-remaining').textContent = '--'; }
+    if (groupWk && mode === 'route') drawWorkoutOn($<HTMLCanvasElement>('wk-chart'), wk.w, true, wk.t);
+    else drawWorkout();
   }
 }
 
@@ -1227,7 +1285,7 @@ function drawPowerChart() {
   const pts = samples.slice(-120).map((x) => x.power ?? 0);
   const top = Math.max(ftp * 1.5, ...pts) || 1;
   const bw = w / 120;
-  const ZC = ['#9aa4ae', '#2b7de9', '#3ad07a', '#e6c229', '#ff7a1a', '#e5484d'];
+  const ZC = ['#9aa4ae', '#2b7de9', '#3ad07a', '#f2d02c', '#ff8a2b', '#e5484d'];
   pts.forEach((p, i) => {
     const pct = (p / ftp) * 100, z = pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
     ctx.fillStyle = ZC[z];
@@ -1251,7 +1309,7 @@ function drawHudProfile() {
   ctx.clearRect(0, 0, w, h);
   for (let i = 0; i < n; i++) {
     const g = ((pts[i + 1].ele - pts[i].ele) / (span / n)) * 100;
-    ctx.fillStyle = g > 8 ? '#e5484d' : g > 5 ? '#ff7a1a' : g > 2 ? '#e6c229' : g > -1 ? '#3ad07a' : '#2bb3ff';
+    ctx.fillStyle = g > 8 ? '#e5484d' : g > 5 ? '#ff8a2b' : g > 2 ? '#f2d02c' : g > -1 ? '#3ad07a' : '#4b9bff';
     const x0 = (i / n) * w, x1 = ((i + 1) / n) * w + 1;
     const y = (e: number) => h - ((e - min) / (max - min)) * (h - 3);
     ctx.beginPath(); ctx.moveTo(x0, h); ctx.lineTo(x0, y(pts[i].ele)); ctx.lineTo(x1, y(pts[i + 1].ele)); ctx.lineTo(x1, h); ctx.fill();
@@ -1281,7 +1339,7 @@ function wkInfo() {
   const k = wkStats(workout);
   el.textContent = `${fmtTime(k.t)} · TSS prévu ≈ ${k.tss} · ${k.kj} kJ à FTP ${ftp} W`;
 }
-function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor = true) {
+function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor = true, at = elapsed) {
   if (!c.clientWidth) return;
   const w = (c.width = c.clientWidth * devicePixelRatio);
   const h = (c.height = c.clientHeight * devicePixelRatio);
@@ -1294,13 +1352,13 @@ function drawWorkoutOn(c: HTMLCanvasElement, workout = currentWorkout(), cursor 
     const x0 = (t / total) * w, x1 = ((t + st.durationS) / total) * w;
     const y0 = h - (st.from / max) * h, y1 = h - (st.to / max) * h;
     const pct = (st.from + st.to) / 2;
-    ctx.fillStyle = pct < 60 ? '#3a6ea5' : pct < 76 ? '#3ad07a' : pct < 91 ? '#e6c229' : pct < 106 ? '#ff7a1a' : '#e5484d';
+    ctx.fillStyle = pct < 60 ? '#3a6ea5' : pct < 76 ? '#3ad07a' : pct < 91 ? '#f2d02c' : pct < 106 ? '#ff8a2b' : '#e5484d';
     ctx.beginPath();
     ctx.moveTo(x0, h); ctx.lineTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x1, h); ctx.fill();
     t += st.durationS;
   }
   if (!cursor) return;
-  const x = (elapsed / total) * w;
+  const x = (Math.min(at, total) / total) * w;
   ctx.fillStyle = '#fff';
   ctx.fillRect(x - devicePixelRatio, 0, 2 * devicePixelRatio, h);
 }
@@ -1314,7 +1372,7 @@ async function renderHistory() {
   for (const r of rides.slice(0, 60)) {
     const li = document.createElement('li');
     const d = new Date(r.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1)} km · ${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`;
+    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`;
     li.onclick = () => openRide(r, all);
     ul.append(li);
   }
@@ -1330,14 +1388,14 @@ async function renderHistory() {
   const recent = (d?: string) => !!d && Date.now() - new Date(d).getTime() < 14 * 864e5;
   $('hi-records').innerHTML = RECORD_S.map((sec) => {
     const p = cAll.find((x) => x.s === sec)!;
-    return `<div class="${recent(p.date) ? 'rec' : ''}"><i>${durLabel(sec)}</i><b>${p.w || '—'}</b><em>${p.w ? `${(p.w / profile.weightKg).toFixed(1)} W/kg` : ''}</em><em>${p.date ? new Date(p.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : ''}</em></div>`;
+    return `<div class="${recent(p.date) ? 'rec' : ''}"><i>${durLabel(sec)}</i><b>${p.w || '—'}</b><em>${p.w ? `${(p.w / profile.weightKg).toFixed(1).replace('.', ',')} W/kg` : ''}</em><em>${p.date ? new Date(p.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : ''}</em></div>`;
   }).join('');
   // FTP probable
   const est = ftpFromCurve(c90);
   const box = $('hi-ftp');
   box.classList.toggle('hidden', !(est.ftp > ftp * 1.02));
   if (est.ftp > ftp * 1.02) {
-    box.innerHTML = `<p>📈 <b>Ta FTP a sans doute progressé :</b> environ <b>${est.ftp} W</b> (${est.from}, 90 derniers jours), contre ${ftp} W réglés.</p><button id="hi-ftp-go" class="big">Passer à ${est.ftp} W</button>`;
+    box.innerHTML = `<p><b>Ta FTP a sans doute progressé :</b> environ <b>${est.ftp} W</b> (${est.from}, 90 derniers jours), contre ${ftp} W réglés.</p><button id="hi-ftp-go" class="big">Passer à ${est.ftp} W</button>`;
     $('hi-ftp-go').onclick = () => { setFtp(est.ftp); profile = { ...profile, ftp: est.ftp }; saveProfile(profile); localStorage.removeItem('ftpTodo'); toast(`FTP mise à jour : ${est.ftp} W`); renderHistory(); };
   }
   // zones sur 4 semaines
@@ -1346,7 +1404,7 @@ async function renderHistory() {
   $('hi-zones').innerHTML = ZONES.map((zz, k) => `<div class="zrow"><span>${zz.name}</span><i><em style="--c:${zz.color};width:${(z[k] / zt) * 100}%"></em></i><span>${fmtMin(z[k] / 60)}</span></div>`).join('');
   requestAnimationFrame(() => {
     drawPmc($<HTMLCanvasElement>('hi-pmc'), series);
-    drawCurve($<HTMLCanvasElement>('hi-curve'), [{ pts: cAll, color: '#2bb3ff' }, { pts: c90, color: '#ff6a13' }]);
+    drawCurve($<HTMLCanvasElement>('hi-curve'), [{ pts: cAll, color: '#4b9bff' }, { pts: c90, color: '#ffb340' }]);
     const vol = weeklyVolume(all, 12);
     drawBars($<HTMLCanvasElement>('hi-vol'), vol.map((v) => Math.round(v.h * 10) / 10), vol.map((v) => `${v.start.getDate()}/${v.start.getMonth() + 1}`), (v) => `${v}`);
   });
@@ -1370,16 +1428,16 @@ function rideReport(r: Ride, all: Ride[]) {
     return `<b class="${Math.abs(d) < 10 ** -dec ? '' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(dec)} ${unit}</b>`;
   };
   return `<div class="rep-head"><h3>${r.name}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
-    <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1)} km`)}${kpi('Vitesse', `${spd.toFixed(1)} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
-    ${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2))}${kpi('TSS', String(tss))}
+    <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km`)}${kpi('Vitesse', `${spd.toFixed(1).replace('.', ',')} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
+    ${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}
     ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} kJ`)}</div>
     <canvas class="rep-chart" data-ride="1"></canvas>
     <div class="legend"><span style="--c:#2b8cff">Puissance (couleur = zone)</span><span style="--c:#ff4d6d">FC</span><span style="--c:#ffffff33">Relief</span></div>
     <div class="rep-sec">Temps par zone</div>
     <div class="rep-zones">${ZONES.map((zz, k) => z[k] ? `<div class="zrow"><span>${zz.name}</span><i><em style="--c:${zz.color};width:${(z[k] / zt) * 100}%"></em></i><span>${fmtMin(z[k] / 60)}</span></div>` : '').join('')}</div>
     <div class="rep-sec">Meilleurs efforts</div>
-    <div class="rep-recs">${recs.filter((x) => x.w > 0).map((x) => `<span class="${x.all ? 'all' : x.d90 ? 'd90' : ''}">${x.all ? '🏆 ' : x.d90 ? '⭐ ' : ''}${durLabel(x.s)} : <b>${x.w} W</b></span>`).join('') || '<span>Sortie trop courte</span>'}</div>
-    ${recs.some((x) => x.all) ? '<p class="hint">🏆 record absolu · ⭐ meilleur depuis 90 jours</p>' : recs.some((x) => x.d90) ? '<p class="hint">⭐ meilleur depuis 90 jours</p>' : ''}
+    <div class="rep-recs">${recs.filter((x) => x.w > 0).map((x) => `<span class="${x.all ? 'all' : x.d90 ? 'd90' : ''}">${durLabel(x.s)} : <b>${x.w} W</b></span>`).join('') || '<span>Sortie trop courte</span>'}</div>
+    ${recs.some((x) => x.all) ? '<p class="hint">En jaune : record absolu.</p>' : recs.some((x) => x.d90) ? '' : ''}
     ${prev ? `<div class="rep-cmp">Par rapport à la dernière fois (${new Date(prev.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}) : temps ${delta(r.durationS / 60, prev.durationS / 60, 'min', 'down', 1)}, puissance ${delta(r.avgPower, prev.avgPower, 'W')}, vitesse ${delta(spd, prev.durationS ? (prev.distanceM / prev.durationS) * 3.6 : 0, 'km/h', 'up', 1)}</div>` : ''}`;
 }
 function drawReports(root: HTMLElement, r: Ride) {
@@ -1388,6 +1446,7 @@ function drawReports(root: HTMLElement, r: Ride) {
 let openedRide: Ride | null = null;
 function openRide(r: Ride, all: Ride[]) {
   openedRide = r;
+  renderStravaRide();
   $('ride-body').innerHTML = rideReport(r, all);
   $('ride-sheet').classList.remove('hidden');
   drawReports($('ride-body'), r);
@@ -1424,7 +1483,7 @@ function readProfileForm() {
   fillPhys();
 }
 function profileSummary() {
-  const wkg = (ftp / profile.weightKg).toFixed(2);
+  const wkg = (ftp / profile.weightKg).toFixed(2).replace('.', ',');
   const hm = hrMaxOf(profile);
   $('p-summary').innerHTML = `<b>${wkg} W/kg</b> au seuil · masse totale ${totalMass(profile)} kg · CdA ${cdaOf(profile)} m²<br>
     FC max ${profile.hrMax ? '' : 'estimée '}${hm} bpm · zones FC : Z2 ${Math.round(hm * 0.6)}–${Math.round(hm * 0.7)}, seuil ≈ ${Math.round(hm * 0.88)} bpm`;
@@ -1552,9 +1611,15 @@ async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
     await useRoute(parseGpx(await getGpx(), fallbackName));
   } catch (err) {
     $('route-info').textContent = `Erreur : ${(err as Error).message}`;
+    toast(`Parcours non chargé : ${/fetch|network/i.test((err as Error).message) ? 'le serveur de tracés ne répond pas. Réessaie, ou prends un parcours imaginaire.' : (err as Error).message}`);
   }
 }
 
+/** Carte du parcours choisi, en haut de la page Parcours. */
+function renderRouteCard() {
+  $('rt-card').classList.toggle('hidden', !route);
+  if (route && currentPage === 'route') drawElevation($<HTMLCanvasElement>('rt-preview'), route);
+}
 async function useRoute(r: Route) {
   {
     route = r;
@@ -1563,253 +1628,13 @@ async function useRoute(r: Route) {
     resetBots();
     void loadGhost(r);
     setupSegments();
-    $('route-info').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1)} km · D+ ${route.climbM} m`;
-    $('route-summary').textContent = $('route-info').textContent;
+    $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
+    $('route-summary').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
+    renderRouteCard();
     await scenery.setRoute(route, keyInput.value.trim());
     applyResistance();
     render();
   }
-}
-
-// ---- Événements de groupe ----
-let currentEvent: VeloEvent | null = null;
-let eventStarted = false;
-let eventFinished = false;
-let eventPower = { sum: 0, n: 0 };
-const fmtWhen = (iso: string) => new Date(iso).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-
-async function renderEvents() {
-  const ul = $('ev-list');
-  try {
-    const evs = await upcomingEvents();
-    ul.innerHTML = evs.length ? '' : '<li class="hint">Aucune sortie prévue. Invite des amis avec le bouton ci-dessus.</li>';
-    for (const e of evs) {
-      const li = document.createElement('li');
-      li.className = `ev-card ${e.kind}`;
-      const mine = currentEvent?.id === e.id;
-      li.innerHTML = `<div class="ev-when"><b>${new Date(e.start_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</b><i>${new Date(e.start_at).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</i></div>
-        <div class="ev-main"><b></b><span class="hint"></span><em>${e.kind === 'course' ? '🏁 Course' : '🚴 Sortie'} · ${relWhen(e.start_at)}</em></div>`;
-      li.querySelector('.ev-main b')!.textContent = e.title;
-      li.querySelector('.ev-main span')!.textContent = `${e.route_name} · par ${e.created_by}`;
-      const acts = document.createElement('div'); acts.className = 'ev-acts';
-      const go = document.createElement('button'); go.className = mine ? 'ghost' : 'secondary'; go.textContent = mine ? 'Inscrit ✓' : 'Rejoindre';
-      go.onclick = () => joinEvent(e);
-      const sh = document.createElement('button'); sh.className = 'ghost'; sh.textContent = '📤'; sh.setAttribute('aria-label', 'Partager');
-      sh.onclick = () => shareEvent(e);
-      acts.append(go, sh); li.append(acts);
-      ul.append(li);
-    }
-  } catch (e) {
-    ul.innerHTML = `<li class="hint">Sorties indisponibles (${(e as Error).message})</li>`;
-  }
-}
-
-async function joinEvent(e: VeloEvent, go = true) {
-  try {
-    await ensureName();
-    const full = e.route_points ? e : await eventFull(e.id);
-    await useRoute(routeFromEvent(full));
-    currentEvent = full;
-    eventStarted = false;
-    eventFinished = false;
-    mpRoom.value = `evt-${full.code}`;
-    if (mp.available) {
-      // si la connexion en direct échoue (réseau), on garde l'inscription et on réessaie au départ
-      try { await mp.join(`evt-${full.code.toLowerCase()}`, playerName()); $('mp-join').textContent = 'Quitter le salon'; }
-      catch { toast('📶 Connexion aux autres impossible pour l’instant : on réessaiera au départ.', true); setTimeout(() => { if (currentEvent?.id === full.id && !mp.joined) mp.join(`evt-${full.code.toLowerCase()}`, playerName()).catch(() => {}); }, 60000); }
-    }
-    selectMode('route');
-    if (go) { showPage('ride'); $('inv-sheet').classList.add('hidden'); toast(`✅ Inscrit à « ${full.title} » · départ ${relWhen(full.start_at)}`); }
-    tickEvent();
-    renderEvents();
-  } catch (err) {
-    toast(`Impossible de rejoindre : ${(err as Error).message}`, true);
-  }
-}
-
-$('ev-join').onclick = async () => {
-  const code = $<HTMLInputElement>('ev-code').value.trim().toUpperCase();
-  if (code.length !== 6) { toast('Le code fait 6 caractères.'); return; }
-  const e = await eventByCode(code).catch(() => null);
-  if (!e) { toast('Aucune sortie avec ce code.'); return; }
-  joinEvent(e);
-};
-
-// ---- Inviter des amis : parcours, heure, type, puis feuille de partage ----
-const eventUrl = (code: string) => `${location.origin}${location.pathname}?event=${code}`;
-const inviteText = (e: VeloEvent) => `🚴 ${e.title} sur Vélo Maison, ${fmtWhen(e.start_at)} (${e.route_name}). Touche le lien pour me rejoindre :`;
-function relWhen(iso: string) {
-  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
-  if (m <= 0) return m > -120 ? 'en cours' : 'terminé';
-  if (m < 60) return `dans ${m} min`;
-  if (m < 24 * 60) return `dans ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
-  return `dans ${Math.round(m / 1440)} j`;
-}
-async function shareEvent(e: VeloEvent) {
-  const url = eventUrl(e.code);
-  if (navigator.share) { try { await navigator.share({ title: e.title, text: inviteText(e), url }); return; } catch { /* annulé */ return; } }
-  await navigator.clipboard?.writeText(`${inviteText(e)} ${url}`).catch(() => {});
-  toast('🔗 Lien copié : colle-le dans un message');
-}
-/** Le nom suffit pour rouler avec les autres (pas de compte). */
-function ensureName(): Promise<string> {
-  const n = localStorage.getItem('mpName')?.trim();
-  if (n) return Promise.resolve(n);
-  return new Promise((res) => {
-    const sh = $('name-sheet');
-    sh.classList.remove('hidden');
-    setTimeout(() => mpName.focus(), 50);
-    $('name-ok').onclick = () => {
-      const v = mpName.value.trim();
-      if (!v) { mpName.focus(); return; }
-      localStorage.setItem('mpName', v);
-      sh.classList.add('hidden');
-      renderMe();
-      res(v);
-    };
-  });
-}
-function renderMe() { $('mp-me-name').textContent = localStorage.getItem('mpName') || 'pas encore choisi'; }
-$('mp-rename').onclick = () => { localStorage.removeItem('mpName'); mpName.value = ''; void ensureName(); };
-
-let invKind: 'sortie' | 'course' = 'sortie';
-let invWhen = 'soon';
-const invDate = $<HTMLInputElement>('inv-date'), invTime = $<HTMLInputElement>('inv-time');
-function invStart(): Date {
-  const d = new Date();
-  const at = (days: number, h: number, m: number) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(h, m, 0, 0); return x; };
-  switch (invWhen) {
-    case 'soon': d.setMinutes(d.getMinutes() + 10, 0, 0); return d;
-    case '30': d.setMinutes(d.getMinutes() + 30, 0, 0); return d;
-    case 'tonight': return at(new Date().getHours() >= 18 ? 1 : 0, 18, 30);
-    case 'tomorrow': return at(1, 18, 30);
-    default: return new Date(`${invDate.value}T${invTime.value || '18:30'}`);
-  }
-}
-function renderInvWhen() {
-  const opts: [string, string][] = [['soon', 'Dans 10 min'], ['30', 'Dans 30 min'], ['tonight', new Date().getHours() >= 18 ? 'Demain 18 h 30' : 'Ce soir 18 h 30'], ['tomorrow', 'Demain 18 h 30'], ['custom', '📅 Autre…']];
-  const box = $('inv-when');
-  box.innerHTML = '';
-  for (const [id, label] of opts.filter((o, k, a) => a.findIndex((x) => x[1] === o[1]) === k)) {
-    const b = document.createElement('button');
-    b.className = `chip-f${invWhen === id ? ' on' : ''}`; b.textContent = label;
-    b.onclick = () => { invWhen = id; renderInvWhen(); };
-    box.append(b);
-  }
-  $('inv-custom').classList.toggle('hidden', invWhen !== 'custom');
-  const st = invStart();
-  $('inv-when-txt').textContent = Number.isNaN(st.getTime()) ? 'Choisis le jour et l’heure.' : `Départ ${st.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`;
-}
-invDate.oninput = invTime.oninput = renderInvWhen;
-document.querySelectorAll<HTMLButtonElement>('#inv-kind button').forEach((b) => (b.onclick = () => {
-  invKind = b.dataset.k as 'sortie' | 'course';
-  document.querySelectorAll('#inv-kind button').forEach((x) => x.classList.toggle('on', x === b));
-}));
-$('inv-open').onclick = async () => {
-  if (!mp.available) { toast('Le serveur multijoueur n’est pas configuré.'); return; }
-  await ensureName();
-  const sel = $<HTMLSelectElement>('inv-route');
-  sel.innerHTML = (route ? `<option value="__current">Parcours chargé : ${route.name.replace(/</g, '')} (${(route.lengthM / 1000).toFixed(1)} km)</option>` : '')
-    + LIBRARY.map((r) => `<option value="${r.id}">${r.name}${r.virtual ? ' · imaginaire' : ''} · ${knownKm(r) ?? approxKm(r)} km</option>`).join('');
-  const t = new Date(Date.now() + 864e5);
-  invDate.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-  invTime.value = '18:30';
-  renderInvWhen();
-  $('inv-form').classList.remove('hidden'); $('inv-done').classList.add('hidden');
-  $('inv-sheet').classList.remove('hidden');
-};
-$('inv-cancel').onclick = $('inv-close').onclick = () => $('inv-sheet').classList.add('hidden');
-let invEvent: VeloEvent | null = null;
-$('inv-go').onclick = async () => {
-  const btn = $<HTMLButtonElement>('inv-go');
-  const start = invStart();
-  if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60000) { toast('Choisis une heure de départ à venir.'); return; }
-  btn.disabled = true; btn.textContent = 'Préparation du parcours…';
-  try {
-    const v = $<HTMLSelectElement>('inv-route').value;
-    if (v !== '__current') { const r = LIBRARY.find((x) => x.id === v)!; await loadRoute(() => fetchLibraryGpx(r), r.name); }
-    if (!route) throw new Error('parcours introuvable');
-    btn.textContent = 'Création de l’invitation…';
-    const title = $<HTMLInputElement>('inv-title').value.trim() || (invKind === 'course' ? `Course de ${playerName()}` : `Sortie de ${playerName()}`);
-    const e = await createEvent(title, invKind, start, route, playerName());
-    invEvent = e;
-    $('inv-code').textContent = e.code;
-    $('inv-summary').textContent = `${e.title} · ${fmtWhen(e.start_at)} · ${e.route_name}`;
-    $('inv-form').classList.add('hidden'); $('inv-done').classList.remove('hidden');
-    await joinEvent({ ...e, route_points: undefined }, false);
-    renderEvents();
-    void shareEvent(e);
-  } catch (err) {
-    toast(`Invitation impossible : ${(err as Error).message}`, true);
-  } finally { btn.disabled = false; btn.textContent = '📤 Créer et envoyer l’invitation'; }
-};
-$('inv-share').onclick = () => { if (invEvent) void shareEvent(invEvent); };
-$('inv-copy').onclick = async () => { if (!invEvent) return; await navigator.clipboard?.writeText(`${inviteText(invEvent)} ${eventUrl(invEvent.code)}`).catch(() => {}); toast('🔗 Lien copié'); };
-$('inv-wa').onclick = () => { if (invEvent) window.open(`https://wa.me/?text=${encodeURIComponent(`${inviteText(invEvent)} ${eventUrl(invEvent.code)}`)}`, '_blank'); };
-renderMe();
-
-/** Compte à rebours, départ automatique et arrivée. */
-function tickEvent() {
-  const banner = $('ev-banner');
-  const cd = $('countdown');
-  if (!currentEvent || mode !== 'route') { banner.classList.add('hidden'); cd.classList.add('hidden'); return; }
-  const startMs = Date.parse(currentEvent.start_at);
-  const dt = Math.ceil((startMs - Date.now()) / 1000);
-  if (!eventStarted && dt > 0) {
-    banner.classList.remove('hidden');
-    banner.textContent = `${currentEvent.kind === 'course' ? '🏁 Course' : '🚴 Sortie'} « ${currentEvent.title} » · départ dans ${fmtTime(dt)} · ${mp.active().length + 1} inscrit(s)`;
-    cd.classList.toggle('hidden', dt > 10);
-    cd.textContent = String(dt);
-    return;
-  }
-  if (!eventStarted) {
-    eventStarted = true;
-    cd.textContent = 'Partez !';
-    cd.classList.remove('hidden');
-    setTimeout(() => cd.classList.add('hidden'), 1500);
-    routeD = 0; virtSpeed = 0; eventPower = { sum: 0, n: 0 };
-    if (running) { running = false; $('btn-stop').click(); }
-    if (!running) $('btn-start').click();
-  }
-  if (eventStarted && !eventFinished && route) {
-    if (running) { eventPower.sum += live.powerW ?? 0; eventPower.n++; }
-    const t = Math.max(0, Math.round((Date.now() - startMs) / 1000));
-    banner.classList.remove('hidden');
-    banner.textContent = `${currentEvent.kind === 'course' ? '🏁' : '🚴'} ${currentEvent.title} · ${fmtTime(t)} · ${((route.lengthM - routeD) / 1000).toFixed(1)} km restants`;
-    if (routeD >= route.lengthM - 1) {
-      eventFinished = true;
-      const ev = currentEvent;
-      submitResult(ev.id, playerName(), t, eventPower.n ? eventPower.sum / eventPower.n : 0)
-        .catch(() => {})
-        .finally(() => showEventResults(ev));
-    }
-  }
-}
-setInterval(tickEvent, 1000);
-
-async function showEventResults(e: VeloEvent) {
-  $('board-title').textContent = `Résultats · ${e.title}`;
-  const ol = $('board');
-  ol.innerHTML = '<li><span>Chargement…</span></li>';
-  $('board-sheet').classList.remove('hidden');
-  try {
-    const rows = await eventResults(e.id);
-    ol.innerHTML = '';
-    for (const r of rows) {
-      const li = document.createElement('li');
-      if (r.me) li.className = 'me';
-      const n = document.createElement('span'); n.textContent = r.name;
-      const t = document.createElement('b'); t.textContent = `${fmtTime(r.time)}${r.watts ? ` · ${r.watts} W` : ''}`;
-      li.append(n, t);
-      ol.append(li);
-    }
-  } catch (err) { ol.innerHTML = `<li><span>${(err as Error).message}</span></li>`; }
-}
-
-renderEvents();
-{
-  const code = new URLSearchParams(location.search).get('event');
-  if (code) eventByCode(code).then((e) => e && joinEvent(e)).catch(() => {});
 }
 
 $<HTMLInputElement>('gpx').onchange = (e) => {
@@ -1873,7 +1698,6 @@ if (new URLSearchParams(location.search).has('shared')) {
 }
 
 let libFilter = 'all';
-const TERRAIN_ICON = { plat: '▬', 'vallonné': '〰', montagne: '⛰' } as const;
 function renderLibrary() {
   const list = $('lib-list');
   list.innerHTML = '';
@@ -1891,16 +1715,18 @@ function renderLibrary() {
     const b = document.createElement('button');
     b.className = 'lib-card' + (route?.name === r.name ? ' sel' : '');
     const t = r.terrain ?? 'vallonné';
-    b.innerHTML = `<span class="lib-top"><b></b><em class="t-${t}">${TERRAIN_ICON[t]} ${t}</em></span><span class="lib-meta"></span><span class="lib-desc"></span>`;
-    b.querySelector('b')!.textContent = r.name;
     const climb = knownClimb(r), km = knownKm(r);
-    b.querySelector('.lib-meta')!.innerHTML = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${km ?? `${r.virtual ? '' : '≈ '}${approxKm(r)}`} km · <b class="lib-climb">D+ ${climb !== undefined ? `${climb} m` : '…'}</b>`;
+    b.innerHTML = `<span class="borne t-${t}" title="${t}"><b>${Math.round(Number(km ?? approxKm(r)))}<small>km</small></b></span><span><span class="n"></span><span class="lib-meta"></span><span class="lib-desc"></span></span>`;
+    b.querySelector('.n')!.textContent = r.name;
+    b.querySelector('.lib-meta')!.textContent = `${r.loop ? 'Boucle' : 'Aller simple'}${climb !== undefined ? ` · ${climb} m de montée` : ''}`;
     b.querySelector('.lib-desc')!.textContent = r.description;
     b.onclick = async () => {
       list.querySelectorAll('.lib-card').forEach((c) => c.classList.remove('sel'));
       b.classList.add('sel');
+      toast('Chargement du parcours…');
       $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
       await loadRoute(() => fetchLibraryGpx(r), r.name);
+      if (route?.name === r.name) { $('toast').classList.add('hidden'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
       if (route && !r.virtual) { rememberClimb(r, route.climbM, route.lengthM / 1000); renderLibrary(); }
     };
     list.append(b);
@@ -1918,8 +1744,8 @@ async function fillClimbs() {
     try {
       const rt = parseGpx(await fetchLibraryGpx(r));
       rememberClimb(r, rt.climbM, rt.lengthM / 1000);
-      const meta = [...document.querySelectorAll('.lib-card b')].find((x) => x.textContent === r.name)?.closest('.lib-card')?.querySelector('.lib-meta');
-      if (meta) meta.innerHTML = `${r.loop ? '↻ Boucle' : '→ Aller simple'} · ${(rt.lengthM / 1000).toFixed(1)} km · <b class="lib-climb">D+ ${Math.round(rt.climbM)} m</b>`;
+      const meta = [...document.querySelectorAll('.lib-card .n')].find((x) => x.textContent === r.name)?.closest('.lib-card')?.querySelector('.lib-meta');
+      if (meta) meta.textContent = `${r.loop ? 'Boucle' : 'Aller simple'} · ${Math.round(rt.climbM)} m de montée`;
     } catch { /* hors ligne : on réessaiera plus tard */ break; }
     await new Promise((res) => setTimeout(res, 1200)); // reste poli avec le serveur de calcul
   }
@@ -1943,39 +1769,74 @@ $('ride-route').onclick = () => {
 
 // ---- Multijoueur ----
 const mp = new Multiplayer(() => renderRiders());
-const mpName = $<HTMLInputElement>('mp-name');
-const mpRoom = $<HTMLInputElement>('mp-room');
-mpName.value = localStorage.getItem('mpName') ?? '';
-mpName.onchange = () => localStorage.setItem('mpName', mpName.value.trim());
-const playerName = () => mpName.value.trim() || 'Cycliste';
-const slug = (t: string) => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const playerName = () => group.name();
+const group = setupGroup({
+  mp,
+  route: () => route,
+  useRoute,
+  async loadLibrary(id) {
+    const r = LIBRARY.find((x) => x.id === id)!;
+    await useRoute(parseGpx(await fetchLibraryGpx(r), r.name));
+    if (route && !r.virtual) rememberClimb(r, route.climbM, route.lengthM / 1000);
+  },
+  openRide() { selectMode('route'); showPage('ride'); },
+  page: () => currentPage,
+  showPage,
+  launch(fromM, wk) {
+    selectMode('route');
+    showPage('ride');
+    if (startedAt) resetRide();
+    groupWk = wk ? { ...wk, shift: 0 } : null;
+    $('btn-start').click();
+    routeD = joinD = fromM;
+  },
+  jumpTo(d) { joinD += d - routeD; routeD = d; if (route) scenery.update(d); },
+  running: () => running,
+  riding: () => !!startedAt,
+  distance: () => routeD,
+  power: () => live.powerW ?? 0,
+  trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : 'on'),
+  openDevices: () => $('devices').classList.remove('hidden'),
+  kit: () => scenery.overlay.kit,
+  weight: () => profile.weightKg,
+  setWeight(kg) { profile = { ...profile, weightKg: kg, ftp: Math.round((kg * 2.5) / 5) * 5 }; saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); },
+  fmtTime,
+  workouts: () => [...loadCustom(), ...WORKOUTS.filter((w) => w.id !== 'ftp-ramp')],
+  workout: () => workout.id,
+  drawWorkout: (c, w) => drawWorkoutOn(c, w, false),
+  ftp: () => ftp,
+});
 
-$('mp-join').onclick = async () => {
-  const btn = $<HTMLButtonElement>('mp-join');
-  if (mp.joined) { await mp.leave(); btn.textContent = 'Rejoindre le salon'; return; }
-  if (!route) { alert('Charge d’abord la trace GPX du parcours.'); return; }
-  const room = slug(mpRoom.value || route.name);
-  if (!room) return;
-  btn.disabled = true;
-  try {
-    await mp.join(room, playerName());
-    mp.send(playerName(), routeD, live.powerW ?? 0, virtSpeed * 3.6);
-    btn.textContent = `Quitter « ${room} »`;
-  } catch (e) {
-    alert((e as Error).message);
-  } finally {
-    btn.disabled = false;
+// ---- Lièvre : mêmes réglages sur la fiche du parcours et dans les options pendant la sortie ----
+function renderHare() {
+  for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
+    const q = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+    q<HTMLInputElement>('[data-h=on]').checked = hare.on;
+    q('.hare-set').classList.toggle('hidden', !hare.on);
+    q('[data-h=wkg]').textContent = wkgText(hare.wkg);
+    const w = Math.round(hare.wkg * profile.weightKg);
+    q('[data-h=info]').textContent = `${w} W pour toi, soit ${Math.round((w / ftp) * 100)} % de ta FTP.`;
+    q<HTMLInputElement>('[data-h=waits]').checked = hare.waits;
   }
-};
-if (!mp.available) {
-  $<HTMLButtonElement>('mp-join').disabled = true;
-  $('mp-join').textContent = 'Multijoueur bientôt disponible';
+  $('hare-menu').classList.toggle('hidden', mode !== 'route' || mp.racing);
 }
+for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
+  const change = () => { saveHare(hare); renderHare(); renderRiders(); };
+  box.querySelector<HTMLInputElement>('[data-h=on]')!.onchange = (e) => { hare.on = (e.target as HTMLInputElement).checked; placeHare(); change(); };
+  box.querySelector<HTMLInputElement>('[data-h=waits]')!.onchange = (e) => { hare.waits = (e.target as HTMLInputElement).checked; change(); };
+  box.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => (b.onclick = () => {
+    hare.wkg = clampWkg(hare.wkg + Number(b.dataset.step));
+    const h = bots.find((x) => x.id === HARE_ID);
+    if (h) { h.wkg = hare.wkg; h.name = `Lièvre · ${wkgText(hare.wkg)} W/kg`; }
+    change();
+  }));
+}
+renderHare();
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * 3.6 : 0, at: Date.now(), kit: kitFor(b.id) })) : [];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : kitFor(b.id) })) : [];
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
-    ? [{ id: 'ghost', name: `👻 Moi (${ghost.date})`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
+    ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];
   const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders, ...g];
   lanes = assignLanes(raw, routeD, lanes);
@@ -1987,14 +1848,29 @@ function renderRiders() {
   board.classList.toggle('hidden', mode !== 'route' || !others.length);
   document.body.classList.toggle('racing', mode === 'route' && others.length > 0);
   if (mode !== 'route' || !others.length) return;
-  mp.kit = scenery.overlay.kit;
   const me: RaceRider = { id: mp.id, name: 'Toi', d: routeD, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit };
   const all: RaceRider[] = [...others.map((o) => ({ id: o.id, name: o.name, d: o.d, speed: o.speed ?? 0, me: false, kit: o.kit })), me].sort((a, b) => b.d - a.d);
+  // avec le lièvre seul, ou dans une sortie de groupe sans course : pas de classement, juste qui est où
+  if (group.friendly || others.every((o) => o.id === HARE_ID || o.id === 'ghost')) {
+    $('race-pos').innerHTML = '';
+    const mine = all.findIndex((r) => r.me), from = Math.max(0, Math.min(mine - 3, all.length - 7));
+    for (const r of all.slice(from, from + 7)) {
+      const li = document.createElement('li');
+      if (r.me) li.className = 'me';
+      const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = r.kit?.base ?? '#888';
+      const name = document.createElement('span'); name.textContent = r.id === HARE_ID ? `Lièvre ${wkgText(hare.wkg)}` : r.name.split(' · ')[0];
+      const b = document.createElement('b'), gap = Math.round(r.d - routeD);
+      b.textContent = r.me ? '' : Math.abs(gap) < 3 ? 'à côté' : `${gap > 0 ? '+' : '−'}${fmtGapM(Math.abs(gap))}`;
+      li.append(dot, name, b);
+      ul.append(li);
+    }
+    return;
+  }
   const meIdx = all.findIndex((r) => r.me);
   const np = nextPrime(routeD);
   const pts = primePts.get(mp.id);
   $('race-pos').innerHTML = `<b>${meIdx + 1}<sup>${meIdx ? 'e' : 'er'}</sup></b> / ${all.length}${pts ? ` · <span class="pts">${pts} pts</span>` : ''}`
-    + (np ? `<div class="race-prime">${np.kind === 'sprint' ? '🟢' : '⛰️'} ${np.name} · ${fmtKm(np.atM - routeD)}</div>` : '');
+    + (np ? `<div class="race-prime">${np.name} · ${fmtKm(np.atM - routeD)}</div>` : '');
   const groups = makeGroups(all, gapClock, elapsed);
   const line = (r: RaceRider, rank: number, info: string) => {
     const li = document.createElement('li');
@@ -2027,7 +1903,7 @@ function renderRiders() {
       g.riders.forEach((r, k) => {
         if (Math.abs(k - i) > 2) return;
         const sec = vsMe(r);
-        line(r, rank + k + 1, r.me ? `${(r.d / 1000).toFixed(1)} km` : sec === 0 ? 'roue' : `${sec > 0 ? '+' : '−'}${fmtGap(Math.abs(sec))}`);
+        line(r, rank + k + 1, r.me ? `${(r.d / 1000).toFixed(1).replace('.', ',')} km` : sec === 0 ? 'roue' : `${sec > 0 ? '+' : '−'}${fmtGap(Math.abs(sec))}`);
       });
     } else if (g.riders.length <= 2 && lines < 4) {
       g.riders.forEach((r, k) => line(r, rank + k + 1, ''));
@@ -2037,6 +1913,7 @@ function renderRiders() {
   }
 }
 const fmtKm = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
+const fmtGapM = (m: number) => (m < 1000 ? `${m} m` : fmtKm(m));
 function fmtGap(s: number) { return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; }
 setInterval(renderRiders, 1000);
 
@@ -2065,7 +1942,7 @@ function fillPlanSelect() {
   if (g) {
     const o = document.createElement('option');
     o.value = 'goal';
-    o.textContent = `🎯 ${g.name}`;
+    o.textContent = g.name;
     planSelect.append(o);
   }
   for (const p of PLANS) {
@@ -2214,19 +2091,19 @@ function updateVerdict() {
   const a = assess(inp);
   const o = a.outlook!;
   const lv = inp.level!;
-  const color = o.chance >= 60 ? '#3ad07a' : o.chance >= 30 ? '#ff7a1a' : '#e5484d';
-  const kmh = ((inp.distanceKm ?? 0) / (inp.targetMin / 60)).toFixed(1);
-  const realKmh = ((inp.distanceKm ?? 0) / (o.realisticMin / 60)).toFixed(1);
+  const color = o.chance >= 60 ? '#3ad07a' : o.chance >= 30 ? '#ff8a2b' : '#e5484d';
+  const kmh = ((inp.distanceKm ?? 0) / (inp.targetMin / 60)).toFixed(1).replace('.', ',');
+  const realKmh = ((inp.distanceKm ?? 0) / (o.realisticMin / 60)).toFixed(1).replace('.', ',');
   let html = `<div class="chance"><span class="chance-n" style="color:${color}">${o.chance} %</span><span style="flex:1"><b style="color:${color}">${VERDICT_LABEL[a.verdict]}</b><br><small>chances de réussir au ${fmtDate(inp.raceDate)}</small><span class="chance-bar"><i style="width:${o.chance}%;background:${color}"></i></span></span></div>
-    Pour ${inp.distanceKm} km et ${inp.climbM} m de D+ à <b>${kmh} km/h</b> (${FORMATS.find((x) => x.id === inp.formatId)!.group === 'Triathlon' ? 'seul, en position aéro' : 'en profitant des roues dans les groupes'}), il faut rouler autour de <b>${o.req.cruiseW} W</b> (${(o.req.cruiseW / (o.raceWeightKg ?? lv.massKg)).toFixed(1)} W/kg) : c’est ${o.req.pct} % d’une FTP de <b>${o.req.ftp} W</b>.<br>
+    Pour ${inp.distanceKm} km et ${inp.climbM} m de D+ à <b>${kmh} km/h</b> (${FORMATS.find((x) => x.id === inp.formatId)!.group === 'Triathlon' ? 'seul, en position aéro' : 'en profitant des roues dans les groupes'}), il faut rouler autour de <b>${o.req.cruiseW} W</b> (${(o.req.cruiseW / (o.raceWeightKg ?? lv.massKg)).toFixed(1).replace('.', ',')} W/kg) : c’est ${o.req.pct} % d’une FTP de <b>${o.req.ftp} W</b>.<br>
     Ta FTP aujourd’hui : <b>${lv.ftp} W</b>. Dans ${Math.round(o.weeks)} semaines, avec ${inp.peakHours} h/sem. au pic et une CTL de départ de ${lv.ctl}, on peut attendre environ <b>${o.expected.mean} W</b> (+${o.expected.gainPct} %, à ±${Math.round(o.expected.sigma)} W selon ta réponse à l’entraînement).`;
   const wp = inp.weight;
   if (wp && wp.targetKg < wp.startKg && o.raceWeightKg !== undefined) {
     const lost = wp.startKg - o.raceWeightKg, need = Math.ceil((wp.startKg - wp.targetKg) / 0.5) + 1;
     $('g-weight-hint').textContent = o.raceWeightKg <= wp.targetKg + 0.05
       ? `Perte prudente de 0,5 kg/sem. au plus : ${wp.targetKg} kg atteints avant le jour J.`
-      : `À 0,5 kg/sem. au plus, tu seras à ${o.raceWeightKg.toFixed(1)} kg le jour J (−${lost.toFixed(1)} kg). Il faudrait ${need} semaines pour atteindre ${wp.targetKg} kg.`;
-    html += `<br>Poids prévu le jour J : <b>${o.raceWeightKg.toFixed(1)} kg</b> (−${lost.toFixed(1)} kg), soit ${(o.expected.mean / o.raceWeightKg).toFixed(2)} W/kg avec la FTP attendue, contre ${(lv.ftp / wp.startKg).toFixed(2)} aujourd’hui. Le calcul de vitesse et de chances en tient compte.`;
+      : `À 0,5 kg/sem. au plus, tu seras à ${o.raceWeightKg.toFixed(1).replace('.', ',')} kg le jour J (−${lost.toFixed(1).replace('.', ',')} kg). Il faudrait ${need} semaines pour atteindre ${wp.targetKg} kg.`;
+    html += `<br>Poids prévu le jour J : <b>${o.raceWeightKg.toFixed(1).replace('.', ',')} kg</b> (−${lost.toFixed(1).replace('.', ',')} kg), soit ${(o.expected.mean / o.raceWeightKg).toFixed(2).replace('.', ',')} W/kg avec la FTP attendue, contre ${(lv.ftp / wp.startKg).toFixed(2).replace('.', ',')} aujourd’hui. Le calcul de vitesse et de chances en tient compte.`;
   } else $('g-weight-hint').textContent = 'Indique un poids visé plus bas pour que le plan en tienne compte (0,5 kg/sem. au plus).';
   const rw = restartWeeks(lv.since, lv.breakMonths);
   const c0 = startCtl(lv.ctl, lv.hoursPerWeek, lv.since, lv.breakMonths);
@@ -2244,7 +2121,7 @@ function updateVerdict() {
       const tot = aimInfo.peak + Math.max(tv.runKm, inp.run.kmPerWeek) / (inp.run.vmaKmh * 0.7) + (Math.max(tv.swimKm, inp.swim.kmPerWeek) * 10 * (inp.swim.cssS + 12)) / 3600;
       if (tot > 15) warn.push(`Au total, environ ${fmtMin(tot * 60)} d’entraînement par semaine au pic (3 sports) : c’est beaucoup, garde au moins un jour de repos complet.`);
     }
-    if (warn.length) html += `<div class="warn">${warn.map((w) => `⚠️ ${w}`).join('<br>')}</div>`;
+    if (warn.length) html += `<div class="warn">${warn.map((w) => w).join('<br>')}</div>`;
   }
   html += volumeHtml(inp, lv);
   html += `<br><small>Les blocs « allure course » du plan seront à ${a.racePct} % de ta FTP.</small><div class="alt">`;
@@ -2265,7 +2142,7 @@ function volumeHtml(inp: GoalInput, lv: Level) {
   const bikePeak = Math.max(v.need ?? 16, fm?.bikeH ?? 0);
   const row = (sport: string, now: string, peak: string, avg: string) => `<tr><td>${sport}</td><td>${now}</td><td><b>${peak}</b></td><td>${avg}</td></tr>`;
   const longNeed = Math.max(fm?.longMin ?? 0, Math.min(inp.targetMin * 0.85, 300));
-  let rows = row('🚴 Vélo', `${lv.hoursPerWeek} h`, v.need ? `${bikePeak} h · ${Math.round(bikePeak * kmh)} km` : '> 16 h', v.need ? `${Math.round(bikePeak * 0.75 * 2) / 2} h · ${Math.round(bikePeak * 0.75 * kmh)} km` : '—');
+  let rows = row('Vélo', `${lv.hoursPerWeek} h`, v.need ? `${bikePeak} h · ${Math.round(bikePeak * kmh)} km` : '> 16 h', v.need ? `${Math.round(bikePeak * 0.75 * 2) / 2} h · ${Math.round(bikePeak * 0.75 * kmh)} km` : '—');
   rows += row('↳ Sortie longue', `${fmtMin(lv.longestMin)}`, fmtMin(longNeed), '—');
   let totalPeak = bikePeak, totalNow = lv.hoursPerWeek;
   if (f.group === 'Triathlon' && inp.run && inp.swim) {
@@ -2273,8 +2150,8 @@ function volumeHtml(inp: GoalInput, lv: Level) {
     const runH = (km: number) => km / (inp.run!.vmaKmh * 0.7);
     const swimH = (km: number) => (km * 10 * (inp.swim!.cssS + 12)) / 3600;
     const runPeak = Math.max(tv.runKm, inp.run.kmPerWeek), swimPeak = Math.max(tv.swimKm, inp.swim.kmPerWeek);
-    rows += row('🏃 CAP', `${inp.run.kmPerWeek} km`, `${runPeak} km · ${fmtMin(runH(runPeak) * 60)}`, `${Math.round(runPeak * 0.75)} km`);
-    rows += row('🏊 Natation', `${inp.swim.kmPerWeek} km`, `${swimPeak} km · ${fmtMin(swimH(swimPeak) * 60)}`, `${Math.round(swimPeak * 0.75 * 10) / 10} km`);
+    rows += row('Course à pied', `${inp.run.kmPerWeek} km`, `${runPeak} km · ${fmtMin(runH(runPeak) * 60)}`, `${Math.round(runPeak * 0.75)} km`);
+    rows += row('Natation', `${inp.swim.kmPerWeek} km`, `${swimPeak} km · ${fmtMin(swimH(swimPeak) * 60)}`, `${Math.round(swimPeak * 0.75 * 10) / 10} km`);
     totalPeak += runH(runPeak) + swimH(swimPeak);
     totalNow += runH(inp.run.kmPerWeek) + swimH(inp.swim.kmPerWeek);
     const tp = Math.max(totalPeak, fm?.totalH ?? 0);
@@ -2284,7 +2161,7 @@ function volumeHtml(inp: GoalInput, lv: Level) {
   const warn: string[] = [];
   if (fm && inp.peakHours < fm.bikeH) warn.push(`${String(inp.peakHours).replace('.', ',')} h de vélo au pic, c’est trop peu pour ce format : compte au moins ${fm.bikeH} h, avec une sortie longue de ${fmtMin(longNeed)}.`);
   if (!lv.hoursPerWeek) warn.push('Ton volume de vélo actuel est à 0 h : l’appli ne voit que les sorties faites sur le home trainer. Indique ton vrai volume (sorties dehors comprises) dans « Vélo actuellement ».');
-  return `${warn.length ? `<div class="warn">${warn.map((w) => `⚠️ ${w}`).join('<br>')}</div>` : ''}<h4 class="g-sub">Volume pour réussir (3 chances sur 4)</h4>
+  return `${warn.length ? `<div class="warn">${warn.map((w) => w).join('<br>')}</div>` : ''}<h4 class="g-sub">Volume pour réussir (3 chances sur 4)</h4>
     <table class="vol"><tr><th></th><th>Actuel</th><th>Au pic</th><th>Moyenne</th></tr>${rows}</table>
     <small>Chances selon tes heures de vélo au pic : ${chances}.${f.group === 'Triathlon' ? ' Les repères CAP et natation sont ceux qu’il faut pour finir bien le format, sans te griller pour le vélo.' : ''}</small>`;
 }
@@ -2348,7 +2225,7 @@ function startPlanSession(key: string, workoutId: string) {
     const o = document.createElement('option');
     o.value = w.id;
     o.className = 'plan-opt';
-    o.textContent = `🎯 ${w.name}`;
+    o.textContent = w.name;
     select.prepend(o);
   }
   select.value = w.id;
@@ -2379,7 +2256,7 @@ function renderPlan() {
         go.onclick = () => startPlanSession(`${n.week}-${n.index}`, n.workoutId);
         next.append(go);
       }
-    } else next.textContent = `Plan terminé, bravo ! 🎉 (${total} séances)`;
+    } else next.textContent = `Plan terminé, bravo ! (${total} séances)`;
   }
   const weeks = $('plan-weeks');
   weeks.innerHTML = '';
@@ -2404,7 +2281,7 @@ function renderPlan() {
       if (active) {
         const mark = document.createElement('button');
         mark.className = 'ghost';
-        mark.textContent = isDone ? '↺' : '✓';
+        mark.textContent = isDone ? 'Annuler' : 'Fait';
         mark.title = isDone ? 'Marquer à faire' : 'Marquer comme faite';
         mark.onclick = () => {
           active.done = isDone ? active.done.filter((k) => k !== key) : [...active.done, key];
@@ -2431,6 +2308,87 @@ applyKit();
 drawWorkout();
 render();
 renderHistory();
+
+// ---- Strava ----
+const stravaBusy = new Set<string>();
+const stravaMsg = (t: string) => { $('strava-msg').textContent = t; };
+/** Envoie une sortie ; si le réseau manque, elle repart toute seule plus tard. */
+async function sendStrava(r: Ride, quiet = false) {
+  if (stravaBusy.has(r.startedAt)) return;
+  stravaBusy.add(r.startedAt);
+  queueRide(r.startedAt); // gardée jusqu'à confirmation, même si l'appli est fermée entre-temps
+  renderStravaRide();
+  try {
+    const { rideToFit } = await import('./fit');
+    const id = await stravaUpload(r, rideToFit(r), r.samples.some((s) => s.lat !== undefined));
+    markSent(r.startedAt, id);
+    toast('Sortie envoyée sur Strava'); diag('Sortie envoyée sur Strava');
+  } catch (e) {
+    const err = e as StravaError;
+    if (!err.retry) unqueue(r.startedAt);
+    diag(`✗ Strava : ${err.message}`);
+    if (!quiet) toast(`Strava : ${err.message}.${err.retry ? ' La sortie est gardée, je réessaierai.' : ''}`);
+  } finally { stravaBusy.delete(r.startedAt); renderStrava(); renderStravaRide(); }
+}
+async function flushStrava() {
+  if (!stravaLinked() || !stravaQueued().length || !navigator.onLine) return;
+  const wait = new Set(stravaQueued());
+  const rides = (await listRides()).filter((r) => wait.has(r.startedAt));
+  for (const s of wait) if (!rides.some((r) => r.startedAt === s)) unqueue(s); // sortie supprimée depuis
+  for (const r of rides) await sendStrava(r, true);
+}
+/** Bouton Strava sur le bilan et sur la fiche d'une sortie. */
+function renderStravaRide() {
+  for (const [id, r] of [['sum-strava', lastRide], ['ride-strava', openedRide]] as const) {
+    const b = $<HTMLButtonElement>(id);
+    b.classList.toggle('hidden', !r);
+    if (!r) continue;
+    const sent = stravaSent(r.startedAt), busy = stravaBusy.has(r.startedAt);
+    b.disabled = busy || sent === '';
+    b.textContent = busy ? 'Envoi sur Strava…' : sent ? 'Voir sur Strava' : sent === '' ? 'Envoyée sur Strava' : 'Envoyer sur Strava';
+    b.onclick = () => {
+      if (sent) open(`https://www.strava.com/activities/${sent}`, '_blank', 'noopener');
+      else if (stravaLinked()) void sendStrava(r);
+      else void stravaByHand(r);
+    };
+  }
+}
+/** Sans compte relié : le fichier est enregistré et la page d'import de Strava s'ouvre. */
+async function stravaByHand(r: Ride) {
+  try { (await import('./fit')).downloadFit(r); open(STRAVA_UPLOAD, '_blank', 'noopener'); toast('Fichier enregistré : choisis-le sur la page Strava qui vient de s’ouvrir.'); }
+  catch (e) { toast(`Export impossible : ${(e as Error).message}`); }
+}
+function renderStrava() {
+  const c = loadStrava(), on = stravaLinked(), n = stravaQueued().length;
+  $('tile-strava').textContent = on ? `Relié${c.athlete ? ` · ${c.athlete}` : ''}${n ? ` · ${n} en attente` : ''}` : 'Relier';
+  $('strava-setup').classList.toggle('hidden', on);
+  $('strava-on').classList.toggle('hidden', !on);
+  $('strava-domain').textContent = location.hostname;
+}
+{
+  const c = loadStrava();
+  const id = $<HTMLInputElement>('strava-id'), sec = $<HTMLInputElement>('strava-secret'), auto = $<HTMLInputElement>('strava-auto');
+  id.value = c.clientId; sec.value = c.clientSecret; auto.checked = c.auto;
+  id.onchange = sec.onchange = () => saveStrava({ clientId: id.value.trim(), clientSecret: sec.value.trim() });
+  auto.onchange = () => saveStrava({ auto: auto.checked });
+  $('btn-strava').onclick = () => { const d = $<HTMLDetailsElement>('strava-panel'); d.open = !d.open; if (d.open) d.scrollIntoView({ behavior: 'smooth' }); };
+  $('strava-apps').onclick = () => open(STRAVA_APPS, '_blank', 'noopener');
+  $('strava-go').onclick = () => {
+    saveStrava({ clientId: id.value.trim(), clientSecret: sec.value.trim() });
+    if (!/^\d+$/.test(id.value.trim())) { stravaMsg('L’identifiant client est un nombre.'); return; }
+    if (sec.value.trim().length < 20) { stravaMsg('Colle aussi le code secret du client.'); return; }
+    stravaConnect();
+  };
+  $('strava-out').onclick = () => { if (confirm('Ne plus envoyer tes sorties sur Strava ?')) { stravaForget(); renderStrava(); renderStravaRide(); stravaMsg('Compte détaché.'); } };
+  renderStrava();
+  stravaReturn().then((ok) => {
+    if (!ok) return;
+    stravaMsg('C’est fait. Tes prochaines sorties partiront toutes seules.');
+    toast('Strava est relié', true); diag('Strava relié');
+  }).catch((e: Error) => { stravaMsg(`${e.message}.`); toast(`Strava : ${e.message}`); diag(`✗ Strava : ${e.message}`); }).finally(() => { renderStrava(); void flushStrava(); });
+  addEventListener('online', () => void flushStrava());
+  setInterval(() => void flushStrava(), 5 * 60_000);
+}
 
 // ---- Intervals.icu ----
 const icuCfg = loadIcu();
@@ -2470,7 +2428,7 @@ $('icu-plan').onclick = async () => {
       btn.textContent = p.steps.length ? 'Rouler' : 'Sans blocs';
       btn.disabled = !p.steps.length;
       btn.onclick = () => {
-        const w: Workout = { id: `icu-${p.id}`, name: `📅 ${p.name}`, steps: p.steps };
+        const w: Workout = { id: `icu-${p.id}`, name: p.name, steps: p.steps };
         icuWorkouts.set(w.id, w);
         startPlanSession('', w.id);
         planSessionKey = null;
@@ -2501,6 +2459,7 @@ function renderDiag() {
     row('Dernière commande', lastSent || '—'),
     row('Physique', `masse ${massKg} kg · CdA ${lastCda.toFixed(3)} · Crr ${env.crr} · air ${env.rho.toFixed(3)} · vent ${windNow.head.toFixed(0)} km/h de face`),
     row('Écran', `${innerWidth}×${innerHeight} · ×${devicePixelRatio}`),
+    row('3D', scenery.graphics),
     row('Navigateur', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90)),
   ].join('')}</dl>`;
   $('diag-log').textContent = diagLog.slice(-60).reverse().map((l) => `${new Date(l.t).toLocaleTimeString('fr-FR')}  ${l.msg}`).join('\n') || 'Rien pour l’instant.';
@@ -2562,7 +2521,7 @@ function parseDur(v: string) {
   if (v.includes(':')) { const [m, sec] = v.split(':'); return Math.max(0, Math.round(Number(m || 0) * 60 + Number(sec || 0))); }
   return Math.max(0, Math.round(Number(v) * 60)) || 0;
 }
-const zoneColor = (pct: number) => (pct < 60 ? '#3a6ea5' : pct < 76 ? '#3ad07a' : pct < 91 ? '#e6c229' : pct < 106 ? '#ff7a1a' : '#e5484d');
+const zoneColor = (pct: number) => (pct < 60 ? '#3a6ea5' : pct < 76 ? '#3ad07a' : pct < 91 ? '#f2d02c' : pct < 106 ? '#ff8a2b' : '#e5484d');
 
 function renderMyWorkouts() {
   const ul = $('my-wk');
@@ -2579,10 +2538,10 @@ function renderMyWorkouts() {
       const b = document.createElement('button');
       b.className = cls; b.textContent = txt; b.title = title; b.onclick = fn; btns.append(b);
     };
-    mk('▶', 'secondary', () => { fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
-    mk('✎', 'ghost', () => openEditor(w), 'Modifier');
+    mk('Rouler', 'secondary', () => { fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
+    mk('Modifier', 'ghost', () => openEditor(w), 'Modifier');
     mk('⤓', 'ghost', () => downloadZwo(w), 'Exporter .zwo');
-    mk('🗑', 'ghost', () => {
+    mk('Supprimer', 'ghost', () => {
       if (!confirm(`Supprimer « ${w.name} » ?`)) return;
       saveCustom(loadCustom().filter((x) => x.id !== w.id));
       if (workout.id === w.id) workout = WORKOUTS[0];
@@ -2804,7 +2763,7 @@ function pickToday(tsb: number, ctl: number): TodayPick {
         const kicker = `Séance du jour · sem. ${wi + 1} · ${week.phase}`;
         if (pick) return { w: pick.x, key: `${wi}-${pick.i}`, kicker, done: prog.done.includes(`${wi}-${pick.i}`), why: list.length > 1 ? `Aussi aujourd’hui : ${list.filter((y) => y !== pick).map((y) => y.x.name).join(', ')}` : undefined };
         const n = nextSession(plan, prog);
-        if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos 😌', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
+        if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
       }
     }
     const n = nextSession(plan, prog);
@@ -2815,7 +2774,7 @@ function pickToday(tsb: number, ctl: number): TodayPick {
   if (ctl >= 5 && tsb < -25) return { w: workoutById('recup30')!, kicker: 'Suggestion du jour', why: 'Tu es très fatigué : récupération facile.' };
   if (ctl >= 5 && tsb < -10) return { w: workoutById('endurance60')!, kicker: 'Suggestion du jour', why: 'Fatigue présente : endurance tranquille.' };
   if (ctl >= 5 && tsb > 5) return { w: workoutById(ctl > 40 ? 'seuil2x15' : 'sweetspot3x10')!, kicker: 'Suggestion du jour', why: 'Tu es frais : bon jour pour une séance de qualité.' };
-  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : choisis-en un dans l’onglet Plan.' };
+  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : choisis-en un dans Séances, « Mon plan ».' };
 }
 
 let todayPick: TodayPick | null = null;
@@ -2850,15 +2809,15 @@ async function renderToday() {
   $('ht-zone').textContent = zname;
   $('ht-tss').textContent = gs.sport ? '—' : String(k.tss);
   $('ht-kj').textContent = gs.sport ? '—' : String(k.kj);
-  $('h-today').style.setProperty('--zc', zi >= 0 ? (hard < 60 ? '#5b8fd0' : hard < 76 ? '#3ad07a' : hard < 91 ? '#e6c229' : hard < 106 ? '#ff7a1a' : '#e5484d') : gs.sport === 'run' ? '#3ad07a' : '#2bb3ff');
+  $('h-today').style.setProperty('--zc', zi >= 0 ? (hard < 60 ? '#5b8fd0' : hard < 76 ? '#3ad07a' : hard < 91 ? '#f2d02c' : hard < 106 ? '#ff8a2b' : '#e5484d') : gs.sport === 'run' ? '#3ad07a' : '#4b9bff');
   $('h-today-sub').textContent = [t.why, gs.note].filter(Boolean).join(' ');
   const badge = $('h-today-badge');
   badge.classList.toggle('hidden', !t.done);
-  badge.textContent = '✓ Faite';
+  badge.textContent = 'Faite';
   const c = $<HTMLCanvasElement>('h-today-chart');
   c.classList.toggle('hidden', !!gs.sport);
   if (!gs.sport) requestAnimationFrame(() => drawWorkoutOn(c, t.w, false));
-  $('h-today-go').textContent = gs.sport ? (t.done ? '↺ Pas faite' : '✓ Marquer comme faite') : t.rest ? '▶ La faire quand même' : t.done ? '▶ La refaire' : '▶ C’est parti';
+  $('h-today-go').textContent = gs.sport ? (t.done ? 'Pas faite' : 'Marquer comme faite') : t.rest ? 'La faire quand même' : t.done ? 'La refaire' : 'C’est parti';
   // objectif
   const g = loadGoalPlan();
   const prog = loadPlanProgress();
@@ -2891,7 +2850,7 @@ async function renderToday() {
   const lr = rides[rides.length - 1];
   if (lr) {
     $('h-last-name').textContent = lr.name;
-    $('h-last-sub').textContent = `${new Date(lr.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(lr.durationS)} · ${(lr.distanceM / 1000).toFixed(1)} km · ${lr.avgPower} W moy. · TSS ${rideTss(lr, ftp)}`;
+    $('h-last-sub').textContent = `${new Date(lr.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(lr.durationS)} · ${(lr.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${lr.avgPower} W moy. · TSS ${rideTss(lr, ftp)}`;
   }
 }
 
@@ -2906,7 +2865,7 @@ function drawSpark(c: HTMLCanvasElement, s: { ctl: number; atl: number; tsb: num
   const zero = h - ((0 - minT) / (maxT - minT)) * h;
   s.forEach((d, i) => { x.fillStyle = d.tsb >= 0 ? 'rgba(58,208,122,.25)' : 'rgba(229,72,77,.22)'; const y = h - ((d.tsb - minT) / (maxT - minT)) * h; x.fillRect(X(i) - w / s.length / 2, Math.min(y, zero), Math.max(1, w / s.length - 1), Math.abs(y - zero)); });
   const line = (k: 'ctl' | 'atl', col: string) => { x.beginPath(); s.forEach((d, i) => { const y = h - (d[k] / max) * (h - 4) - 2; i ? x.lineTo(X(i), y) : x.moveTo(X(i), y); }); x.strokeStyle = col; x.lineWidth = 2 * devicePixelRatio; x.stroke(); };
-  line('atl', '#e6c229'); line('ctl', '#2bb3ff');
+  line('atl', '#f2d02c'); line('ctl', '#4b9bff');
 }
 
 $('h-connect').onclick = () => $('devices').classList.remove('hidden');
@@ -2935,14 +2894,12 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
   const q = b.dataset.q;
   if (q === 'free') { selectMode('erg'); showPage('ride'); }
   else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
-  else { showPage('route'); requestAnimationFrame(() => $(q === 'loop' ? 'home-panel' : 'mp-panel').scrollIntoView({ block: 'start' })); }
+  else showPage(q === 'group' ? 'group' : 'route');
 }));
 
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================
 {
-  const top = document.querySelector<HTMLElement>('.topbar')!;
-  new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${top.offsetHeight}px`)).observe(top);
-  const setCompact = (on: boolean) => { document.body.classList.toggle('hud-compact', on); localStorage.setItem('hudCompact', on ? '1' : '0'); $('hud-more').textContent = on ? '⋯' : '−'; requestAnimationFrame(() => scenery.refresh()); };
+  const setCompact = (on: boolean) => { document.body.classList.toggle('hud-compact', on); localStorage.setItem('hudCompact', on ? '1' : '0'); $('hud-more').querySelector('em')!.textContent = on ? 'Non' : 'Oui'; requestAnimationFrame(() => scenery.refresh()); };
   setCompact(localStorage.getItem('hudCompact') !== '0');
   $('hud-more').onclick = () => setCompact(!document.body.classList.contains('hud-compact'));
   // glisser le doigt sur les compteurs : plus / moins de détails
@@ -2954,14 +2911,6 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) setCompact(!document.body.classList.contains('hud-compact'));
   });
-  // téléphone tourné en paysage pendant qu'on roule : plein écran automatique
-  const land = matchMedia('(orientation: landscape) and (max-height: 520px)');
-  let autoImm = false;
-  const onOrient = () => {
-    if (land.matches && currentPage === 'ride' && !document.body.classList.contains('immersive')) { autoImm = true; setImmersive(true); }
-    else if (!land.matches && autoImm) { autoImm = false; setImmersive(false); }
-  };
-  land.addEventListener('change', onOrient);
 }
 
 // ===================== Premier lancement guidé =====================
@@ -3002,7 +2951,7 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
 }
 
 // page de départ : l'accueil (sauf liens spéciaux)
-if (!/mesure|event|shared/.test(location.search)) showPage('home'); else showPage('ride');
+showPage(/mesure/.test(location.search) ? 'ride' : /shared/.test(location.search) ? 'route' : 'home');
 $('ft-apply').addEventListener('click', () => localStorage.removeItem('ftpTodo'));
 
 // ===================== Coach vocal + écran allumé =====================
@@ -3010,8 +2959,9 @@ let coachStep = -1, lastCoachKm = 0;
 function coachTick() {
   if (!coachOn()) return;
   const W = (p: number) => Math.round((p / 100) * ftp);
-  if (mode === 'workout') {
-    const at = stepAt(workout, elapsed);
+  const k = currentWk();
+  if (k) {
+    const at = stepAt(k.w, k.t);
     if (!at) { if (coachStep >= 0) { coachStep = -1; beep(660, 450); say('Séance terminée. Bravo !', true); } return; }
     const st = at.step;
     if (at.index !== coachStep) {
@@ -3019,7 +2969,7 @@ function coachTick() {
       beep(1046, 350);
       say(`${st.label}. ${W(st.from)}${st.to !== st.from ? ` à ${W(st.to)}` : ''} watts, ${spokenDur(st.durationS)}.`, true);
     }
-    const next = workout.steps[at.index + 1];
+    const next = k.w.steps[at.index + 1];
     if (next && at.remainingS === 15 && st.durationS >= 45) say(`Dans 15 secondes : ${next.label}, ${W(next.from)} watts.`);
     if (next && at.remainingS >= 1 && at.remainingS <= 3) beep(880, 120);
     const sinceStart = st.durationS - at.remainingS;
@@ -3033,13 +2983,13 @@ function coachTick() {
 $('btn-start').addEventListener('click', unlockAudio);
 {
   const b = $('btn-coach');
-  const show = () => { b.textContent = `${coachOn() ? '🔊' : '🔇'} Coach vocal : ${coachOn() ? 'on' : 'off'}`; b.classList.toggle('on', coachOn()); };
+  const show = () => { b.querySelector('em')!.textContent = coachOn() ? 'Oui' : 'Non'; };
   b.onclick = () => { setCoachOn(!coachOn()); unlockAudio(); show(); if (coachOn()) say('Coach vocal activé.', true); };
   show();
 }
 // l'écran s'éteint quand l'appli passe en arrière-plan : on redemande à le garder allumé au retour
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && (running || document.body.classList.contains('immersive'))) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
+  if (document.visibilityState === 'visible' && (running || currentPage === 'ride')) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
 });
 
 // ===================== Plan → calendrier Intervals.icu =====================
@@ -3077,39 +3027,47 @@ $('plan-icu').onclick = async () => {
   const evs = planEvents(4);
   if (!evs.length) { toast('Aucune séance à envoyer sur les 4 prochaines semaines.'); return; }
   b.disabled = true; b.textContent = 'Envoi…';
-  try { await icuPushWorkouts(icuCfg, evs); toast(`📤 ${evs.length} séances envoyées sur Intervals.icu`); diag(`Plan envoyé sur Intervals.icu : ${evs.length} séances`); }
+  try { await icuPushWorkouts(icuCfg, evs); toast(`${evs.length} séances envoyées sur Intervals.icu`); diag(`Plan envoyé sur Intervals.icu : ${evs.length} séances`); }
   catch (e) { toast(`Intervals.icu : envoi impossible (${(e as Error).message})`, true); diag(`✗ Intervals.icu plan : ${(e as Error).message}`); }
-  finally { b.disabled = false; b.textContent = '📤 Envoyer les 4 prochaines semaines sur Intervals.icu'; }
+  finally { b.disabled = false; b.textContent = 'Envoyer les 4 prochaines semaines sur Intervals.icu'; }
 };
 
 // ===================== Vues caméra =====================
 {
-  const CAMS = [['chase', 'Vue poursuite'], ['side', 'Vue de côté'], ['drone', 'Vue drone'], ['bars', 'Vue guidon']] as const;
-  $('cam-btn').onclick = () => {
-    const i = (CAMS.findIndex(([m]) => m === scenery.camMode) + 1) % CAMS.length;
-    scenery.setCamMode(CAMS[i][0]);
-    toast(`🎥 ${CAMS[i][1]}`);
-  };
-}
-
-// ===================== Heure du jour et météo =====================
-{
-  const TIMES = [['auto', 'Heure réelle', '🕒'], ['morning', 'Matin', '🌅'], ['day', 'Plein jour', '☀️'], ['evening', 'Coucher de soleil', '🌇'], ['night', 'Nuit', '🌙']];
-  const WEATHERS = [['clear', 'Beau temps', ''], ['cloudy', 'Nuageux', '☁️'], ['rain', 'Pluie', '🌧'], ['fog', 'Brouillard', '🌫']];
-  // un appui : heure suivante ; appui long : météo suivante
-  const b = $('amb-btn');
-  let pressT = 0, longDone = false, timer = 0;
-  const icon = () => { const a = scenery.ambience; b.textContent = (WEATHERS.find((w) => w[0] === a.weather)?.[2] || TIMES.find((t) => t[0] === a.time)?.[2]) ?? '🌤'; };
-  const next = (weather: boolean) => {
+  const CAMS = [['chase', 'Derrière'], ['side', 'De côté'], ['drone', 'Drone'], ['bars', 'Guidon']] as const;
+  const TIMES = [['auto', 'Heure réelle'], ['morning', 'Matin'], ['day', 'Plein jour'], ['evening', 'Coucher de soleil'], ['night', 'Nuit']] as const;
+  const WEATHERS = [['clear', 'Beau temps'], ['cloudy', 'Nuageux'], ['rain', 'Pluie'], ['fog', 'Brouillard']] as const;
+  const GFX = [['auto', 'Automatiques'], ['light', 'Légers'], ['high', 'Au maximum']] as const;
+  const after = (l: readonly (readonly [string, string])[], cur: string) => l[(l.findIndex(([m]) => m === cur) + 1) % l.length][0];
+  const label = (l: readonly (readonly [string, string])[], cur: string) => l.find(([m]) => m === cur)?.[1] ?? l[0][1];
+  const svOn = () => scenery.view === 'streetview' || scenery.view === 'auto';
+  const paint = () => {
     const a = scenery.ambience;
-    if (weather) { const i = (WEATHERS.findIndex((w) => w[0] === a.weather) + 1) % WEATHERS.length; a.weather = WEATHERS[i][0]; toast(`${WEATHERS[i][2] || '☀️'} ${WEATHERS[i][1]} (appui long : météo)`); }
-    else { const i = (TIMES.findIndex((t) => t[0] === a.time) + 1) % TIMES.length; a.time = TIMES[i][0]; toast(`${TIMES[i][2]} ${TIMES[i][1]} (appui long : météo)`); }
-    void scenery.applyAmbience(a); icon();
+    $('cam-btn').querySelector('em')!.textContent = label(CAMS, scenery.camMode);
+    $('sv-btn').querySelector('em')!.textContent = !localStorage.getItem('gkey') ? 'Clé à saisir' : svOn() ? 'Oui' : 'Non';
+    $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
+    $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
+    $('met-btn').querySelector('em')!.textContent = label(WEATHERS, a.weather);
   };
-  b.addEventListener('pointerdown', () => { pressT = Date.now(); longDone = false; timer = window.setTimeout(() => { longDone = true; next(true); }, 550); });
-  b.addEventListener('pointerup', () => { clearTimeout(timer); if (!longDone && Date.now() - pressT < 550) next(false); });
-  b.addEventListener('contextmenu', (e) => e.preventDefault());
-  icon();
+  $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
+  $('sv-btn').onclick = () => {
+    if (!localStorage.getItem('gkey')) { // la clé se saisit dans les réglages : on y va directement
+      $('menu-sheet').classList.add('hidden');
+      showPage('settings');
+      $<HTMLDetailsElement>('set-view').open = true;
+      $('gkey').scrollIntoView({ block: 'center' }); $('gkey').focus();
+      return;
+    }
+    const v = svOn() ? '3d' : 'streetview';
+    $<HTMLSelectElement>('view-select').value = v;
+    scenery.setView(v);
+    paint();
+  };
+  $('ride-menu').addEventListener('click', paint);
+  $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
+  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); paint(); };
+  $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); void scenery.applyAmbience(a); paint(); };
+  paint();
   // heure réelle : on remet l'ambiance à jour toutes les 10 minutes
   setInterval(() => { if (scenery.ambience.time === 'auto') void scenery.applyAmbience(); }, 600000);
 }
@@ -3126,7 +3084,7 @@ async function loadGhost(r: Route) {
     const d0 = best.samples[0].distance;
     ghost = { d: best.samples.map((x) => x.distance - d0), date: new Date(best.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), timeS: best.durationS };
   }
-  $('ghost-info').textContent = ghost ? `Fantôme : ta sortie du ${ghost.date} (${fmtTime(ghost.timeS)}${full.includes(best!) ? ', parcours complet' : `, ${(best!.distanceM / 1000).toFixed(1)} km`}).` : 'Pas encore de sortie enregistrée sur ce parcours : roule-le une fois pour créer ton fantôme.';
+  $('ghost-info').textContent = ghost ? `Fantôme : ta sortie du ${ghost.date} (${fmtTime(ghost.timeS)}${full.includes(best!) ? ', parcours complet' : `, ${(best!.distanceM / 1000).toFixed(1).replace('.', ',')} km`}).` : 'Pas encore de sortie enregistrée sur ce parcours : roule-le une fois pour créer ton fantôme.';
   $<HTMLInputElement>('ghost-on').disabled = !ghost;
 }
 {
@@ -3178,4 +3136,78 @@ async function loadGhost(r: Route) {
   };
   render2();
   document.querySelector<HTMLButtonElement>('.bottomnav button[data-page="workouts"]')!.addEventListener('click', () => render2());
+}
+
+// ===================== Télé : la route et les compteurs sur grand écran =====================
+const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
+  const k = currentWk();
+  if (k) {
+    const at = stepAt(k.w, k.t);
+    return at ? { line: `${at.step.label} (${at.index + 1}/${k.w.steps.length})`, big: `${Math.round((at.pct / 100) * ftp)} W · ${fmtTime(at.remainingS)}` } : { line: 'Séance terminée' };
+  }
+  if (mode === 'route' && route) return { line: route.name, big: `reste ${((route.lengthM - routeD) / 1000).toFixed(1).replace('.', ',')} km` };
+  if (mode === 'erg') return { line: 'Puissance visée', big: `${ergTarget} W` };
+  if (mode === 'slope') return { line: 'Pente simulée', big: `${slope.toFixed(1).replace('.', ',')} %` };
+  return { line: 'Test FTP', big: $('ft-rem').textContent ?? '' };
+};
+const tv = new TvLink(() => ({
+  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.ambience, cam: scenery.camMode,
+  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM } : {}),
+  markers: mode === 'route' ? scenery.currentMarkers : [],
+}), renderTv);
+let tvError = 0;
+function renderTv() {
+  $('tv-off').classList.toggle('hidden', tv.live);
+  $('tv-on').classList.toggle('hidden', !tv.live);
+  for (const id of ['open-tv', 'ride-tv']) $(id).classList.toggle('on', tv.live);
+  const eco = tv.live && localStorage.getItem('tvEco') !== '0';
+  document.body.classList.toggle('tv-eco', eco);
+  scenery.setSuspended(eco);
+  if (tv.live) { clearTimeout(tvError); $('tv-msg').textContent = ''; localStorage.setItem('tvCode', tv.code); $('tv-state').textContent = tv.status === 'on' ? 'Télé reliée' : 'Réseau perdu, je réessaie…'; }
+}
+{
+  const input = $<HTMLInputElement>('tv-code'), eco = $<HTMLInputElement>('tv-eco');
+  $('tv-url').textContent = `${location.host}${location.pathname.replace(/index\.html$/, '')}tv`;
+  const openTv = () => {
+    renderTv();
+    $('tv-sheet').classList.remove('hidden');
+    if (!input.value) input.value = localStorage.getItem('tvCode') ?? '';
+  };
+  $('open-tv').onclick = $('ride-tv').onclick = openTv;
+  $('tv-close').onclick = () => $('tv-sheet').classList.add('hidden');
+  $('tv-sheet').addEventListener('click', (e) => { if (e.target === $('tv-sheet')) $('tv-sheet').classList.add('hidden'); });
+  input.oninput = () => { input.value = cleanCode(input.value); $('tv-msg').textContent = ''; };
+  $('tv-form').onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.length !== 5) { $('tv-msg').textContent = 'Le code de la télé fait 5 caractères.'; return; }
+    tv.connect(input.value);
+    $('tv-go').textContent = 'Recherche…';
+    clearTimeout(tvError);
+    tvError = window.setTimeout(() => {
+      $('tv-go').textContent = 'Relier';
+      if (!tv.live) { tv.close(); $('tv-msg').textContent = 'La télé ne répond pas. Vérifie que la page est ouverte sur la télé et que le code est le bon.'; }
+    }, 9000);
+  };
+  $('tv-stop').onclick = () => { tv.close(); localStorage.removeItem('tvCode'); $('tv-go').textContent = 'Relier'; renderTv(); };
+  eco.checked = localStorage.getItem('tvEco') !== '0';
+  eco.onchange = () => { localStorage.setItem('tvEco', eco.checked ? '1' : '0'); renderTv(); };
+  // la télé garde son code : elle se relie toute seule la fois suivante si sa page est ouverte
+  const asked = cleanCode(new URLSearchParams(location.search).get('tv') ?? '');
+  if (asked.length === 5) { history.replaceState(null, '', location.pathname); input.value = asked; openTv(); $('tv-form').dispatchEvent(new Event('submit', { cancelable: true })); }
+  const known = asked ? '' : localStorage.getItem('tvCode');
+  if (known) { tv.connect(known); setTimeout(() => { if (!tv.live) tv.close(); }, 15000); }
+  const other = scenery.others3d;
+  setInterval(() => {
+    if (!tv.on) return;
+    tv.sendSetup();
+    const p3 = power3();
+    tv.tick({
+      run: running, t: elapsed, d: mode === 'route' ? routeD : distance, dist: distance, v: running ? virtSpeed * 3.6 : 0,
+      p: p3, c: live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm) : undefined, hr: live.heartRate,
+      g: currentGrade(), wkg: p3 !== undefined ? +(p3 / profile.weightKg).toFixed(1) : undefined, climb: Math.round(st.climb),
+      ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
+      others: mode === 'route' ? other().filter((o) => Math.abs(o.d - routeD) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })) : [],
+      cd: group.countdown(),
+    });
+  }, 1000);
 }

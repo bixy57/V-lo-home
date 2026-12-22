@@ -3,46 +3,101 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0d1116" />
+    <meta name="theme-color" content="#15181b" />
     <title>Vélo Maison</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
+    <!-- Icônes Lucide (licence ISC, lucide.dev) -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" /><path d="M15 5.764v15" /><path d="M9 3.236v15" /></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><path d="M16 3.128a4 4 0 0 1 0 7.744" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><circle cx="9" cy="7" r="4" /></symbol>
+      <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" /><path d="m19 9-5 5-4-4-3 3" /></symbol>
+      <symbol id="i-bike" viewBox="0 0 24 24"><path d="M12 17.5v-2.672a2 2 0 0 0-.586-1.414l-2.006-2.006a.5.5 0 0 1 .053-.754l3.116-2.337a.5.5 0 0 1 .716.123l1.113 1.67a2 2 0 0 0 1.664.89H17" /><circle cx="16" cy="5" r="1" fill="currentColor" /><circle cx="18.5" cy="17.5" r="3.5" /><circle cx="5.5" cy="17.5" r="3.5" /></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></symbol>
+      <symbol id="i-tv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5" /><rect width="20" height="15" x="2" y="7" rx="2" /></symbol>
+      <symbol id="i-cast" viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" /><path d="M2 12a9 9 0 0 1 8 8" /><path d="M2 16a5 5 0 0 1 4 4" /><line x1="2" x2="2.01" y1="20" y2="20" /></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /><rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /><rect x="2" y="6" width="14" height="12" rx="2" /></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="M20 12h2" /><path d="m19.07 4.93-1.41 1.41" /><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" /><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6" /></symbol>
+      <symbol id="i-msg" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" /></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z" /></symbol>
+      <symbol id="i-heart" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /><path d="M3.22 13H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27" /></symbol>
+      <symbol id="i-mountain" viewBox="0 0 24 24"><path d="M9.895 2.553a1 1 0 0 0-1.777-.021l-.061.135-6 17A1 1 0 0 0 3 21h18a1 1 0 0 0 .942-1.336l-5-14a1 1 0 0 0-1.717-.296l-1.208 1.993a1 1 0 0 1-1.752-.067z" /></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" /></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M8 13h.01" /><path d="M12 13h.01" /><path d="M16 13h.01" /><path d="M8 17h.01" /><path d="M12 17h.01" /><path d="M16 17h.01" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></symbol>
+      <symbol id="i-loop" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /><path d="M16 9a5 5 0 0 1 0 6" /><path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" /><path d="m16.5 14.5 5-5" /><path d="m16.5 9.5 5 5" /></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
+      <symbol id="i-flask" viewBox="0 0 24 24"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /><path d="M6.453 15h11.094" /><path d="M8.5 2h7" /></symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /><path d="m9 15 6-6" /></symbol>
+      <symbol id="i-bluetooth" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /><path d="m17 8-5-5-5 5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></symbol>
+      <symbol id="i-wind" viewBox="0 0 24 24"><path d="M12.8 19.6A2 2 0 1 0 14 16H2" /><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2" /><path d="M9.8 4.4A2 2 0 1 1 11 8H2" /></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
+      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2" /><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2" /><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3" /><path d="M4 22h16" /><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" /><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" /></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2" ry="2" /><path d="M12 18h.01" /></symbol>
+      <symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" /><path d="M17 21v-2" /><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" /><path d="M21 21v-2" /><path d="M3 5V3" /><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" /><path d="M7 5V3" /></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
+    </svg>
     <header class="topbar">
       <h1><img src="./icon.svg" alt="" /> Vélo Maison</h1>
       <div class="top-actions">
-      <button id="open-devices" class="chips" aria-label="Appareils">
-        <span id="chip-trainer" class="chip">HT : off</span>
-        <span id="chip-hr" class="chip">FC : off</span>
-      </button>
-      <button id="chip-ftp" class="chip chip-ftp">FTP --</button>
-      <button id="open-profile" class="avatar-btn" aria-label="Mon profil">👤</button>
+        <button id="chip-ftp" class="chip chip-ftp">FTP --</button>
+        <button id="open-tv" class="round" aria-label="Afficher sur la télé"><svg class="i"><use href="#i-tv"/></svg></button>
+        <button id="open-devices" class="round dev" aria-label="Appareils"><svg class="i"><use href="#i-bluetooth"/></svg><span id="chip-trainer" class="dot"></span><span id="chip-hr" class="dot hr"></span></button>
+        <button id="open-profile" class="round" aria-label="Mon profil"><svg class="i"><use href="#i-user"/></svg></button>
       </div>
     </header>
 
     <!-- ============ ACCUEIL ============ -->
     <main id="page-home" class="page">
-      <div class="home-hello"><h2 id="h-hello" class="title">Bonjour</h2><span id="h-date" class="hint"></span></div>
+      <div class="home-hello"><h2 id="h-hello" class="title">Bonjour</h2><span id="h-date"></span></div>
       <button id="h-connect" class="h-connect"><span class="hc-dot"></span><span id="h-connect-txt">Home trainer non connecté</span><b>Connecter</b></button>
+      <button id="h-group" class="h-group hidden"></button>
       <section id="h-today" class="h-card h-today">
         <div class="ht-top"><span id="h-today-kicker" class="ht-kicker">Séance du jour</span><span id="h-today-badge" class="h-badge hidden"></span></div>
         <h3 id="h-today-name">—</h3>
-        <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
         <canvas id="h-today-chart" class="h-chart"></canvas>
+        <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
         <p id="h-today-sub" class="ht-why"></p>
-        <button id="h-today-go" class="ht-go">▶ C'est parti</button>
-        <button id="h-today-alt" class="ht-alt">Choisir une autre séance</button>
+        <button id="h-today-go" class="big ht-go">C'est parti</button>
+        <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
       </section>
+      <div class="h-quick">
+        <button data-q="free"><svg class="i"><use href="#i-bike"/></svg>Rouler libre</button>
+        <button data-q="loop"><svg class="i"><use href="#i-map"/></svg>Un parcours</button>
+        <button data-q="group"><svg class="i"><use href="#i-users"/></svg>À plusieurs</button>
+        <button data-q="ftp"><svg class="i"><use href="#i-gauge"/></svg>Test FTP</button>
+      </div>
       <div class="h-grid">
-        <section class="h-card h-form">
-          <small>Ma forme</small>
-          <b id="h-form-label">—</b>
-          <div class="h-kpis"><span><i>Forme</i><b id="h-ctl">--</b></span><span><i>Fatigue</i><b id="h-atl">--</b></span><span><i>Fraîcheur</i><b id="h-tsb">--</b></span></div>
-          <canvas id="h-form-chart" class="h-spark"></canvas>
-          <p id="h-form-tip" class="hint"></p>
-        </section>
         <section id="h-goal" class="h-card h-goal hidden">
           <small>Objectif</small>
           <div class="h-count"><b id="h-goal-days">--</b><i>jours</i></div>
@@ -52,9 +107,16 @@
         </section>
         <section class="h-card h-week">
           <small>Cette semaine</small>
-          <div class="h-kpis"><span><i>Temps</i><b id="h-w-time">0 h</b></span><span><i>Distance</i><b id="h-w-km">0 km</b></span><span><i>TSS</i><b id="h-w-tss">0</b></span></div>
+          <div class="h-kpis"><span><b id="h-w-time">0 h</b><i>temps</i></span><span><b id="h-w-km">0 km</b><i>distance</i></span><span><b id="h-w-tss">0</b><i>TSS</i></span></div>
           <div class="h-days" id="h-w-days"></div>
           <span id="h-w-plan" class="hint"></span>
+        </section>
+        <section class="h-card h-form">
+          <small>Ma forme</small>
+          <b id="h-form-label">—</b>
+          <div class="h-kpis"><span><b id="h-ctl">--</b><i>forme</i></span><span><b id="h-atl">--</b><i>fatigue</i></span><span><b id="h-tsb">--</b><i>fraîcheur</i></span></div>
+          <canvas id="h-form-chart" class="h-spark"></canvas>
+          <p id="h-form-tip" class="hint"></p>
         </section>
         <section id="h-last" class="h-card h-last">
           <small>Dernière sortie</small>
@@ -62,102 +124,99 @@
           <span id="h-last-sub" class="hint"></span>
         </section>
       </div>
-      <div class="h-quick">
-        <button data-q="free"><span>🚴</span>Rouler libre</button>
-        <button data-q="loop"><span>🏠</span>Boucle depuis chez moi</button>
-        <button data-q="group"><span>👥</span>À plusieurs</button>
-        <button data-q="ftp"><span>⚡</span>Test FTP</button>
-      </div>
     </main>
 
-    <!-- ============ ROULER ============ -->
+    <!-- ============ ROULER (plein écran) ============ -->
     <main id="page-ride" class="page hidden">
-      <div class="seg">
-        <button data-mode="erg" class="tab active">ERG</button>
-        <button data-mode="slope" class="tab">Pente</button>
-        <button data-mode="workout" class="tab">Séance</button>
-        <button data-mode="route" class="tab">Parcours</button>
-        <button data-mode="ftp" class="tab">Test FTP</button>
-      </div>
-
       <section id="scene" class="scene">
         <div id="streetview" class="streetview hidden"></div>
         <canvas id="world3d" class="world3d hidden"></canvas>
         <canvas id="overlay" class="overlay"></canvas>
         <canvas id="stage3d" class="overlay hidden"></canvas>
 
-        <div class="hud">
-          <div class="card stats">
-            <div><small>Temps</small><b id="m-time">0:00</b></div>
-            <div><small>Distance</small><b><span id="m-dist">0.00</span><i>km</i></b></div>
-            <div><small>Vitesse</small><b><span id="m-speed">--</span><i>km/h</i></b></div>
-            <div><small>Moyenne</small><b><span id="m-avgspd">0.0</span><i>km/h</i></b></div>
-            <div><small>Dénivelé +</small><b><span id="m-climb">0</span><i>m</i></b></div>
-            <div><small>TSS</small><b id="m-tss">0</b></div>
-            <div><small>Énergie</small><b><span id="m-kcal">0</span><i>kcal</i></b></div>
-            <div><small>NP</small><b><span id="m-np">--</span><i>W</i></b></div>
-          </div>
+        <div class="ride-top">
+          <button id="ride-back" class="round" aria-label="Quitter l'écran de roulage"><svg class="i"><use href="#i-back"/></svg></button>
+          <span id="ride-title" class="ride-title"></span>
+          <button id="ride-sim" class="sim-tag hidden">Simulation</button>
+          <button id="ride-msg" class="round hidden" aria-label="Envoyer un message au groupe"><svg class="i"><use href="#i-msg"/></svg></button>
+          <button id="ride-tv" class="round" aria-label="Afficher sur la télé"><svg class="i"><use href="#i-tv"/></svg></button>
+          <button id="ride-menu" class="round" aria-label="Options"><svg class="i"><use href="#i-more"/></svg></button>
+        </div>
 
-          <div class="card power">
-            <div class="zones" id="zones">
-              <span>Z1</span><span>Z2</span><span>Z3</span><span>Z4</span><span>Z5</span><span>Z6</span>
-            </div>
+        <div class="hud">
+          <div class="plate power">
+            <div class="zones" id="zones"><span></span><span></span><span></span><span></span><span></span><span></span></div>
             <div class="power-row">
-              <div class="side"><small>FC · bpm</small><b id="m-hr">--</b><em id="mm-hr">moy – · max –</em></div>
-              <div class="main"><div class="pw-line"><b id="m-power">--</b><span class="wkg"><b id="m-wkg">--</b><i>W/kg</i></span></div><i class="pw-unit">W · moy. 3 s</i><em id="mm-power">moy – · max –</em></div>
-              <div class="side"><small>Cadence · rpm</small><b id="m-cadence">--</b><em id="mm-cad">moy – · max –</em></div>
+              <div class="side"><b id="m-hr">--</b><small>bpm</small><em id="mm-hr">moy – · max –</em></div>
+              <div class="main"><b id="m-power">--</b><small>watts · <span id="m-wkg">--</span> W/kg</small><em id="mm-power">moy – · max –</em></div>
+              <div class="side"><b id="m-cadence">--</b><small>tr/min</small><em id="mm-cad">moy – · max –</em></div>
             </div>
             <canvas id="power-chart" class="power-chart"></canvas>
           </div>
-
-          <div class="card grade">
-            <small>Pente</small>
-            <b><span id="hud-grade">0.0</span><i>%</i></b>
-            <div id="grade-bar" class="grade-bar"><span id="hud-grade-bar"></span></div>
-            <canvas id="hud-profile" class="hud-profile hidden"></canvas>
+          <div class="plate stats" id="hud-stats">
+            <div><b id="m-speed">--</b><small>km/h</small></div>
+            <div><b id="m-dist">0,00</b><small>km</small></div>
+            <div><b id="m-time">0:00</b><small>temps</small></div>
+            <div class="grade"><b><span id="hud-grade">0,0</span>%</b><small>pente</small></div>
+            <div class="x"><b id="m-avgspd">0,0</b><small>km/h moy.</small></div>
+            <div class="x"><b id="m-climb">0</b><small>m D+</small></div>
+            <div class="x"><b id="m-np">--</b><small>W norm.</small></div>
+            <div class="x"><b id="m-tss">0</b><small>TSS</small></div>
+            <div class="x"><b id="m-kcal">0</b><small>kcal</small></div>
+          </div>
+          <div class="under">
+            <div id="grade-bar" class="hidden"><span id="hud-grade-bar"></span></div>
+            <div class="plate prof"><canvas id="hud-profile" class="hud-profile hidden"></canvas></div>
             <div id="hud-wind" class="hud-wind hidden"><span id="hud-wind-arrow" class="wind-arrow">↑</span><span id="hud-wind-txt"></span></div>
           </div>
-        </div>
-
-        <button id="hud-more" class="hud-more" aria-label="Plus de compteurs">⋯</button>
-        <button id="cam-btn" class="hud-more cam-btn" aria-label="Changer de vue">🎥</button>
-        <button id="amb-btn" class="hud-more amb-btn" aria-label="Heure et météo">🌤</button>
-        <div class="imm-ctrl"><button id="imm-pause" class="imm-btn hidden" aria-label="Pause">❚❚</button><button id="imm-toggle" class="imm-btn" aria-label="Quitter le plein écran">✕</button></div>
-        <div id="erg-relief" class="erg-relief hidden">ERG allégé : cadence basse, relance les jambes</div>
-        <div id="race-board" class="race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
-        <div id="seg-live" class="seg-live hidden"></div>
-        <div id="ev-banner" class="ev-banner hidden"></div>
-        <div id="countdown" class="countdown hidden"></div>
-        <div id="toast" class="toast hidden"></div>
-        <div id="draft-badge" class="draft-badge hidden">🌀 Dans la roue <b id="draft-pct">−0 %</b></div>
-        <button id="pu-btn" class="pu-btn hidden"><span id="pu-icon">🎁</span><small id="pu-label">Bonus</small></button>
-        <div id="gear-widget" class="gear-widget hidden">
-          <small>Braquet</small>
-          <b id="gear">50×17</b>
-          <div id="gear-bars" class="gear-bars"></div>
-          <i id="gear-dev">-- m</i>
-          <div class="pm"><button id="gear-down" aria-label="Pignon plus grand (plus facile)">▼</button><button id="gear-up" aria-label="Pignon plus petit (plus dur)">▲</button></div>
-          <button id="gear-front" class="gear-front">Plateau 50</button>
-        </div>
-
-        <div id="mode-erg" class="mode widget">
-          <small>Puissance cible</small>
-          <b><span id="erg-target">150</span><i> W</i></b>
-          <div class="pm"><button data-delta="-10">▼</button><button data-delta="10">▲</button></div>
-        </div>
-        <div id="mode-slope" class="mode widget hidden">
-          <small>Pente simulée</small>
-          <b><span id="slope-target">0.0</span><i> %</i></b>
-          <div class="pm"><button data-delta="-0.5">▼</button><button data-delta="0.5">▲</button></div>
-        </div>
-        <div id="mode-workout" class="mode banner hidden">
-          <div class="banner-top">
-            <span id="wk-step">Choisis une séance dans l'onglet Séances</span>
-            <span><b id="wk-target">--</b> W · <b id="wk-remaining">--</b></span>
+          <div id="race-board" class="plate race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
+          <div id="gear-widget" class="plate gear-widget hidden">
+            <small>Braquet</small>
+            <b id="gear">50×17</b>
+            <div id="gear-bars" class="gear-bars"></div>
+            <i id="gear-dev">-- m</i>
+            <div class="pm"><button id="gear-down" aria-label="Pignon plus grand (plus facile)"><svg class="i"><use href="#i-minus"/></svg></button><button id="gear-up" aria-label="Pignon plus petit (plus dur)"><svg class="i"><use href="#i-plus"/></svg></button></div>
+            <button id="gear-front" class="gear-front">Plateau 50</button>
           </div>
-          <canvas id="wk-chart"></canvas>
         </div>
-        <div id="mode-ftp" class="mode banner hidden">
+
+        <div id="countdown" class="countdown hidden"></div>
+
+        <div class="ride-bottom">
+          <div class="live-row">
+            <div id="erg-relief" class="live warn hidden">ERG allégé : cadence basse, relance les jambes</div>
+            <div id="seg-live" class="live hidden"></div>
+            <div id="ev-banner" class="live ev hidden"></div>
+            <div id="draft-badge" class="live draft hidden">Dans la roue <b id="draft-pct">−0 %</b></div>
+            <button id="pu-btn" class="pu-btn hidden"><span id="pu-icon"></span><small id="pu-label">Bonus</small></button>
+          </div>
+
+          <div class="dock">
+            <div class="seg">
+              <button data-mode="erg" class="tab active">ERG</button>
+              <button data-mode="slope" class="tab">Pente</button>
+              <button data-mode="workout" class="tab">Séance</button>
+              <button data-mode="route" class="tab">Parcours</button>
+              <button data-mode="ftp" class="tab">Test FTP</button>
+            </div>
+            <div id="mode-erg" class="mode setter">
+              <button data-delta="-10" aria-label="Moins 10 watts"><svg class="i"><use href="#i-minus"/></svg></button>
+              <div><b><span id="erg-target">150</span></b><small>watts visés</small></div>
+              <button data-delta="10" aria-label="Plus 10 watts"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+            <div id="mode-slope" class="mode setter hidden">
+              <button data-delta="-0.5" aria-label="Pente moins forte"><svg class="i"><use href="#i-minus"/></svg></button>
+              <div><b><span id="slope-target">0,0</span> %</b><small>pente simulée</small></div>
+              <button data-delta="0.5" aria-label="Pente plus forte"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+            <div id="mode-workout" class="mode banner hidden">
+              <div class="banner-top">
+                <span id="wk-step">Choisis une séance dans l'onglet Séances</span>
+                <span><b id="wk-target">--</b> W · <b id="wk-remaining">--</b></span>
+              </div>
+              <canvas id="wk-chart"></canvas>
+            </div>
+            <div id="mode-ftp" class="mode banner hidden">
           <div id="ft-setup">
             <div class="banner-top"><span>Test FTP</span><span>FTP actuelle <b id="ft-current">--</b> W</span></div>
             <select id="ft-type"></select>
@@ -184,58 +243,146 @@
             <button id="ft-close" class="ghost">Fermer</button>
           </div>
         </div>
-        <div id="mode-route" class="mode banner hidden">
-          <div id="route-live" class="banner-top">
-            <span id="route-info">Choisis un parcours dans l'onglet Parcours</span>
-            <button id="sv-status" class="sv-chip hidden">📷 Street View ⟳</button>
-            <span><b id="rt-left">--</b> km · <b id="rt-ele">--</b> m</span>
-          </div>
-          <span id="rt-grade" class="hidden">0.0</span>
-          <div class="route-row">
-            <div id="minimap" class="minimap"></div>
-            <canvas id="profile" class="profile"></canvas>
+            <div id="mode-route" class="mode banner hidden">
+              <div id="route-live" class="banner-top">
+                <span id="route-info">Choisis un parcours dans l'onglet Parcours</span>
+                <button id="sv-status" class="sv-chip hidden">Street View : réessayer</button>
+                <span>reste <b id="rt-left">--</b> km · alt. <b id="rt-ele">--</b> m</span>
+              </div>
+              <span id="rt-grade" class="hidden">0,0</span>
+              <div class="route-row">
+                <div id="minimap" class="minimap"></div>
+                <canvas id="profile" class="profile"></canvas>
+              </div>
+            </div>
+            <button id="sim-start" class="ghost wide sim-cta"><svg class="i"><use href="#i-flask"/></svg> Essayer sans vélo (simulation)</button>
+            <section class="controls">
+              <button id="btn-start" class="big">Démarrer</button>
+              <button id="btn-stop" class="big ghost" disabled>Terminer</button>
+            </section>
           </div>
         </div>
       </section>
+    </main>
 
-      <section id="sim-cta" class="sim-cta">
-        <button id="sim-start" class="sim-big">🧪 Mode simulation <small>tester l'appli sans vélo</small></button>
-      </section>
-      <section id="sim-bar" class="sim-bar hidden">
-        <div class="sim-head">
-          <b>🧪 Simulation</b>
-          <div class="sim-toggle"><button data-sm="auto">Pilote auto</button><button data-sm="manual">Manuel</button></div>
-          <button id="sim-off" class="sim-off">✕</button>
+    <!-- ============ PARCOURS ============ -->
+    <main id="page-route" class="page hidden">
+      <h2 class="title">Parcours</h2>
+      <div id="rt-card" class="rt-card hidden">
+        <canvas id="rt-preview"></canvas>
+        <p id="route-summary" class="summary"></p>
+        <div class="rt-actions"><button id="ride-route" class="big"><svg class="i"><use href="#i-play"/></svg> Rouler</button><button id="rt-group" class="big ghost"><svg class="i"><use href="#i-users"/></svg> À plusieurs</button></div>
+        <div class="hare">
+          <label class="check"><input type="checkbox" data-h="on" /> <span><b>Suivre un lièvre</b><br><span class="hint">Un coureur en jaune roule devant toi à allure fixe.</span></span></label>
+          <div class="hare-set hidden">
+            <div class="stepper"><button data-step="-0.1" aria-label="Ralentir le lièvre">−</button><span><b data-h="wkg">2,5</b> W/kg</span><button data-step="0.1" aria-label="Accélérer le lièvre">+</button></div>
+            <p class="hint" data-h="info"></p>
+            <label class="check"><input type="checkbox" data-h="waits" /> Il m’attend si je décroche</label>
+          </div>
         </div>
-        <div id="sim-auto" class="sim-row"><span>Effort</span><input type="range" id="sim-pct" min="40" max="150" step="5" /><b id="sim-pct-v">--</b></div>
-        <div id="sim-manual" class="hidden">
-          <div class="sim-row"><span>Puissance</span><input type="range" id="sim-power" min="0" max="600" step="5" /><b id="sim-power-v">--</b></div>
-          <div class="sim-row"><span>Cadence</span><input type="range" id="sim-cad" min="40" max="120" step="1" /><b id="sim-cad-v">--</b></div>
+        <details class="fold in">
+          <summary>Partenaires virtuels, fantôme, segments</summary>
+          <label class="col">Partenaires virtuels <select id="bots"><option value="0">Aucun, je roule seul</option><option value="3">3 partenaires</option><option value="8">Petit groupe (8)</option><option value="19">Peloton de 20</option></select></label>
+          <label class="check"><input type="checkbox" id="ghost-on" /> Rouler contre le fantôme de ma meilleure sortie</label>
+          <p id="ghost-info" class="hint"></p>
+          <h4 class="g-sub">Segments chronométrés</h4>
+          <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
+        </details>
+      </div>
+      <div id="lib-filters" class="chips">
+        <button data-f="all" class="chip-f on">Tous</button>
+        <button data-f="loop" class="chip-f">Boucles</button>
+        <button data-f="plat" class="chip-f">Plat</button>
+        <button data-f="vallonné" class="chip-f">Vallonné</button>
+        <button data-f="montagne" class="chip-f">Montagne</button>
+        <button data-f="virtual" class="chip-f">Imaginaire</button>
+      </div>
+      <div id="lib-list" class="lib-list"></div>
+      <h3 class="sect">Tes propres parcours</h3>
+      <div class="panel" id="home-panel">
+        <h3>Boucles depuis chez moi</h3>
+        <div id="home-set">
+          <p class="hint">Ton point de départ reste uniquement sur ce téléphone.</p>
+          <div class="url-row"><input id="home-q" type="text" placeholder="Adresse ou commune" autocomplete="street-address" /><button id="home-find" class="secondary">Chercher</button></div>
+          <button id="home-gps" class="ghost" style="width:100%;margin-top:8px"><svg class="i"><use href="#i-pin"/></svg> Utiliser ma position GPS</button>
         </div>
-        <p id="sim-note" class="sim-note hidden">En ERG et en séance, la puissance suit la cible, comme un vrai home trainer.</p>
-      </section>
-      <section class="controls">
-        <button id="btn-start" class="big">▶ Démarrer</button>
-        <button id="btn-stop" class="big ghost" disabled>■ Terminer</button>
-        <button id="btn-full" class="big ghost" title="Plein écran" aria-label="Plein écran">⛶</button>
-      </section>
-      <section class="controls2">
-        <button id="btn-reset" class="ghost" disabled>⏮ Remettre à zéro</button>
-        <button id="btn-auto" class="ghost">⏯ Départ/pause auto : off</button>
-        <button id="btn-coach" class="ghost">🔊 Coach vocal : on</button>
-      </section>
+        <div id="home-on" class="hidden">
+          <p class="hint">Départ : <b id="home-label"></b> · <a href="#" id="home-change">changer</a></p>
+          <div class="lib-filters" id="home-km"></div>
+          <label>Direction <select id="home-dir"><option value="0">Nord</option><option value="1">Nord-est</option><option value="2">Est</option><option value="3">Sud-est</option><option value="4">Sud</option><option value="5">Sud-ouest</option><option value="6">Ouest</option><option value="7">Nord-ouest</option></select>
+            <button id="home-rot" class="ghost" type="button">Autre</button></label>
+          <button id="home-go" class="big">Calculer la boucle</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Importer une trace</h3>
+        <label class="file-btn ghost"><svg class="i"><use href="#i-upload"/></svg> Choisir un fichier GPX<input id="gpx" type="file" accept=".gpx,application/gpx+xml" hidden /></label>
+        <label class="col">Ou colle un lien Garmin Connect
+          <div class="url-row"><input id="garmin-url" type="url" placeholder="https://connect.garmin.com/…/course/123…" /><button id="garmin-go" class="secondary">Importer</button></div>
+        </label>
+        <p id="garmin-help" class="hint"></p>
+      </div>
+    </main>
+
+    <!-- ============ ENSEMBLE ============ -->
+    <main id="page-group" class="page hidden">
+      <div id="grp-none">
+        <h2 class="title">Rouler ensemble</h2>
+        <div class="grp-start">
+          <button id="grp-now" class="grp-big main"><svg class="i"><use href="#i-bike"/></svg><b>Rouler maintenant</b><span>Crée un groupe et envoie le lien. Tu donnes le départ quand tout le monde est là.</span></button>
+          <button id="grp-plan" class="grp-big"><svg class="i"><use href="#i-calendar"/></svg><b>Prévoir une sortie</b><span>Choisis le jour et l'heure. Le départ est automatique.</span></button>
+        </div>
+        <form id="grp-join" class="grp-code">
+          <label for="ev-code">On t'a donné un code ?</label>
+          <div><input id="ev-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off" spellcheck="false" /><button id="ev-join" class="secondary">Rejoindre</button></div>
+          <p id="ev-code-msg" class="hint err"></p>
+        </form>
+        <h3 class="sect">Sorties prévues</h3>
+        <ul id="ev-list" class="ev-cards"><li class="hint">Chargement…</li></ul>
+        <p class="mp-me">Les autres te voient sous le nom <b id="mp-me-name">—</b><button id="mp-rename" class="linkbtn">Changer</button></p>
+      </div>
+
+      <div id="grp-lobby" class="hidden">
+        <div class="lob-head">
+          <button id="lob-leave" class="linkbtn">Quitter le groupe</button>
+          <span id="lob-net" class="lob-net">Connexion…</span>
+        </div>
+        <h2 id="lob-title" class="title"></h2>
+        <canvas id="lob-prof" class="lob-prof"></canvas>
+        <p id="lob-route" class="lob-route"></p>
+        <p id="lob-wk-txt" class="hint hidden"></p>
+        <div class="lob-count"><small id="lob-when-l">Départ</small><b id="lob-when">--</b></div>
+
+        <div class="lob-invite">
+          <div class="lob-code"><small>Code du groupe</small><b id="lob-code">------</b></div>
+          <canvas id="lob-qr" width="148" height="148" aria-label="QR code de l'invitation"></canvas>
+          <button id="lob-share" class="secondary"><svg class="i"><use href="#i-share"/></svg> Envoyer le lien</button>
+          <button id="lob-copy" class="ghost"><svg class="i"><use href="#i-copy"/></svg> Copier</button>
+          <button id="lob-cal" class="ghost"><svg class="i"><use href="#i-calendar"/></svg> Agenda</button>
+        </div>
+
+        <h3 class="sect">Dans le groupe <span id="lob-n"></span></h3>
+        <ul id="lob-riders" class="lob-riders"></ul>
+        <button id="lob-connect" class="ghost wide"><svg class="i"><use href="#i-bluetooth"/></svg> Connecter mon home trainer</button>
+        <label id="lob-together-row" class="check"><input id="lob-together" type="checkbox" /><span><b>Rester groupés</b><br>L'appli rapproche les cyclistes sur la route, même si vos niveaux sont différents. Ta puissance et ta résistance ne changent pas.</span></label>
+        <div class="lob-bar">
+          <button id="lob-ready" class="big ghost">Je suis prêt</button>
+          <button id="lob-go" class="big">Donner le départ</button>
+        </div>
+        <p id="lob-wait" class="hint center"></p>
+      </div>
     </main>
 
     <!-- ============ SÉANCES ============ -->
     <main id="page-workouts" class="page hidden">
-      <h2 class="title">Séances</h2>
+      <div class="switch"><button data-page="workouts" class="on">Séances</button><button data-page="plan">Mon plan</button></div>
       <div class="panel">
         <label>FTP <input id="ftp" type="number" min="50" max="600" step="5" /> W</label>
         <label class="col">Séance <select id="workout-select"></select></label>
         <canvas id="wk-preview" class="preview"></canvas>
         <p id="wk-info" class="hint"></p>
-        <button id="ride-workout" class="big">▶ Rouler cette séance</button>
-        <div class="wk-actions"><button id="wk-copy" class="ghost">✎ Copier et modifier</button><button id="wk-zwo" class="ghost">⤓ Exporter .zwo</button></div>
+        <button id="ride-workout" class="big"><svg class="i"><use href="#i-play"/></svg> Rouler cette séance</button>
+        <div class="wk-actions"><button id="wk-copy" class="ghost">Copier et modifier</button><button id="wk-zwo" class="ghost">Exporter .zwo</button></div>
       </div>
       <div class="panel">
         <h3>Toutes les séances</h3>
@@ -246,136 +393,26 @@
       <div class="panel">
         <h3>Mes séances</h3>
         <div class="wk-actions">
-          <button id="wk-new" class="secondary">＋ Créer une séance</button>
-          <label class="file-btn ghost">📂 Importer .zwo / .erg / .mrc<input id="wk-file" type="file" accept=".zwo,.erg,.mrc,text/xml,text/plain" multiple hidden /></label>
+          <button id="wk-new" class="secondary"><svg class="i"><use href="#i-plus"/></svg> Créer une séance</button>
+          <label class="file-btn ghost">Importer .zwo / .erg / .mrc<input id="wk-file" type="file" accept=".zwo,.erg,.mrc,text/xml,text/plain" multiple hidden /></label>
         </div>
         <ul id="my-wk" class="seg-list"></ul>
       </div>
     </main>
 
-    <!-- ============ PARCOURS ============ -->
-    <main id="page-route" class="page hidden">
-      <h2 class="title">Parcours</h2>
-      <div class="panel mp-panel" id="mp-panel">
-        <h3>👥 Rouler à plusieurs</h3>
-        <p class="mp-me">Ton nom pour les autres : <b id="mp-me-name">—</b> <button id="mp-rename" class="linkbtn">changer</button></p>
-        <button id="inv-open" class="big inv-open">＋ Inviter des amis</button>
-        <h4 class="g-sub">Sorties prévues</h4>
-        <ul id="ev-list" class="ev-cards"><li class="hint">Chargement…</li></ul>
-        <details class="ev-code-box">
-          <summary>J’ai reçu un code</summary>
-          <div class="ev-join">
-            <input id="ev-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" />
-            <button id="ev-join" class="secondary">Rejoindre</button>
-          </div>
-        </details>
-      </div>
-      <div class="panel" id="home-panel">
-        <h3>Boucles depuis chez moi</h3>
-        <div id="home-set">
-          <p class="hint">Ton point de départ reste uniquement sur ce téléphone.</p>
-          <div class="url-row"><input id="home-q" type="text" placeholder="Adresse ou commune" autocomplete="street-address" /><button id="home-find" class="secondary">Chercher</button></div>
-          <button id="home-gps" class="ghost" style="width:100%;margin-top:8px">📍 Utiliser ma position GPS</button>
-        </div>
-        <div id="home-on" class="hidden">
-          <p class="hint">Départ : <b id="home-label"></b> · <a href="#" id="home-change">changer</a></p>
-          <div class="lib-filters" id="home-km"></div>
-          <label>Direction <select id="home-dir"><option value="0">Nord</option><option value="1">Nord-est</option><option value="2">Est</option><option value="3">Sud-est</option><option value="4">Sud</option><option value="5">Sud-ouest</option><option value="6">Ouest</option><option value="7">Nord-ouest</option></select>
-            <button id="home-rot" class="ghost" type="button">↻ Autre</button></label>
-          <button id="home-go" class="big">Calculer la boucle</button>
-        </div>
-      </div>
-      <div class="panel">
-        <h3>Bibliothèque de parcours</h3>
-        <div id="lib-filters" class="lib-filters">
-          <button data-f="all" class="on">Tous</button>
-          <button data-f="loop">↻ Boucles</button>
-          <button data-f="plat">Plat</button>
-          <button data-f="vallonné">Vallonné</button>
-          <button data-f="montagne">Montagne</button>
-          <button data-f="virtual">Hors ligne</button>
-        </div>
-        <div id="lib-list" class="lib-list"></div>
-        <div class="garmin-box">
-          <label class="col">Depuis Garmin Connect : colle le lien du parcours ou de l’activité
-            <div class="url-row"><input id="garmin-url" type="url" placeholder="https://connect.garmin.com/…/course/123…" /><button id="garmin-go" class="secondary">Importer</button></div>
-          </label>
-          <p id="garmin-help" class="hint"></p>
-        </div>
-        <label class="file">Ou charger ta trace GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml" /></label>
-        <p id="route-summary" class="summary"></p>
-        <label class="col">Partenaires virtuels (départ groupé, primes, aspiration)
-          <select id="bots"><option value="0">Aucun, je roule seul</option><option value="3">3 partenaires</option><option value="8">Petit groupe (8)</option><option value="19">Peloton de 20</option></select></label>
-        <label class="ghost-row"><input type="checkbox" id="ghost-on" /> 👻 Rouler contre le fantôme de ma meilleure sortie sur ce parcours</label>
-        <p id="ghost-info" class="hint"></p>
-        <button id="ride-route" class="big">▶ Rouler ce parcours</button>
-      </div>
-      <div class="panel">
-        <h3>Segments chronométrés</h3>
-        <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
-      </div>
-      <details class="panel mp-adv">
-        <summary>Salon libre (avancé)</summary>
-        <label>Salon <input id="mp-room" type="text" maxlength="40" placeholder="nom du parcours" /></label>
-        <button id="mp-join" class="secondary">Rejoindre le salon</button>
-        <p class="hint">Pour rouler tout de suite sans invitation : chacun charge le même parcours et entre le même nom de salon.</p>
-      </details>
-      <div class="panel">
-        <h3>Physique</h3>
-        <label>FTP <span><input id="ph-ftp" type="number" min="50" max="600" step="1" /> W</span></label>
-        <label>Poids cycliste <span><input id="ph-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
-        <label>Vélo + équipement <span><input id="ph-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
-        <label class="col">Revêtement <select id="ph-surface"></select></label>
-        <label class="col">Position <select id="ph-position"></select></label>
-        <label>Crr <span><input id="ph-crr" type="number" min="0.002" max="0.02" step="0.0005" placeholder="auto" /></span></label>
-        <label>CdA <span><input id="ph-cda" type="number" min="0.15" max="0.6" step="0.005" placeholder="auto" /> m²</span></label>
-        <label>Rendement transmission <span><input id="ph-eta" type="number" min="0.9" max="1" step="0.005" /></span></label>
-        <label>Température <span><input id="ph-temp" type="number" min="-10" max="40" step="1" /> °C</span></label>
-        <label>Correction de puissance <span><input id="ph-offset" type="number" min="-15" max="15" step="0.5" /> %</span></label>
-        <p class="hint">Si ton home trainer lit trop bas (ou trop haut) par rapport à un capteur de référence : +2 % ajoute 2 % à la puissance lue, et l’ERG en tient compte.</p>
-        <label class="check"><input id="ph-vgears" type="checkbox" /> Vitesses virtuelles (braquet à l'écran) — désactivé par défaut : tu changes avec les vraies vitesses de ton vélo</label>
-        <label>Difficulté des pentes <span><input id="difficulty" type="number" min="25" max="100" step="5" /> %</span></label>
-        <p id="ph-summary" class="hint"></p>
-      </div>
-      <div class="panel">
-        <h3>Vent</h3>
-        <label>Vitesse moyenne <span><input id="w-kmh" type="number" min="0" max="80" step="1" /> km/h</span></label>
-        <label>Provenance <span><input id="w-from" type="number" min="0" max="359" step="5" /> ° (0 = N, 90 = E)</span></label>
-        <label>Cap hors parcours <span><input id="w-heading" type="number" min="0" max="359" step="5" /> °</span></label>
-        <label>Rafales <input id="w-gust" type="range" min="0" max="1" step="0.05" /></label>
-        <label>Variation de direction <input id="w-veer" type="range" min="0" max="1" step="0.05" /></label>
-        <p id="w-summary" class="hint">Sur un parcours GPX, le cap suit la route : le vent passe de face, de côté ou de dos selon les virages.</p>
-      </div>
-      <div class="panel">
-        <h3>Vue</h3>
-        <label class="col">Vue pendant les parcours <select id="view-select">
-          <option value="auto">Automatique (Street View si clé Google, sinon 3D)</option>
-          <option value="3d">Monde 3D</option>
-          <option value="streetview">Google Street View</option>
-          <option value="2d">Route dessinée (économie de batterie)</option>
-        </select></label>
-        <label class="col">Clé Google Maps (Street View, payant) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
-        <div class="url-row"><button id="gkey-test" class="secondary">Tester la clé</button><span id="gkey-result" class="hint"></span></div>
-        <p class="hint">Sans clé, tu roules dans le monde 3D. La clé reste sur ce téléphone.</p>
-        <label class="col">Fond de la mini-carte <select id="basemap">
-          <option value="osm">OpenStreetMap (standard)</option>
-          <option value="voyager">Plan clair (CARTO, gratuit)</option>
-          <option value="dark">Plan sombre (CARTO, gratuit)</option>
-          <option value="topo">Relief (OpenTopoMap)</option>
-        </select></label>
-        <label class="col">Thème de l'appli <select id="theme">
-          <option value="auto">Auto (suit le téléphone)</option>
-          <option value="dark">Sombre</option>
-          <option value="light">Clair</option>
-        </select></label>
-      </div>
-    </main>
-
     <!-- ============ PLAN ============ -->
     <main id="page-plan" class="page hidden">
-      <h2 class="title">Plan d'entraînement</h2>
+      <div class="switch"><button data-page="workouts">Séances</button><button data-page="plan" class="on">Mon plan</button></div>
+      <div class="panel">
+        <label class="col">Plan <select id="plan-select"></select></label>
+        <p id="plan-desc" class="hint"></p>
+        <button id="plan-start" class="secondary">Commencer ce plan</button>
+        <div id="plan-next" class="plan-next"></div>
+        <button id="plan-icu" class="ghost plan-icu">Envoyer les 4 prochaines semaines sur Intervals.icu</button>
+        <p class="hint">Les séances arrivent dans ton calendrier Intervals.icu ; si la synchro Garmin est activée dans Intervals.icu (Réglages › Garmin › envoyer les séances prévues), elles passent ensuite sur ta montre.</p>
+      </div>
       <details id="goal-form" class="panel goal-form">
-        <summary>🎯 Créer un plan sur objectif</summary>
+        <summary><svg class="i"><use href="#i-target"/></svg> Créer un plan sur objectif</summary>
         <label class="col">Épreuve <select id="g-format"></select></label>
         <label>Date <input id="g-date" type="date" /></label>
         <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km</label>
@@ -414,20 +451,12 @@
         <div id="g-verdict" class="verdict"></div>
         <button id="g-create" class="big">Générer le plan</button>
       </details>
-      <div class="panel">
-        <label class="col">Plan <select id="plan-select"></select></label>
-        <p id="plan-desc" class="hint"></p>
-        <button id="plan-start" class="secondary">Commencer ce plan</button>
-        <div id="plan-next" class="plan-next"></div>
-        <button id="plan-icu" class="ghost plan-icu">📤 Envoyer les 4 prochaines semaines sur Intervals.icu</button>
-        <p class="hint">Les séances arrivent dans ton calendrier Intervals.icu ; si la synchro Garmin est activée dans Intervals.icu (Réglages › Garmin › envoyer les séances prévues), elles passent ensuite sur ta montre.</p>
-      </div>
       <div id="plan-weeks"></div>
     </main>
 
-    <!-- ============ HISTORIQUE ============ -->
+    <!-- ============ PROGRÈS ============ -->
     <main id="page-history" class="page hidden">
-      <h2 class="title">Historique</h2>
+      <h2 class="title">Progrès</h2>
       <div id="hi-ftp" class="hi-ftp hidden"></div>
       <section class="h-card">
         <small>Forme · 90 jours</small>
@@ -455,14 +484,199 @@
       </section>
     </main>
 
+    <!-- ============ RÉGLAGES ============ -->
+    <main id="page-settings" class="page hidden">
+      <h2 class="title">Réglages</h2>
+      <details id="set-view" class="panel fold">
+        <summary>Street View, carte et thème</summary>
+        <label class="col">Vue pendant les parcours <select id="view-select">
+          <option value="auto">Automatique (Street View si clé Google, sinon 3D)</option>
+          <option value="3d">Monde 3D</option>
+          <option value="streetview">Google Street View</option>
+          <option value="2d">Route dessinée (économie de batterie)</option>
+        </select></label>
+        <label class="col">Clé Google Maps (Street View, payant) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
+        <div class="url-row"><button id="gkey-test" class="secondary">Tester la clé</button><span id="gkey-result" class="hint"></span></div>
+        <p class="hint">Sans clé, tu roules dans le monde 3D. La clé reste sur ce téléphone.</p>
+        <label class="col">Fond de la mini-carte <select id="basemap">
+          <option value="osm">OpenStreetMap (standard)</option>
+          <option value="voyager">Plan clair (CARTO, gratuit)</option>
+          <option value="dark">Plan sombre (CARTO, gratuit)</option>
+          <option value="topo">Relief (OpenTopoMap)</option>
+        </select></label>
+        <label class="col">Thème de l'appli <select id="theme">
+          <option value="auto">Auto (suit le téléphone)</option>
+          <option value="dark">Sombre</option>
+          <option value="light">Clair</option>
+        </select></label>
+      </details>
+
+      <details class="panel fold">
+        <summary>Physique : poids, vélo, position</summary>
+        <label>FTP <span><input id="ph-ftp" type="number" min="50" max="600" step="1" /> W</span></label>
+        <label>Poids cycliste <span><input id="ph-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
+        <label>Vélo + équipement <span><input id="ph-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
+        <label class="col">Revêtement <select id="ph-surface"></select></label>
+        <label class="col">Position <select id="ph-position"></select></label>
+        <label>Crr <span><input id="ph-crr" type="number" min="0.002" max="0.02" step="0.0005" placeholder="auto" /></span></label>
+        <label>CdA <span><input id="ph-cda" type="number" min="0.15" max="0.6" step="0.005" placeholder="auto" /> m²</span></label>
+        <label>Rendement transmission <span><input id="ph-eta" type="number" min="0.9" max="1" step="0.005" /></span></label>
+        <label>Température <span><input id="ph-temp" type="number" min="-10" max="40" step="1" /> °C</span></label>
+        <label>Correction de puissance <span><input id="ph-offset" type="number" min="-15" max="15" step="0.5" /> %</span></label>
+        <p class="hint">Si ton home trainer lit trop bas (ou trop haut) par rapport à un capteur de référence : +2 % ajoute 2 % à la puissance lue, et l’ERG en tient compte.</p>
+        <label class="check"><input id="ph-vgears" type="checkbox" /> Vitesses virtuelles (braquet à l'écran) — désactivé par défaut : tu changes avec les vraies vitesses de ton vélo</label>
+        <label>Difficulté des pentes <span><input id="difficulty" type="number" min="25" max="100" step="5" /> %</span></label>
+        <p id="ph-summary" class="hint"></p>
+      </details>
+
+      <details class="panel fold">
+        <summary>Vent</summary>
+        <label>Vitesse moyenne <span><input id="w-kmh" type="number" min="0" max="80" step="1" /> km/h</span></label>
+        <label>Provenance <span><input id="w-from" type="number" min="0" max="359" step="5" /> ° (0 = N, 90 = E)</span></label>
+        <label>Cap hors parcours <span><input id="w-heading" type="number" min="0" max="359" step="5" /> °</span></label>
+        <label>Rafales <input id="w-gust" type="range" min="0" max="1" step="0.05" /></label>
+        <label>Variation de direction <input id="w-veer" type="range" min="0" max="1" step="0.05" /></label>
+        <p id="w-summary" class="hint">Sur un parcours GPX, le cap suit la route : le vent passe de face, de côté ou de dos selon les virages.</p>
+      </details>
+
+    </main>
+
+    <button id="ride-pill" class="ride-pill hidden"></button>
     <nav class="bottomnav">
-      <button data-page="home" class="active"><span>🏠</span>Accueil</button>
-      <button data-page="ride"><span>🚴</span>Rouler</button>
-      <button data-page="workouts"><span>📈</span>Séances</button>
-      <button data-page="route"><span>🗺️</span>Parcours</button>
-      <button data-page="plan"><span>📅</span>Plan</button>
-      <button data-page="history"><span>🕘</span>Historique</button>
+      <button data-page="home" class="active"><svg class="i"><use href="#i-home"/></svg>Accueil</button>
+      <button data-page="route"><svg class="i"><use href="#i-map"/></svg>Parcours</button>
+      <button data-page="group"><svg class="i"><use href="#i-users"/></svg>Ensemble</button>
+      <button data-page="workouts"><svg class="i"><use href="#i-dumbbell"/></svg>Séances</button>
+      <button data-page="history"><svg class="i"><use href="#i-chart"/></svg>Progrès</button>
     </nav>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <div id="menu-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Options</h2>
+        <section id="sim-bar" class="sim-bar hidden">
+          <div class="sim-head">
+            <b>Simulation</b>
+            <div class="sim-toggle"><button data-sm="auto">Pilote auto</button><button data-sm="manual">Manuel</button></div>
+          </div>
+          <div id="sim-auto" class="sim-row"><span>Effort</span><input type="range" id="sim-pct" min="40" max="150" step="5" /><b id="sim-pct-v">--</b></div>
+          <div id="sim-manual" class="hidden">
+            <div class="sim-row"><span>Puissance</span><input type="range" id="sim-power" min="0" max="600" step="5" /><b id="sim-power-v">--</b></div>
+            <div class="sim-row"><span>Cadence</span><input type="range" id="sim-cad" min="40" max="120" step="1" /><b id="sim-cad-v">--</b></div>
+          </div>
+          <p id="sim-note" class="hint hidden"></p>
+          <button id="sim-off" class="ghost wide">Arrêter la simulation</button>
+        </section>
+        <div class="hare" id="hare-menu">
+          <label class="check"><input type="checkbox" data-h="on" /> <span><b>Suivre un lièvre</b><br><span class="hint">Un coureur en jaune roule devant toi à allure fixe.</span></span></label>
+          <div class="hare-set hidden">
+            <div class="stepper"><button data-step="-0.1" aria-label="Ralentir le lièvre">−</button><span><b data-h="wkg">2,5</b> W/kg</span><button data-step="0.1" aria-label="Accélérer le lièvre">+</button></div>
+            <p class="hint" data-h="info"></p>
+            <label class="check"><input type="checkbox" data-h="waits" /> Il m’attend si je décroche</label>
+          </div>
+        </div>
+        <div class="menu">
+          <button id="hud-more"><svg class="i"><use href="#i-gauge"/></svg><span>Tous les compteurs</span><em></em></button>
+          <button id="cam-btn"><svg class="i"><use href="#i-camera"/></svg><span>Vue</span><em></em></button>
+          <button id="sv-btn"><svg class="i"><use href="#i-map"/></svg><span>Street View</span><em></em></button>
+          <button id="gfx-btn"><svg class="i"><use href="#i-gauge"/></svg><span>Graphismes</span><em></em></button>
+          <button id="amb-btn"><svg class="i"><use href="#i-clock"/></svg><span>Heure du jour</span><em></em></button>
+          <button id="met-btn"><svg class="i"><use href="#i-sun"/></svg><span>Météo</span><em></em></button>
+          <button id="btn-coach"><svg class="i"><use href="#i-volume"/></svg><span>Coach vocal</span><em></em></button>
+          <button id="btn-auto"><svg class="i"><use href="#i-auto"/></svg><span>Départ et pause automatiques</span><em></em></button>
+          <button id="btn-full"><svg class="i"><use href="#i-expand"/></svg><span>Plein écran</span><em></em></button>
+          <button id="menu-dev"><svg class="i"><use href="#i-bluetooth"/></svg><span>Appareils et étalonnage</span></button>
+          <button id="btn-reset" disabled><svg class="i"><use href="#i-reset"/></svg><span>Remettre à zéro sans enregistrer</span></button>
+        </div>
+        <p class="keys">Au clavier : <b>espace</b> départ ou pause, <b>flèches haut et bas</b> pour régler, <b>C</b> vue, <b>F</b> plein écran.</p>
+        <button id="menu-close" class="big">Fermer</button>
+      </div>
+    </div>
+
+    <div id="msg-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Message au groupe</h2>
+        <div id="msg-list" class="msg-list"></div>
+        <button id="msg-close" class="ghost wide">Fermer</button>
+      </div>
+    </div>
+
+    <div id="tv-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Afficher sur la télé</h2>
+        <div id="tv-off">
+          <ol class="steps">
+            <li><b>Sur la télé</b>, ouvre le navigateur internet et va à l'adresse<br><span id="tv-url" class="tv-url"></span></li>
+            <li><b>Ici</b>, tape le code affiché sur la télé.</li>
+          </ol>
+          <form id="tv-form" class="grp-code"><div><input id="tv-code" type="text" maxlength="5" placeholder="A2B3C" autocapitalize="characters" autocomplete="off" spellcheck="false" /><button id="tv-go" class="secondary">Relier</button></div></form>
+          <p id="tv-msg" class="hint err"></p>
+        </div>
+        <div id="tv-on" class="hidden">
+          <p class="tv-ok"><svg class="i"><use href="#i-tv"/></svg> <b id="tv-state">Télé reliée</b></p>
+          <p class="hint center">Le parcours et les compteurs sont sur la télé. Ton téléphone sert de télécommande.</p>
+          <label class="check"><input id="tv-eco" type="checkbox" /><span><b>Économiser la batterie</b><br>Le téléphone n'affiche plus la 3D, seulement tes chiffres.</span></label>
+          <button id="tv-stop" class="ghost wide">Délier la télé</button>
+        </div>
+        <details class="fold in">
+          <summary>Ma télé n'a pas de navigateur</summary>
+          <p><b>Un ordinateur branché en HDMI.</b> Relie-le à la télé et ouvre la même adresse dans son navigateur : la télé affiche le code, ton téléphone reste sur le vélo.</p>
+          <p><b>Un câble USB-C vers HDMI.</b> Branche le téléphone sur la télé et tourne-le : l'écran de roulage passe en paysage. Le téléphone doit savoir sortir la vidéo par sa prise USB-C.</p>
+          <p><b>Une clé Google Cast</b>, si tu en as une : sur Android, « Caster l'écran », puis tourne le téléphone.</p>
+          <p><b>Le décodeur Orange seul</b> ne suffit pas : à ma connaissance, il n'a ni Google Cast ni navigateur. Il peut rester branché, il suffit de changer de source sur la télé.</p>
+        </details>
+        <button id="tv-close" class="big">Fermer</button>
+      </div>
+    </div>
+
+    <div id="guest-sheet" class="sheet full hidden">
+      <div class="sheet-body guest">
+        <span id="gst-kind" class="kick"></span>
+        <h2 id="gst-title" class="title"></h2>
+        <canvas id="gst-prof" class="lob-prof"></canvas>
+        <p id="gst-info" class="lob-route"></p>
+        <label class="col">Ton prénom ou pseudo <input id="gst-name" type="text" maxlength="20" autocomplete="nickname" /></label>
+        <label id="gst-weight-row" class="col">Ton poids (il compte dans les montées) <span class="unit"><input id="gst-weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" /> kg</span></label>
+        <p id="gst-bt" class="warnbox hidden">Ce navigateur ne sait pas se connecter à un home trainer. Ouvre le lien dans Chrome, sur Android ou sur ordinateur. Ici, tu peux seulement essayer en simulation.</p>
+        <button id="gst-go" class="big">Rejoindre le groupe</button>
+        <button id="gst-no" class="linkbtn center">Pas maintenant</button>
+      </div>
+    </div>
+
+    <div id="inv-sheet" class="sheet hidden">
+      <div class="sheet-body inv">
+        <h2 id="inv-h" class="sheet-title">Prévoir une sortie</h2>
+        <h4 class="g-sub">Parcours</h4>
+        <select id="inv-route"></select>
+        <div id="inv-when-box">
+          <h4 class="g-sub">Départ</h4>
+          <div id="inv-when" class="chips wrap"></div>
+          <div id="inv-custom" class="inv-custom hidden"><input id="inv-date" type="date" /><input id="inv-time" type="time" step="300" /></div>
+          <p id="inv-when-txt" class="inv-when-txt"></p>
+        </div>
+        <h4 class="g-sub">Ambiance</h4>
+        <div class="seg2" id="inv-kind"><button data-k="sortie" class="on"><b>Rouler ensemble</b><span>Pas de classement</span></button><button data-k="course"><b>Faire la course</b><span>Chrono et résultats</span></button><button data-k="seance" class="wide2"><b>Faire une séance</b><span>Les mêmes blocs ensemble, chacun selon sa FTP</span></button></div>
+        <div id="inv-wk-box" class="hidden">
+          <h4 class="g-sub">Séance</h4>
+          <select id="inv-wk"></select>
+          <canvas id="inv-wk-c" class="wk-mini"></canvas>
+          <p id="inv-wk-txt" class="hint"></p>
+        </div>
+        <label class="col">Nom (facultatif) <input id="inv-title" type="text" maxlength="60" placeholder="Sortie du samedi" /></label>
+        <button id="inv-go" class="big">Créer le groupe</button>
+        <button id="inv-cancel" class="linkbtn center">Annuler</button>
+      </div>
+    </div>
+
+    <div id="name-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Ton nom</h2>
+        <p class="hint center">C'est le nom que verront les autres. Pas de compte, pas de mot de passe.</p>
+        <form id="name-form"><input id="mp-name" type="text" maxlength="20" placeholder="Prénom ou pseudo" class="name-input" autocomplete="nickname" />
+        <button id="name-ok" class="big">Continuer</button></form>
+      </div>
+    </div>
 
     <div id="profile-sheet" class="sheet hidden">
       <div class="sheet-body">
@@ -490,6 +704,7 @@
         </div>
         <p class="hint">Le poids et la taille servent à calculer ta vitesse virtuelle en côte et à plat, la FTP à tes zones et à tes séances.
           Tout reste sur ce téléphone.</p>
+        <button id="open-settings" class="ghost wide"><svg class="i"><use href="#i-gear"/></svg> Réglages : physique, vent, vue, thème</button>
         <button id="close-profile" class="big">Enregistrer</button>
       </div>
     </div>
@@ -499,52 +714,16 @@
         <h2 class="sheet-title">Bravo !</h2>
         <div id="sum-body"></div>
         <div id="sum-report"></div>
-        <button id="sum-fit" class="big ghost hidden">⤓ Exporter en .fit (Garmin)</button>
+        <button id="sum-strava" class="big ghost hidden">Envoyer sur Strava</button>
+        <button id="sum-fit" class="big ghost hidden">Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
-      </div>
-    </div>
-
-    <div id="inv-sheet" class="sheet hidden">
-      <div class="sheet-body inv">
-        <h2 class="sheet-title">Inviter des amis</h2>
-        <div id="inv-form">
-          <div class="inv-step"><span>1</span>Quel parcours ?</div>
-          <select id="inv-route"></select>
-          <div class="inv-step"><span>2</span>Quand ?</div>
-          <div id="inv-when" class="chips wrap"></div>
-          <div id="inv-custom" class="inv-custom hidden"><input id="inv-date" type="date" /><input id="inv-time" type="time" step="300" /></div>
-          <p id="inv-when-txt" class="inv-when-txt"></p>
-          <div class="inv-step"><span>3</span>Pour quoi faire ?</div>
-          <div class="seg2" id="inv-kind"><button data-k="sortie" class="on">🚴 Rouler ensemble</button><button data-k="course">🏁 Faire la course</button></div>
-          <label class="col">Nom de la sortie (facultatif) <input id="inv-title" type="text" maxlength="60" placeholder="Sortie du samedi" /></label>
-          <button id="inv-go" class="big">📤 Créer et envoyer l’invitation</button>
-          <button id="inv-cancel" class="linkbtn center">Annuler</button>
-        </div>
-        <div id="inv-done" class="hidden">
-          <div class="inv-ok">✅</div>
-          <p class="center">Invitation prête ! Tes amis n’ont qu’à toucher le lien : l’appli s’ouvre directement sur la sortie.</p>
-          <div class="inv-code"><small>Code</small><b id="inv-code">——</b></div>
-          <p id="inv-summary" class="center hint"></p>
-          <button id="inv-share" class="big">📤 Partager le lien</button>
-          <div class="inv-row"><button id="inv-wa" class="ghost">WhatsApp</button><button id="inv-copy" class="ghost">Copier le lien</button></div>
-          <button id="inv-close" class="ghost">Fermer</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="name-sheet" class="sheet hidden">
-      <div class="sheet-body">
-        <h2 class="sheet-title">Ton nom</h2>
-        <p class="hint center">C’est le nom que verront les autres cyclistes. Pas de compte, pas de mot de passe.</p>
-        <input id="mp-name" type="text" maxlength="20" placeholder="Prénom ou pseudo" class="name-input" />
-        <button id="name-ok" class="big">C’est parti</button>
       </div>
     </div>
 
     <div id="ride-sheet" class="sheet hidden">
       <div class="sheet-body">
         <div id="ride-body"></div>
-        <div class="ride-actions"><button id="ride-fit" class="secondary">⇪ Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
+        <div class="ride-actions"><button id="ride-strava" class="secondary">Envoyer sur Strava</button><button id="ride-fit" class="secondary">Garmin (.fit)</button><button id="ride-del" class="ghost">Supprimer</button></div>
         <button id="close-ride" class="big">Fermer</button>
       </div>
     </div>
@@ -576,9 +755,9 @@
         <p id="wke-sum" class="hint"></p>
         <ol id="wke-blocks" class="wke-blocks"></ol>
         <div class="wk-actions wke-add">
-          <button data-add="steady" class="ghost">＋ Palier</button>
-          <button data-add="ramp" class="ghost">＋ Rampe</button>
-          <button data-add="reps" class="ghost">＋ Intervalles</button>
+          <button data-add="steady" class="ghost"><svg class="i"><use href="#i-plus"/></svg>Palier</button>
+          <button data-add="ramp" class="ghost"><svg class="i"><use href="#i-plus"/></svg>Rampe</button>
+          <button data-add="reps" class="ghost"><svg class="i"><use href="#i-plus"/></svg>Intervalles</button>
         </div>
         <p class="hint">Durées en minutes (« 3 », « 1:30 » ou « 0:30 »), puissances en % de ta FTP.</p>
         <button id="wke-save" class="big">Enregistrer</button>
@@ -601,25 +780,25 @@
         <h2 class="sheet-title">Appareils connectés</h2>
         <button id="btn-trainer" class="tile">
           <span class="tile-title">Home trainer</span>
-          <span class="tile-icon">⚡</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-bolt"/></svg></span>
           <span class="tile-sub">Puissance · cadence · résistance</span>
           <span id="tile-trainer" class="tile-state">Rechercher</span>
         </button>
         <button id="btn-pm" class="tile">
           <span class="tile-title">Capteur de puissance</span>
-          <span class="tile-icon">⚙</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-gauge"/></svg></span>
           <span class="tile-sub">Service « Cycling Power » du D900, pédales ou manivelle : sa puissance et sa cadence deviennent prioritaires</span>
           <span id="tile-pm" class="tile-state">Rechercher</span>
         </button>
         <button id="btn-hr" class="tile">
           <span class="tile-title">Fréquence cardiaque</span>
-          <span class="tile-icon">❤</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-heart"/></svg></span>
           <span class="tile-sub">Ceinture ou montre en Bluetooth</span>
           <span id="tile-hr" class="tile-state">Rechercher</span>
         </button>
         <button id="btn-icu" class="tile">
           <span class="tile-title">Intervals.icu</span>
-          <span class="tile-icon">📅</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-calendar"/></svg></span>
           <span class="tile-sub">Séances prévues dans ton calendrier, FTP et envoi des sorties</span>
           <span id="tile-icu" class="tile-state">Configurer</span>
         </button>
@@ -632,28 +811,55 @@
           <p id="icu-msg" class="hint">Identifiant et clé : sur intervals.icu, Réglages › Developer Settings. Ils restent sur ce téléphone.</p>
           <ul id="icu-list" class="icu-list"></ul>
         </details>
+        <button id="btn-strava" class="tile">
+          <span class="tile-title">Strava</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-share"/></svg></span>
+          <span class="tile-sub">Tes sorties y partent toutes seules</span>
+          <span id="tile-strava" class="tile-state">Relier</span>
+        </button>
+        <details id="strava-panel" class="dev-panel">
+          <summary>Strava</summary>
+          <div id="strava-setup">
+            <p class="hint">À faire une seule fois. Strava réserve l’envoi automatique aux abonnés Strava. Sans abonnement, le bouton « Envoyer sur Strava » en fin de sortie enregistre le fichier et ouvre la page d’import, gratuitement.</p>
+            <ol class="steps">
+              <li>Ouvre la page des applications Strava et crée une application (nom et site au choix).</li>
+              <li>Dans « Domaine du rappel pour l’autorisation », écris <b id="strava-domain"></b></li>
+              <li>Copie ici l’identifiant client et le code secret du client.</li>
+            </ol>
+            <button id="strava-apps" class="secondary wide">Ouvrir la page Strava</button>
+            <label>Identifiant client <input id="strava-id" type="text" inputmode="numeric" placeholder="123456" autocomplete="off" /></label>
+            <label>Code secret <input id="strava-secret" type="password" autocomplete="off" /></label>
+            <button id="strava-go" class="big">Relier mon compte</button>
+            <p class="hint">Les deux codes restent sur cet appareil. Ne les envoie à personne.</p>
+          </div>
+          <div id="strava-on" class="hidden">
+            <label class="check"><input id="strava-auto" type="checkbox" /> Envoyer chaque sortie terminée (1 minute ou plus)</label>
+            <button id="strava-out" class="ghost">Détacher le compte</button>
+          </div>
+          <p id="strava-msg" class="hint"></p>
+        </details>
         <button id="btn-diag" class="tile ghosttile">
           <span class="tile-title">Diagnostic</span>
-          <span class="tile-icon">🛠</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-wrench"/></svg></span>
           <span class="tile-sub">État des appareils, données reçues, commandes envoyées au home trainer</span>
           <span class="tile-state">Ouvrir</span>
         </button>
         <button id="btn-sim" class="tile simtile">
           <span class="tile-title">Mode simulation</span>
-          <span class="tile-icon">🧪</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-flask"/></svg></span>
           <span class="tile-sub">Tester l'appli sans vélo : pilote automatique ou puissance au curseur</span>
           <span class="tile-state">Lancer</span>
         </button>
         <h3 class="sheet-sub">Mode du home trainer (parcours et pente)</h3>
         <div class="tmode-grid">
-          <button class="tile tmode" data-tmode="sim"><span class="tile-title">Simulation</span><span class="tile-icon">⛰</span><span class="tile-sub">Pente réelle, vent, vitesses : tu choisis ton effort</span><span class="tile-state">Choisir</span></button>
-          <button class="tile tmode" data-tmode="erg"><span class="tile-title">ERG</span><span class="tile-icon">⚡</span><span class="tile-sub">Puissance cible fixe (réglée dans l'onglet ERG), la pente ne change que la vitesse</span><span class="tile-state">Choisir</span></button>
-          <button class="tile tmode" data-tmode="ergclimb"><span class="tile-title">ERG + pente</span><span class="tile-icon">📈</span><span id="tmode-climb-sub" class="tile-sub">Puissance cible qui monte avec la pente</span><span class="tile-state">Choisir</span></button>
+          <button class="tile tmode" data-tmode="sim"><span class="tile-title">Simulation</span><span class="tile-icon"><svg class="i"><use href="#i-mountain"/></svg></span><span class="tile-sub">Pente réelle, vent, vitesses : tu choisis ton effort</span><span class="tile-state">Choisir</span></button>
+          <button class="tile tmode" data-tmode="erg"><span class="tile-title">ERG</span><span class="tile-icon"><svg class="i"><use href="#i-bolt"/></svg></span><span class="tile-sub">Puissance cible fixe (réglée dans l'onglet ERG), la pente ne change que la vitesse</span><span class="tile-state">Choisir</span></button>
+          <button class="tile tmode" data-tmode="ergclimb"><span class="tile-title">ERG + pente</span><span class="tile-icon"><svg class="i"><use href="#i-chart"/></svg></span><span id="tmode-climb-sub" class="tile-sub">Puissance cible qui monte avec la pente</span><span class="tile-state">Choisir</span></button>
         </div>
         <label class="tmode-delay">Délai de la pente en ERG + pente <input id="climb-delay" type="number" min="0" max="15" step="1" /> s</label>
         <button id="btn-calib" class="tile ghosttile" disabled>
           <span class="tile-title">Étalonnage</span>
-          <span class="tile-icon">🎯</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-target"/></svg></span>
           <span class="tile-sub">Spin down : à faire après 10 min d'échauffement</span>
           <span class="tile-state">Étalonner</span>
         </button>
@@ -672,7 +878,7 @@
       <div class="sheet-body onboard">
         <div class="ob-dots"><span class="on"></span><span></span><span></span></div>
         <div class="ob-step" data-ob="0">
-          <h2 class="sheet-title">Bienvenue sur Vélo Maison 👋</h2>
+          <h2 class="sheet-title">Bienvenue sur Vélo Maison</h2>
           <p class="hint">Trois réglages et tu roules. Tout reste sur ton téléphone.</p>
           <div class="form-grid">
             <label>Ton poids<span><input id="ob-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
@@ -691,7 +897,7 @@
         <div class="ob-step hidden" data-ob="2">
           <h2 class="sheet-title">Ton home trainer</h2>
           <p class="hint">Allume le D900 (ou ton home trainer), pédale un tour pour le réveiller, puis connecte-le en Bluetooth.</p>
-          <button id="ob-connect" class="tile"><span class="tile-title">Connecter</span><span class="tile-icon">🔗</span><span class="tile-sub">Home trainer Bluetooth (FTMS)</span><span class="tile-state">Chercher</span></button>
+          <button id="ob-connect" class="tile"><span class="tile-title">Connecter</span><span class="tile-icon"><svg class="i"><use href="#i-bluetooth"/></svg></span><span class="tile-sub">Home trainer Bluetooth (FTMS)</span><span class="tile-state">Chercher</span></button>
           <button id="ob-sim" class="ghost">Plus tard : essayer en mode simulation</button>
         </div>
         <div class="ob-nav"><button id="ob-back" class="ghost">Retour</button><button id="ob-next" class="big">Suivant</button></div>

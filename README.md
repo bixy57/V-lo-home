@@ -42,6 +42,29 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - Le plan suit une périodisation à la Friel : Fondamentale 1-3, Spécifique 1-2, Pré-compétition, Affûtage, semaine de course,
   avec une semaine allégée toutes les 4 semaines ; les blocs « allure course » sont calés sur la puissance visée
 
+## Rouler ensemble
+- « Rouler maintenant » crée un groupe : lien, QR code ou code à 6 caractères à envoyer, salon d'attente, départ donné par l'organisateur
+- « Prévoir une sortie » fixe un jour et une heure : le départ est automatique
+- Un invité ouvre le lien, donne son prénom et rejoint ; un retardataire arrive à hauteur du groupe
+- « Rester groupés » rapproche les cyclistes à l'écran sans toucher à la puissance ni à la résistance
+- « Faire une séance » : les mêmes blocs au même moment pour tout le monde, chacun à ses watts selon sa FTP ; un retardataire prend la séance en cours
+- En cas de coupure réseau, la sortie continue et la connexion se rétablit seule
+
+## Lièvre
+- Sur un parcours, « Suivre un lièvre » place devant toi un coureur en jaune qui tient une allure fixe en W/kg, réglable pendant la sortie
+- Il peut t'attendre quand tu décroches
+
+## Strava
+- Envoi automatique en fin de sortie : Appareils › Strava. Strava demande un abonnement et une application à ton nom (https://www.strava.com/settings/api, domaine du rappel : `bixy57.github.io`)
+- L'identifiant et le code secret restent dans le navigateur ; ne les mets jamais dans ce dépôt
+- Sans abonnement, « Envoyer sur Strava » enregistre le .fit et ouvre la page d'import de Strava
+- Strava changera l'adresse de son API le 1er juin 2027 : à mettre à jour dans `src/strava.ts`
+
+## Sur la télé
+- Ouvre `https://bixy57.github.io/V-lo-home/tv` dans le navigateur de la télé, ou d'un ordinateur branché en HDMI
+- Dans l'appli, touche l'icône télé et tape le code affiché (ou vise le QR code)
+- La télé dessine le parcours et les compteurs ; le téléphone garde le Bluetooth et peut couper sa 3D
+
 ## Utilisation
 Ouvre l'adresse GitHub Pages dans Chrome, puis menu ⋮ > « Ajouter à l'écran d'accueil ».
 Le Bluetooth web exige HTTPS (fourni par GitHub Pages) et ne fonctionne pas dans Safari / iOS.

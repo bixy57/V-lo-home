@@ -95,18 +95,25 @@ export function rideToFit(ride: Ride): Uint8Array {
   return e.close();
 }
 
-export async function shareOrDownloadFit(ride: Ride) {
+function fitFile(ride: Ride) {
   const bytes = rideToFit(ride);
   const d = new Date(ride.startedAt);
   const name = `velo-${d.toISOString().slice(0, 16).replace(/[:T]/g, '-')}.fit`;
-  const file = new File([bytes as BlobPart], name, { type: 'application/vnd.ant.fit' });
+  return new File([bytes as BlobPart], name, { type: 'application/vnd.ant.fit' });
+}
+export function downloadFit(ride: Ride) { save(fitFile(ride)); }
+function save(file: File) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+export async function shareOrDownloadFit(ride: Ride) {
+  const file = fitFile(ride);
   // Sur Android, le partage permet d'envoyer directement le fichier vers Garmin Connect.
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: ride.name }); return; } catch { /* annulé : on télécharge */ }
   }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  save(file);
 }

@@ -1,11 +1,9 @@
 // Événements de groupe : sorties et courses à heure fixe, partagées par un code à 6 caractères.
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config';
+import { realtime as db } from './multiplayer';
 import { riderId } from './leaderboard';
+import { PackedWorkout, packWorkout, unpackWorkout } from './groupwk';
+import type { Workout } from './workout';
 import { haversine, Route, RoutePoint } from './route';
-
-let client: SupabaseClient | undefined;
-const db = () => (client ??= createClient(SUPABASE_URL, SUPABASE_KEY));
 
 export interface VeloEvent {
   id: string;
@@ -15,8 +13,18 @@ export interface VeloEvent {
   start_at: string;
   route_name: string;
   created_by: string;
-  route_points?: [number, number, number][];
+  created_at: string;
+  /** le premier point peut porter la séance du groupe en 4e valeur (aucune colonne de plus à gérer en base) */
+  route_points?: ([number, number, number] | [number, number, number, PackedWorkout])[];
 }
+
+export const workoutOf = (e: VeloEvent): Workout | null => unpackWorkout(e.route_points?.[0]?.[3]);
+
+/**
+ * Groupe « rouler maintenant » : pas d'heure, le créateur donne le départ. On le reconnaît à son heure
+ * antérieure à sa création (aucune colonne de plus à gérer en base).
+ */
+export const isOpenGroup = (e: VeloEvent) => Date.parse(e.start_at) < Date.parse(e.created_at) - 60_000;
 
 /** Trace allégée (un point tous les ~25 m) pour la partager. */
 function compress(route: Route): [number, number, number][] {
@@ -45,12 +53,14 @@ export function routeFromEvent(e: VeloEvent): Route {
 
 const newCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 
-export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date, route: Route, by: string): Promise<VeloEvent> {
+export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date | null, route: Route, by: string, workout?: Workout): Promise<VeloEvent> {
+  const pts: NonNullable<VeloEvent['route_points']> = compress(route);
+  if (workout) pts[0] = [pts[0][0], pts[0][1], pts[0][2], packWorkout(workout)];
   for (let i = 0; i < 3; i++) {
     const { data, error } = await db().from('events').insert({
-      code: newCode(), title: title.slice(0, 60), kind, start_at: startAt.toISOString(),
-      route_name: route.name.slice(0, 80), route_points: compress(route), created_by: by.slice(0, 24) || 'Cycliste',
-    }).select('id, code, title, kind, start_at, route_name, created_by').single();
+      code: newCode(), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(Date.now() - 5 * 60_000)).toISOString(),
+      route_name: route.name.slice(0, 80), route_points: pts, created_by: by.slice(0, 24) || 'Cycliste',
+    }).select('id, code, title, kind, start_at, route_name, created_by, created_at').single();
     if (!error) return data as VeloEvent;
     if (!error.message.includes('duplicate')) throw new Error(error.message);
   }
@@ -60,7 +70,7 @@ export async function createEvent(title: string, kind: 'sortie' | 'course', star
 export async function upcomingEvents(): Promise<VeloEvent[]> {
   const since = new Date(Date.now() - 2 * 3600_000).toISOString();
   const { data, error } = await db().from('events')
-    .select('id, code, title, kind, start_at, route_name, created_by')
+    .select('id, code, title, kind, start_at, route_name, created_by, created_at')
     .eq('is_public', true).gte('start_at', since).order('start_at').limit(20);
   if (error) throw new Error(error.message);
   return (data ?? []) as VeloEvent[];

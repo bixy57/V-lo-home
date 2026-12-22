@@ -1,3 +1,11 @@
 import { defineConfig } from 'vite';
-// base relative pour fonctionner sur GitHub Pages (sous-dossier) comme ailleurs
-export default defineConfig({ base: './' });
+
+export default defineConfig({
+  base: './',
+  build: {
+    chunkSizeWarningLimit: 1200,
+    // les navigateurs de télé ont souvent plusieurs années de retard
+    target: ['chrome79', 'safari14'],
+    rollupOptions: { input: { main: 'index.html', tv: 'tv.html' } },
+  },
+});

@@ -304,7 +304,7 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     group.add(label);
   }
 
-  let crankA = Math.random() * 6, stand = 0, t = 0, wheelA = 0;
+  let crankA = Math.random() * 6, stand = 0, aero = 0, t = 0, wheelA = 0;
   const update = (dt: number, cadence: number, speedMs: number, gradePct: number) => {
     t += dt;
     crankA += (cadence / 60) * Math.PI * 2 * dt;
@@ -323,7 +323,9 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     // bassin : sur la selle, ou relevé et avancé en danseuse ; léger roulis au pédalage
     const sway = Math.sin(crankA) * 0.012 * (1 - stand);
     const hip = v3(sway, 0.985 + stand * 0.07 + Math.abs(Math.cos(crankA)) * 0.006, -0.3 + stand * 0.2);
-    const lean = 1.05 - stand * 0.3 + (cadence > 0 ? 0 : 0.15); // angle du dos (rad depuis la verticale)
+    // relevé quand on flâne, couché sur le vélo quand on file
+    aero += (Math.min(1, Math.max(0, (speedMs - 5) / 8)) - aero) * Math.min(1, dt * 1.2);
+    const lean = 0.92 + aero * 0.33 * (1 - stand) - stand * 0.2 + (cadence > 0 ? 0 : 0.1); // angle du dos (rad depuis la verticale)
     const backLen = 0.5;
     const breath = Math.sin(t * 2.2) * 0.004;
     const shoulder = hip.clone().add(v3(-rock * 0.05, Math.cos(lean) * backLen + breath, Math.sin(lean) * backLen));
@@ -335,7 +337,7 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     const headP = neckBase.clone().add(v3(0, 0.1, 0.1));
     placeLimb(neck, headP, neckBase);
     head.position.copy(headP);
-    head.rotation.set(-0.35 + stand * 0.2, Math.sin(t * 0.4) * 0.05, rock * -0.1);
+    head.rotation.set(-0.28 - aero * 0.22 * (1 - stand) + stand * 0.15, Math.sin(t * 0.4) * 0.05, rock * -0.1);
 
     // jambes : la cheville suit la pédale
     for (const l of legs) {
