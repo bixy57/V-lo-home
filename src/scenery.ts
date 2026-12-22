@@ -88,6 +88,9 @@ export class Scenery {
     this.markers = ms;
     if (this.world && this.worldRoute && this.worldRoute !== this.freeRoute) this.world.setMarkers(ms);
   }
+  get quality() { return (localStorage.getItem('gfx') as import('./world3d').Quality) || 'auto'; }
+  setQuality(q: import('./world3d').Quality) { localStorage.setItem('gfx', q); this.world?.setQuality(q); }
+  get graphics() { return this.world?.graphics ?? '—'; }
   setCamMode(m: 'chase' | 'side' | 'drone' | 'bars') {
     localStorage.setItem('camMode', m);
     if (this.world) this.world.camMode = m;
@@ -161,7 +164,7 @@ export class Scenery {
     if (sv) {
       if (!this.stage) {
         const { RiderStage } = await import('./world3d');
-        this.stage = new RiderStage(this.stageEl, this.overlay.kit);
+        this.stage ??= new RiderStage(this.stageEl, this.overlay.kit);
       }
       this.stage.start();
       if (!this.pano) {
@@ -199,6 +202,7 @@ export class Scenery {
           this.world = new World3D(this.worldEl);
           (window as unknown as { __world: unknown }).__world = this.world;
           this.world.setKit(this.overlay.kit);
+          this.world.setQuality(this.quality);
         }
       }
       if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }

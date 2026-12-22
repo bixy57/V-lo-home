@@ -576,6 +576,15 @@ $('gear-front').onclick = () => shiftFront();
 // Raccourcis clavier (clavier Bluetooth, télécommande) : haut/bas = pignons, gauche/droite = plateaux
 document.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName);
+  if (currentPage === 'ride' && !typing && !e.ctrlKey && !e.metaKey && !document.querySelector('.sheet:not(.hidden)')) {
+    const press = (sel: string) => { document.querySelector<HTMLButtonElement>(sel)?.click(); e.preventDefault(); };
+    if (e.key === ' ') { (document.activeElement as HTMLElement | null)?.blur(); if (!e.repeat) press('#btn-start'); }
+    if (e.key === 'c') press('#cam-btn');
+    if (e.key === 'f') press('#btn-full');
+    if (!gearUsed() && e.key === 'ArrowUp') press('.setter:not(.hidden) button:last-child');
+    if (!gearUsed() && e.key === 'ArrowDown') press('.setter:not(.hidden) button:first-child');
+  }
   if (e.key === 'ArrowUp') shift(1);
   if (e.key === 'ArrowDown') shift(-1);
   if (e.key === 'ArrowRight') shiftFront(1);
@@ -2286,6 +2295,7 @@ function renderDiag() {
     row('Dernière commande', lastSent || '—'),
     row('Physique', `masse ${massKg} kg · CdA ${lastCda.toFixed(3)} · Crr ${env.crr} · air ${env.rho.toFixed(3)} · vent ${windNow.head.toFixed(0)} km/h de face`),
     row('Écran', `${innerWidth}×${innerHeight} · ×${devicePixelRatio}`),
+    row('3D', scenery.graphics),
     row('Navigateur', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90)),
   ].join('')}</dl>`;
   $('diag-log').textContent = diagLog.slice(-60).reverse().map((l) => `${new Date(l.t).toLocaleTimeString('fr-FR')}  ${l.msg}`).join('\n') || 'Rien pour l’instant.';
@@ -2862,15 +2872,34 @@ $('plan-icu').onclick = async () => {
   const CAMS = [['chase', 'Derrière'], ['side', 'De côté'], ['drone', 'Drone'], ['bars', 'Guidon']] as const;
   const TIMES = [['auto', 'Heure réelle'], ['morning', 'Matin'], ['day', 'Plein jour'], ['evening', 'Coucher de soleil'], ['night', 'Nuit']] as const;
   const WEATHERS = [['clear', 'Beau temps'], ['cloudy', 'Nuageux'], ['rain', 'Pluie'], ['fog', 'Brouillard']] as const;
+  const GFX = [['auto', 'Automatiques'], ['light', 'Légers'], ['high', 'Au maximum']] as const;
   const after = (l: readonly (readonly [string, string])[], cur: string) => l[(l.findIndex(([m]) => m === cur) + 1) % l.length][0];
   const label = (l: readonly (readonly [string, string])[], cur: string) => l.find(([m]) => m === cur)?.[1] ?? l[0][1];
+  const svOn = () => scenery.view === 'streetview' || scenery.view === 'auto';
   const paint = () => {
     const a = scenery.ambience;
     $('cam-btn').querySelector('em')!.textContent = label(CAMS, scenery.camMode);
+    $('sv-btn').querySelector('em')!.textContent = !localStorage.getItem('gkey') ? 'Clé à saisir' : svOn() ? 'Oui' : 'Non';
+    $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
     $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
     $('met-btn').querySelector('em')!.textContent = label(WEATHERS, a.weather);
   };
   $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
+  $('sv-btn').onclick = () => {
+    if (!localStorage.getItem('gkey')) { // la clé se saisit dans les réglages : on y va directement
+      $('menu-sheet').classList.add('hidden');
+      showPage('settings');
+      $<HTMLDetailsElement>('set-view').open = true;
+      $('gkey').scrollIntoView({ block: 'center' }); $('gkey').focus();
+      return;
+    }
+    const v = svOn() ? '3d' : 'streetview';
+    $<HTMLSelectElement>('view-select').value = v;
+    scenery.setView(v);
+    paint();
+  };
+  $('ride-menu').addEventListener('click', paint);
+  $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
   $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); paint(); };
   $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); void scenery.applyAmbience(a); paint(); };
   paint();

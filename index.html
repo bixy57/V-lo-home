@@ -478,8 +478,8 @@
     <!-- ============ RÉGLAGES ============ -->
     <main id="page-settings" class="page hidden">
       <h2 class="title">Réglages</h2>
-      <details class="panel fold">
-        <summary>Vue, carte et thème</summary>
+      <details id="set-view" class="panel fold">
+        <summary>Street View, carte et thème</summary>
         <label class="col">Vue pendant les parcours <select id="view-select">
           <option value="auto">Automatique (Street View si clé Google, sinon 3D)</option>
           <option value="3d">Monde 3D</option>
@@ -562,6 +562,8 @@
         <div class="menu">
           <button id="hud-more"><svg class="i"><use href="#i-gauge"/></svg><span>Tous les compteurs</span><em></em></button>
           <button id="cam-btn"><svg class="i"><use href="#i-camera"/></svg><span>Vue</span><em></em></button>
+          <button id="sv-btn"><svg class="i"><use href="#i-map"/></svg><span>Street View</span><em></em></button>
+          <button id="gfx-btn"><svg class="i"><use href="#i-gauge"/></svg><span>Graphismes</span><em></em></button>
           <button id="amb-btn"><svg class="i"><use href="#i-clock"/></svg><span>Heure du jour</span><em></em></button>
           <button id="met-btn"><svg class="i"><use href="#i-sun"/></svg><span>Météo</span><em></em></button>
           <button id="btn-coach"><svg class="i"><use href="#i-volume"/></svg><span>Coach vocal</span><em></em></button>
@@ -570,6 +572,7 @@
           <button id="menu-dev"><svg class="i"><use href="#i-bluetooth"/></svg><span>Appareils et étalonnage</span></button>
           <button id="btn-reset" disabled><svg class="i"><use href="#i-reset"/></svg><span>Remettre à zéro sans enregistrer</span></button>
         </div>
+        <p class="keys">Au clavier : <b>espace</b> départ ou pause, <b>flèches haut et bas</b> pour régler, <b>C</b> vue, <b>F</b> plein écran.</p>
         <button id="menu-close" class="big">Fermer</button>
       </div>
     </div>

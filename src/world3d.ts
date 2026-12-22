@@ -164,7 +164,7 @@ function houseGeo(wall: string, roof: string) {
   return colorize([walls, roofG, chimney, door, ...win, ...side], [wall, roof, '#9b4a35', '#5a3b28', '#2d3a46']);
 }
 
-type Other = Rider3D & { shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
+type Other = Rider3D & { glide: Glide; shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
 
 export interface Marker { d: number; kind: 'finish' | 'sprint' | 'climb'; label: string }
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
@@ -192,6 +192,36 @@ export function realTimeOfDay(d = new Date()): TimeOfDay {
   return 'day';
 }
 
+/**
+ * Position affichée entre deux mises à jour (une par seconde) : la cible avance elle aussi à la vitesse
+ * courante, donc l'allure à l'écran reste régulière au lieu de pulser à chaque mise à jour.
+ */
+export class Glide {
+  shown: number;
+  private aim: number;
+  private given: number;
+  /** vitesse affichée (m/s), sans à-coups */
+  v = 0;
+  constructor(d: number) { this.shown = this.aim = this.given = d; }
+  step(d: number, speed: number, dt: number) {
+    if (d !== this.given) { this.given = this.aim = d; } else this.aim += speed * dt;
+    this.v += (speed - this.v) * Math.min(1, dt * 2.5);
+    const err = this.aim - this.shown;
+    if (Math.abs(err) > 40) { this.shown = d; return; }
+    // rattrapage borné : jamais de marche arrière ni de bond visible
+    const fix = Math.max(-0.35 * this.v - 0.05, Math.min(0.35 * this.v + 1, err * 0.8));
+    this.shown += (this.v + fix) * dt;
+  }
+}
+
+export type Quality = 'auto' | 'light' | 'high';
+/** Paliers de qualité, du plus léger au plus beau : ombres, densité d'herbe, distance du décor. */
+const TIERS = [
+  { shadow: 0, grass: 0.3, far: 0.45 },
+  { shadow: 1024, grass: 0.55, far: 0.7 },
+  { shadow: 2048, grass: 1, far: 1 },
+];
+
 export class World3D {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -202,7 +232,7 @@ export class World3D {
   /** nombre de cyclistes qui projettent une ombre (les plus proches) */
   shadowRiders = 6;
   /** définition minimale quand l'appareil est lent */
-  minPr = 0.75;
+  minPr = 0.7;
   drawCalls = 0;
   /** temps de calcul moyen d'une image (ms, côté processeur) */
   cpuMs = 0;
@@ -223,7 +253,17 @@ export class World3D {
   private running = false;
   private loop = false;
   private length = 0;
-  shownD = 0;
+  private glide = new Glide(0);
+  get shownD() { return this.glide.shown; }
+  set shownD(d: number) { this.glide = new Glide(d); }
+  /** images par seconde mesurées */
+  fps = 0;
+  private quality: Quality = 'auto';
+  private tier = 2;
+  private slowT = 0;
+  private fastT = 0;
+  private lastUp = -1e9;
+  private holdUp = 0;
   private pr = 1;
   private perf = { t: 0, n: 0 };
   /** décor découpé par carrés : seuls les proches sont dessinés */
@@ -240,7 +280,7 @@ export class World3D {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.pr = Math.min(2, devicePixelRatio);
+    this.pr = Math.min(1.5, devicePixelRatio);
     this.renderer.setPixelRatio(this.pr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -342,9 +382,20 @@ export class World3D {
     // dans les virages serrés le terrain se replie : ses normales restent vers le ciel
     const gn = geo.getAttribute('normal');
     for (let i = 0; i < gn.count; i++) if (gn.getY(i) < 0) gn.setXYZ(i, -gn.getX(i), -gn.getY(i), -gn.getZ(i));
-    const ground = new THREE.Mesh(geo, breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide })));
-    ground.receiveShadow = true;
-    this.worldGroup.add(ground);
+    // découpé en tronçons d'environ 500 m : ceux qui sont hors champ ne coûtent rien
+    const groundMat = breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide }));
+    const LEN = 60, perRow = (cols - 1) * 6;
+    for (let from = 0; from < S.length - 1; from += LEN) {
+      const to = Math.min(S.length - 1, from + LEN), part = new THREE.BufferGeometry();
+      for (const n of ['position', 'normal', 'color', 'uv']) part.setAttribute(n, geo.getAttribute(n));
+      part.setIndex(idx.slice(from * perRow, to * perRow));
+      const box = new THREE.Box3(), v = new THREE.Vector3(), all = geo.getAttribute('position');
+      for (let k = from * cols; k < (to + 1) * cols; k++) box.expandByPoint(v.fromBufferAttribute(all, k));
+      part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const ground = new THREE.Mesh(part, groundMat);
+      ground.receiveShadow = true;
+      this.worldGroup.add(ground);
+    }
 
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
     for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
@@ -642,8 +693,9 @@ export class World3D {
     const seg0 = Math.floor((this.shownD - 30) / 10);
     if (seg0 === this.nearKey) return;
     this.nearKey = seg0;
+    this.gatherCrowd();
     const here = this.at(this.shownD);
-    for (const t of this.tiles) t.m.visible = Math.hypot(t.x - here.x, t.z - here.z) < t.far;
+    for (const t of this.tiles) t.m.visible = Math.hypot(t.x - here.x, t.z - here.z) < t.far * TIERS[this.tier].far + 150;
     const [tuft, flowers, stones] = this.near;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const tint = new THREE.Color();
@@ -664,26 +716,98 @@ export class World3D {
         mesh.setMatrixAt(i, m4);
         return n(k, salt + 6);
       };
-      for (let k = 0; k < NEAR_TUFTS; k++) {
+      for (let k = 0; k < NEAR_TUFTS * TIERS[this.tier].grass; k++) {
         const r = put(tuft, nt, k, 1, ROAD_W / 2 + 0.7, 18, 0.85);
         tuft.setColorAt(nt++, tint.setHSL(0.22 + r * 0.08, 0.34, 0.54 + r * 0.2));
       }
       for (let k = 0; k < 6; k++) put(flowers, nf++, k, 51, ROAD_W / 2 + 1.2, 12, 1);
       for (let k = 0; k < 4; k++) put(stones, ns++, k, 91, ROAD_W / 2 + 0.25, ROAD_W / 2 + 1.4, 1);
     }
+    tuft.count = nt;
     for (const m of this.near) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
   }
 
-  /** Résolution adaptative : vise 55–60 images/s sur téléphone en baissant la définition si besoin. */
-  private adapt(dt: number) {
-    this.perf.t += dt; this.perf.n++;
-    if (this.perf.t < 2) return;
-    const fps = this.perf.n / this.perf.t;
-    this.perf = { t: 0, n: 0 };
-    const max = Math.min(2, devicePixelRatio);
-    const next = fps < 42 ? Math.max(this.minPr, this.pr - 0.25) : fps > 57 && this.pr < max ? Math.min(max, this.pr + 0.25) : this.pr;
-    if (next !== this.pr) { this.pr = next; this.renderer.setPixelRatio(next); }
+  // filets d'air sur les bords, à partir d'environ 30 km/h
+  private streaks?: THREE.LineSegments;
+  private streakD = 0;
+  private updateStreaks(rush: number, v: number, dt: number) {
+    const on = rush > 0.42 && cm0(this.camMode) && !calmMotion.matches;
+    const N = 46, SPAN = 26;
+    if (!this.streaks) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3));
+      this.streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, fog: false, depthWrite: false }));
+      this.streaks.frustumCulled = false;
+      this.scene.add(this.streaks);
+    }
+    this.streaks.visible = on;
+    if (!on) return;
+    this.streakD += v * dt * 1.25;
+    const p = this.at(this.shownD), a = this.streaks.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < N; i++) {
+      const side = i % 2 ? 1 : -1, lat = side * (1.9 + rand(i + 31) * 3.2) + 0.9, y = 0.4 + rand(i + 71) * 2.6;
+      const f = SPAN - 5 - ((this.streakD + rand(i + 11) * SPAN) % SPAN), len = 0.5 + rush * 1.5;
+      a.setXYZ(i * 2, p.x + p.dirX * f - p.dirZ * lat, p.y + y, p.z + p.dirZ * f + p.dirX * lat);
+      a.setXYZ(i * 2 + 1, p.x + p.dirX * (f + len) - p.dirZ * lat, p.y + y, p.z + p.dirZ * (f + len) + p.dirX * lat);
+    }
+    a.needsUpdate = true;
+    (this.streaks.material as THREE.LineBasicMaterial).opacity = (rush - 0.42) * 0.55 * (this.ambience.time === 'night' ? 0.4 : 1);
   }
+
+  /** Choix de l'utilisateur : automatique, léger (batterie, vieux appareils) ou beau. */
+  setQuality(q: Quality) {
+    this.quality = q;
+    const max = Math.min(2, devicePixelRatio);
+    this.pr = q === 'light' ? Math.min(max, 1) : q === 'high' ? max : Math.min(max, 1.5);
+    this.renderer.setPixelRatio(this.pr);
+    this.slowT = this.fastT = this.holdUp = 0;
+    this.setTier(q === 'light' ? 0 : 2);
+  }
+  private patch?: THREE.Mesh;
+  private setTier(t: number) {
+    this.tier = t;
+    // sans ombres calculées, une tache sombre garde le vélo posé sur la route
+    if (!this.patch) {
+      this.patch = new THREE.Mesh(new THREE.CircleGeometry(0.5, 20).rotateX(-Math.PI / 2).scale(0.36, 1, 1.7), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.26, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+      this.scene.add(this.patch);
+    }
+    this.patch.visible = t === 0;
+    const q = TIERS[t];
+    this.sun.castShadow = q.shadow > 0;
+    if (q.shadow && this.sun.shadow.mapSize.x !== q.shadow) {
+      this.sun.shadow.mapSize.set(q.shadow, q.shadow);
+      this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+    }
+    this.nearKey = NaN;
+  }
+  get graphics() { return `${Math.round(this.fps)} images/s · définition ×${this.pr.toFixed(2)} · détail ${this.tier + 1}/3 · ${this.drawCalls} objets`; }
+
+  /**
+   * Garde l'image fluide : si l'appareil peine, on baisse la définition puis le détail ; s'il est à l'aise
+   * pendant longtemps, on remonte. Une remontée qui échoue n'est pas retentée avant 2 min (pas de va-et-vient).
+   */
+  private adapt(dt: number) {
+    if (dt > 0.2) { this.perf = { t: 0, n: 0 }; return; } // retour d'arrière-plan : mesure faussée
+    this.perf.t += dt; this.perf.n++;
+    if (this.perf.t < 1) return;
+    const fps = (this.fps = this.perf.n / this.perf.t), now = performance.now();
+    this.perf = { t: 0, n: 0 };
+    if (this.quality !== 'auto') return;
+    const max = Math.min(2, devicePixelRatio), low = Math.min(max, Math.max(this.minPr, 1));
+    if (fps < 50) { this.slowT++; this.fastT = 0; } else if (fps > 56) { this.fastT++; this.slowT = 0; } else this.slowT = this.fastT = 0;
+    if (this.slowT >= 2 || fps < 30) {
+      this.slowT = 0;
+      if (now - this.lastUp < 15000) this.holdUp = now + 120000;
+      if (this.pr > low) this.setPr(Math.max(low, this.pr - (fps < 35 ? 0.5 : 0.25)));
+      else if (this.tier > 0) this.setTier(this.tier - 1);
+      else if (this.pr > this.minPr) this.setPr(Math.max(this.minPr, this.pr - 0.25));
+    } else if (this.fastT >= 12 && now > this.holdUp) {
+      this.fastT = 0;
+      if (this.tier < 2) { this.setTier(this.tier + 1); this.lastUp = now; }
+      else if (this.pr < max) { this.setPr(Math.min(max, this.pr + 0.25)); this.lastUp = now; }
+    }
+  }
+  private setPr(v: number) { this.pr = v; this.renderer.setPixelRatio(v); }
 
   private wrap(d: number) { return this.loop && this.length ? ((d % this.length) + this.length) % this.length : d; }
 
@@ -712,11 +836,12 @@ export class World3D {
     const run = ++this.run; // arrêt puis reprise dans la même image : une seule boucle survit
     const loop = (now: number) => {
       if (!this.running || run !== this.run) return;
+      requestAnimationFrame(loop);
+      if (now - this.last < 10.5) return; // écran 120 Hz : 60 images/s régulières, moins de chauffe
       const t0 = performance.now();
       this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.cpuMs += (performance.now() - t0 - this.cpuMs) * 0.2;
       this.last = now;
-      requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   }
@@ -724,7 +849,7 @@ export class World3D {
 
   private markers: Marker[] = [];
   private markerGroup = new THREE.Group();
-  private crowd?: { body: THREE.InstancedMesh; head: THREE.InstancedMesh; legs: THREE.InstancedMesh; spots: { d: number; m: THREE.Matrix4; h: THREE.Matrix4; phase: number }[] };
+  private crowd?: { body: THREE.InstancedMesh; head: THREE.InstancedMesh; legs: THREE.InstancedMesh; spots: { d: number; m: THREE.Matrix4; c: THREE.Color; phase: number }[]; near: { d: number; m: THREE.Matrix4; c: THREE.Color; phase: number }[] };
 
   /** Arches (arrivée, sprint, grimpeur) avec banderoles, et spectateurs autour. */
   setMarkers(ms: Marker[]) {
@@ -788,16 +913,15 @@ export class World3D {
     for (const mk of this.markers) for (let k = 0; k < 40 && spots.length < 420; k++) spots.push({ d: mk.d - 4 - rnd() * 90, lat: (k % 2 ? -1 : 1) * (ROAD_W / 2 + 0.9 + rnd() * 1.4) });
     if (!spots.length) return;
     // un spectateur : maillot (buste + bras levés), jambes, tête ; origine aux pieds
-    const cap = (r: number, l: number, x: number, y: number, rz = 0) => { const g = new THREE.CapsuleGeometry(r, l, 3, 8); g.rotateZ(rz); g.translate(x, y, 0); return g; };
+    const cap = (r: number, l: number, x: number, y: number, rz = 0) => { const g = new THREE.CapsuleGeometry(r, l, 2, 7); g.rotateZ(rz); g.translate(x, y, 0); return g; };
     const shirtG = mergeGeometries([cap(0.17, 0.36, 0, 1.08), cap(0.055, 0.42, -0.27, 1.5, 0.5), cap(0.055, 0.42, 0.27, 1.5, -0.5)])!;
     const legsG = mergeGeometries([cap(0.075, 0.62, -0.09, 0.42), cap(0.075, 0.62, 0.09, 0.42)])!;
-    const headG = new THREE.SphereGeometry(0.12, 12, 10); headG.translate(0, 1.5, 0);
+    const headG = new THREE.SphereGeometry(0.12, 9, 7); headG.translate(0, 1.5, 0);
     const body = new THREE.InstancedMesh(shirtG, new THREE.MeshLambertMaterial(), spots.length);
     const legs = new THREE.InstancedMesh(legsG, new THREE.MeshLambertMaterial({ color: '#2c3440' }), spots.length);
     const head = new THREE.InstancedMesh(headG, new THREE.MeshLambertMaterial({ color: '#e7b996' }), spots.length);
     const cols = ['#e5484d', '#2b7de9', '#f2c94c', '#3ad07a', '#ffffff', '#ff7a1a', '#7b3fb8', '#1fb5a8'];
-    const out: { d: number; m: THREE.Matrix4; h: THREE.Matrix4; phase: number }[] = [];
-    const c = new THREE.Color();
+    const out: { d: number; m: THREE.Matrix4; c: THREE.Color; phase: number }[] = [];
     const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
     spots.forEach((sp, i) => {
       const p = this.at(sp.d);
@@ -805,14 +929,26 @@ export class World3D {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(p.dirX, p.dirZ) + (sp.lat > 0 ? -Math.PI / 2 : Math.PI / 2)); // face à la route
       const sc = 0.92 + rnd() * 0.16;
       const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, one.clone().multiplyScalar(sc));
-      body.setMatrixAt(i, m); legs.setMatrixAt(i, m); head.setMatrixAt(i, m);
-      body.setColorAt(i, c.set(cols[Math.floor(rnd() * cols.length)]));
-      out.push({ d: sp.d, m, h: m, phase: rnd() * 6 });
+      const c = new THREE.Color(cols[Math.floor(rnd() * cols.length)]);
+      body.setColorAt(i, c); // réserve la place des couleurs
+      out.push({ d: sp.d, m, c, phase: rnd() * 6 });
     });
     body.castShadow = legs.castShadow = true;
     body.frustumCulled = head.frustumCulled = legs.frustumCulled = false;
     this.scene.add(body, legs, head);
-    this.crowd = { body, head, legs, spots: out };
+    this.crowd = { body, head, legs, spots: out, near: [] };
+    this.gatherCrowd();
+  }
+
+  /** Ne garde à dessiner que les spectateurs des 400 m alentour. */
+  private gatherCrowd() {
+    const cr = this.crowd;
+    if (!cr) return;
+    const here = this.wrap(this.shownD), reach = 400 * TIERS[this.tier].far;
+    cr.near = cr.spots.filter((sp) => sp.d > here - 40 && sp.d < here + reach);
+    cr.near.forEach((sp, i) => { cr.body.setMatrixAt(i, sp.m); cr.legs.setMatrixAt(i, sp.m); cr.head.setMatrixAt(i, sp.m); cr.body.setColorAt(i, sp.c); });
+    for (const m of [cr.body, cr.legs, cr.head]) { m.count = cr.near.length; m.instanceMatrix.needsUpdate = true; }
+    if (cr.body.instanceColor) cr.body.instanceColor.needsUpdate = true;
   }
 
   /** Les spectateurs proches sautillent et applaudissent quand tu passes. */
@@ -821,7 +957,7 @@ export class World3D {
     if (!cr) return;
     const tmp = new THREE.Matrix4();
     let dirty = false;
-    cr.spots.forEach((sp, i) => {
+    cr.near.forEach((sp, i) => {
       const gap = Math.abs(sp.d - this.shownD);
       if (gap > 60) return;
       const hop = Math.max(0, Math.sin(t * 9 + sp.phase)) * 0.18 * (1 - gap / 60);
@@ -881,15 +1017,16 @@ export class World3D {
       this.camera.updateProjectionMatrix();
     }
     // la position arrive une fois par seconde : on avance en continu entre deux mises à jour
-    this.shownD += this.speedMs * dt;
-    if (Math.abs(this.d - this.shownD) > 30) this.shownD = this.d;
-    else this.shownD += (this.d - this.shownD) * Math.min(1, dt * 1.5);
+    this.glide.step(this.d, this.speedMs, dt);
+    const vis = this.glide.v;
     const myLane = 1.2;
     wind.value += dt;
     this.updateNear();
     this.adapt(dt);
     const p = this.place(this.me, this.shownD, myLane);
-    this.me.update(dt, this.cadence, this.speedMs, p.slope * 100);
+    this.me.update(dt, this.cadence, vis, p.slope * 100);
+
+    if (this.patch?.visible) { this.patch.position.copy(this.me.group.position); this.patch.position.y += 0.02; this.patch.quaternion.copy(this.me.group.quaternion); }
 
     // autres cyclistes (positions lissées, chacun dans sa file)
     const seen = new Set<string>();
@@ -900,14 +1037,14 @@ export class World3D {
       seen.add(o.id);
       let r = this.others.get(o.id);
       if (!r) {
-        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
+        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { glide: new Glide(o.d), shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
         r.group.traverse((m) => { if (m.castShadow) r!.casters.push(m); });
         this.others.set(o.id, r);
         this.scene.add(r.group);
       }
       const spd = (o.speed ?? 0) / 3.6;
-      r.shownD += spd * dt;
-      if (Math.abs(o.d - r.shownD) > 40) r.shownD = o.d; else r.shownD += (o.d - r.shownD) * Math.min(1, dt * 1.5);
+      r.glide.step(o.d, spd, dt);
+      r.shownD = r.glide.shown;
       // changement de file en douceur (dépassements dans le peloton)
       r.lat += ((o.lane ?? laneOf(o.id)) - r.lat) * Math.min(1, dt * 1.2);
       r.absGap = Math.abs(r.shownD - this.shownD);
@@ -949,7 +1086,11 @@ export class World3D {
     this.sun.target.position.copy(rp);
 
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
-    const back = 3.6 - Math.min(1, this.speedMs / 14) * 0.4, height = 1.65;
+    // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse et vibre
+    const rush = Math.min(1, Math.max(0, (vis - 3) / 12)); // 0 à 11 km/h, 1 à 54 km/h
+    const back = 4.1 - rush * 1.1, height = 1.85 - rush * 0.5;
+    const fov = (cm0(this.camMode) ? 52 + rush * 28 : 58);
+    if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 1.6); this.camera.updateProjectionMatrix(); }
     const lat = myLane * 0.75;
     // vues : poursuite (défaut), de côté, drone, à hauteur de guidon
     const cm = this.camMode;
@@ -968,15 +1109,24 @@ export class World3D {
     this.camLook.lerp(look, k);
     const camAbs = this.camPos.clone().add(base), lookAbs = this.camLook.clone().add(base);
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
+    if (cm0(cm) && !calmMotion.matches) { // grain de la route, d'autant plus vif qu'on va vite
+      const s = this.shownD;
+      camAbs.y += (Math.sin(s * 2.1) + Math.sin(s * 5.3 + 1)) * 0.006 * rush;
+    }
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
     this.dome.position.copy(camAbs); // sinon le ciel reste au départ et disparaît sur les longs parcours
+    this.updateStreaks(rush, vis, dt);
     const tr = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
     this.drawCalls = this.renderer.info.render.calls;
   }
 }
+
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** Vues où l'on roule « dans » la scène : la vitesse agit sur la caméra. */
+const cm0 = (m: string) => m === 'chase' || m === 'bars';
 
 /** File (décalage latéral, m) stable pour un adversaire. */
 function laneOf(id: string) {
