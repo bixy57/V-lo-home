@@ -446,3 +446,11 @@ body.tv-eco .power-row .main b { font-size: 7.4rem; } body.tv-eco .power-row b {
 .seg2 .wide2 { grid-column: 1 / -1; }
 .wk-mini { width: 100%; height: 72px; display: block; margin-top: 10px; }
 .steps { margin: 10px 0; padding-left: 1.3em; } .steps li { margin: 6px 0; }
+
+/* Course */
+.h-quick .h-race { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; gap: 14px; padding: 12px 16px; min-height: 72px; text-align: left; background: var(--sign); color: var(--on-sign); }
+.h-quick .h-race .i { color: inherit; width: 34px; height: 34px; flex: none; } .h-race b { display: block; font: 700 1.35rem/1.1 var(--num); } .h-quick .h-race small { font-size: .92rem; color: inherit; opacity: .8; }
+.rc-list button { align-items: flex-start; text-align: left; padding: 10px 14px; min-height: 60px; }
+.seg2.three { grid-template-columns: repeat(3, 1fr); } .seg2.three button { padding: 10px 4px; }
+.re-title { font-size: 2.6rem; }
+#sim-effort { margin-bottom: 8px; } #sim-effort b { font-size: 1.9rem; }

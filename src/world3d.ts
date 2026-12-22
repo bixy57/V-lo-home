@@ -6,6 +6,7 @@ import type { Route } from './route';
 import type { Kit } from './avatar';
 import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBale, fence, cow, wind } from './flora';
 import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
+import { Life, LifeView } from './life';
 
 interface Sample { x: number; y: number; z: number; d: number; dirX: number; dirZ: number }
 
@@ -214,6 +215,18 @@ export class Glide {
   }
 }
 
+/** Le navigateur dessine-t-il sans carte graphique ? (accélération matérielle coupée, pilote bloqué…) */
+function softwareGpu() {
+  try {
+    const g = document.createElement('canvas').getContext('webgl2');
+    if (!g) return false;
+    const e = g.getExtension('WEBGL_debug_renderer_info');
+    const name = String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+    g.getExtension('WEBGL_lose_context')?.loseContext();
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+  } catch { return false; }
+}
+
 export type Quality = 'auto' | 'light' | 'high';
 /** Paliers de qualité, du plus léger au plus beau : ombres, densité d'herbe, distance du décor. */
 const TIERS = [
@@ -265,7 +278,9 @@ export class World3D {
   private lastUp = -1e9;
   private holdUp = 0;
   private pr = 1;
-  private perf = { t: 0, n: 0 };
+  private perf: { t: number; dts: number[]; skip: number } = { t: 0, dts: [], skip: 1 };
+  /** durée réelle de la dernière image (s), sans plafond */
+  private rawDt = 0;
   /** décor découpé par carrés : seuls les proches sont dessinés */
   private tiles: { m: THREE.InstancedMesh; x: number; z: number; far: number }[] = [];
   private flora?: THREE.Material;
@@ -278,8 +293,14 @@ export class World3D {
   camMode: 'chase' | 'side' | 'drone' | 'bars' = (localStorage.getItem('camMode') as 'chase') || 'chase';
   otherStates: { id: string; name: string; d: number; speed?: number; kit?: Kit; lane?: number }[] = [];
 
+  /** dessiné par le processeur : image réduite et matières simples, sinon c'est un diaporama */
+  readonly soft = softwareGpu();
+  private life?: Life;
+  /** course : route fermée, personne en face */
+  race = false;
+
   constructor(private canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.soft, powerPreference: 'high-performance' });
     this.pr = Math.min(1.5, devicePixelRatio);
     this.renderer.setPixelRatio(this.pr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -302,6 +323,7 @@ export class World3D {
     this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(this.worldGroup);
+    if (this.soft) this.setQuality('auto');
   }
 
   /** loop : parcours virtuel bouclé (la distance repart à zéro). */
@@ -312,6 +334,7 @@ export class World3D {
     this.worldGroup.clear();
     this.others.forEach((o) => { this.scene.remove(o.group); o.dispose(); });
     this.others.clear();
+    this.life?.reset();
     // projection locale (mètres) autour du départ
     const lat0 = route.points[0].lat, lon0 = route.points[0].lon;
     const kx = 111320 * Math.cos((lat0 * Math.PI) / 180), kz = 110540;
@@ -653,6 +676,7 @@ export class World3D {
     this.nearKey = NaN;
     this.buildCrowd();
     this.setMarkers(this.markers);
+    if (this.soft) this.simplify();
 
     if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
@@ -759,9 +783,17 @@ export class World3D {
     this.quality = q;
     const max = Math.min(2, devicePixelRatio);
     this.pr = q === 'light' ? Math.min(max, 1) : q === 'high' ? max : Math.min(max, 1.5);
+    let tier = q === 'light' ? 0 : 2;
+    if (q === 'auto') { // on repart de ce qui était fluide la dernière fois sur cet appareil
+      try {
+        const g = JSON.parse(localStorage.getItem('gfxAuto') ?? 'null') as { t: number; pr: number } | null;
+        if (g && TIERS[g.t] && g.pr > 0) { tier = g.t; this.pr = Math.min(max, Math.max(this.floor, g.pr)); }
+      } catch { /* réglages de départ */ }
+    }
+    if (this.soft && q !== 'high') { tier = 0; this.pr = Math.min(max, this.floor); }
     this.renderer.setPixelRatio(this.pr);
     this.slowT = this.fastT = this.holdUp = 0;
-    this.setTier(q === 'light' ? 0 : 2);
+    this.setTier(tier);
   }
   private patch?: THREE.Mesh;
   private setTier(t: number) {
@@ -780,32 +812,43 @@ export class World3D {
     }
     this.nearKey = NaN;
   }
-  get graphics() { return `${Math.round(this.fps)} images/s · définition ×${this.pr.toFixed(2)} · détail ${this.tier + 1}/3 · ${this.drawCalls} objets`; }
+  private get floor() { return this.soft ? Math.min(0.5, 640 / (this.canvas.clientWidth || 1280)) : Math.min(this.minPr, 0.5); }
+  get graphics() { return `${this.soft ? 'sans carte graphique · ' : ''}${Math.round(this.fps)} images/s · définition ×${this.pr.toFixed(2)} · détail ${this.tier + 1}/3 · ${this.drawCalls} objets`; }
 
   /**
    * Garde l'image fluide : si l'appareil peine, on baisse la définition puis le détail ; s'il est à l'aise
    * pendant longtemps, on remonte. Une remontée qui échoue n'est pas retentée avant 2 min (pas de va-et-vient).
    */
-  private adapt(dt: number) {
-    if (dt > 0.2) { this.perf = { t: 0, n: 0 }; return; } // retour d'arrière-plan : mesure faussée
-    this.perf.t += dt; this.perf.n++;
-    if (this.perf.t < 1) return;
-    const fps = (this.fps = this.perf.n / this.perf.t), now = performance.now();
-    this.perf = { t: 0, n: 0 };
-    if (this.quality !== 'auto') return;
-    const max = Math.min(2, devicePixelRatio), low = Math.min(max, Math.max(this.minPr, 1));
+  private adapt() {
+    const dt = this.rawDt, p = this.perf;
+    if (dt > 3) { this.perf = { t: 0, dts: [], skip: 1 }; return; } // retour d'arrière-plan : mesure faussée
+    p.t += dt; p.dts.push(dt);
+    if (p.t < 1 || (p.dts.length < 4 && p.t < 3)) return;
+    // sans les deux images les plus lentes : un accroc isolé (chargement, notification) ne fait pas baisser la qualité
+    const kept = p.dts.sort((a, b) => a - b).slice(0, Math.max(2, p.dts.length - 2));
+    const fps = kept.length / kept.reduce((a, b) => a + b, 0), now = performance.now();
+    this.fps = p.dts.length / p.t;
+    this.perf = { t: 0, dts: [], skip: 0 };
+    if (p.skip || this.quality !== 'auto' || this.soft) return; // première seconde : le décor se met en place
+    const max = Math.min(2, devicePixelRatio), low = Math.min(max, Math.max(this.floor, 1));
     if (fps < 50) { this.slowT++; this.fastT = 0; } else if (fps > 56) { this.fastT++; this.slowT = 0; } else this.slowT = this.fastT = 0;
     if (this.slowT >= 2 || fps < 30) {
       this.slowT = 0;
       if (now - this.lastUp < 15000) this.holdUp = now + 120000;
-      if (this.pr > low) this.setPr(Math.max(low, this.pr - (fps < 35 ? 0.5 : 0.25)));
+      if (fps < 18 && (this.tier > 0 || this.pr > low)) { this.setPr(low); this.setTier(0); } // très lent : tout de suite au plus léger
+      else if (this.pr > low) this.setPr(Math.max(low, this.pr - (fps < 35 ? 0.5 : 0.25)));
       else if (this.tier > 0) this.setTier(this.tier - 1);
-      else if (this.pr > this.minPr) this.setPr(Math.max(this.minPr, this.pr - 0.25));
+      else if (this.pr > this.floor) this.setPr(Math.max(this.floor, this.pr - 0.25));
+      else return;
     } else if (this.fastT >= 12 && now > this.holdUp) {
       this.fastT = 0;
-      if (this.tier < 2) { this.setTier(this.tier + 1); this.lastUp = now; }
-      else if (this.pr < max) { this.setPr(Math.min(max, this.pr + 0.25)); this.lastUp = now; }
-    }
+      if (this.pr < low) this.setPr(Math.min(low, this.pr + 0.25));
+      else if (this.tier < 2) this.setTier(this.tier + 1);
+      else if (this.pr < max) this.setPr(Math.min(max, this.pr + 0.25));
+      else return;
+      this.lastUp = now;
+    } else return;
+    localStorage.setItem('gfxAuto', JSON.stringify({ t: this.tier, pr: this.pr }));
   }
   private setPr(v: number) { this.pr = v; this.renderer.setPixelRatio(v); }
 
@@ -821,6 +864,29 @@ export class World3D {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, dirX: dirX / n, dirZ: dirZ / n, slope: (b.y - a.y) / ((b.d - a.d) || STEP) };
   }
 
+  /** Sans carte graphique : matières simples, deux à trois fois moins de calcul par point. */
+  private simplify() {
+    const made = new Map<THREE.Material, THREE.Material>();
+    const swap = (m: THREE.Material) => {
+      if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+      let l = made.get(m);
+      if (!l) made.set(m, (l = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors, side: m.side, alphaTest: m.alphaTest, transparent: m.transparent, opacity: m.opacity, flatShading: m.flatShading })));
+      // vu d'un côté ou de l'autre, un sol ou une feuille garde la même lumière
+      if (m.side === THREE.DoubleSide) l.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', `${THREE.ShaderChunk.normal_fragment_begin}\nif (dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) < 0.0) normal = -normal;`); };
+      return l;
+    };
+    const go = (o: THREE.Object3D) => { const m = o as THREE.Mesh; if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material); };
+    this.worldGroup.traverse(go);
+    this.near?.forEach(go);
+  }
+  private addLife() { const l = new Life(); this.scene.add(l.group); return l; }
+  private lifeView(): LifeView {
+    return {
+      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => terrainH(this.wrap(d), o), loop: this.loop, length: this.length, race: this.race,
+      grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'fog',
+    };
+  }
+
   private place(r: Rider3D, d: number, lateral: number) {
     const p = this.at(d);
     r.group.position.set(p.x - p.dirZ * lateral, p.y + 0.02, p.z + p.dirX * lateral);
@@ -834,11 +900,19 @@ export class World3D {
     if (this.running) return;
     this.running = true;
     const run = ++this.run; // arrêt puis reprise dans la même image : une seule boucle survit
+    this.perf = { t: 0, dts: [], skip: 1 };
+    let prev = 0, skipped = 0, every = 1, gaps: number[] = [];
     const loop = (now: number) => {
       if (!this.running || run !== this.run) return;
       requestAnimationFrame(loop);
-      if (now - this.last < 10.5) return; // écran 120 Hz : 60 images/s régulières, moins de chauffe
+      // écran rapide (120 Hz et plus) : une image sur deux ou plus, toujours au même rythme pour ne pas saccader
+      if (prev) gaps.push(now - prev);
+      prev = now;
+      if (gaps.length >= 40) { const g = gaps.sort((a, b) => a - b)[8]; every = Math.max(1, Math.floor(1000 / g / 60 + 0.1)); gaps = []; }
+      if (++skipped < every) return;
+      skipped = 0;
       const t0 = performance.now();
+      this.rawDt = (now - this.last) / 1000;
       this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
       this.cpuMs += (performance.now() - t0 - this.cpuMs) * 0.2;
       this.last = now;
@@ -1022,7 +1096,8 @@ export class World3D {
     const myLane = 1.2;
     wind.value += dt;
     this.updateNear();
-    this.adapt(dt);
+    this.adapt();
+    (this.life ??= this.addLife()).update(dt, this.lifeView());
     const p = this.place(this.me, this.shownD, myLane);
     this.me.update(dt, this.cadence, vis, p.slope * 100);
 
