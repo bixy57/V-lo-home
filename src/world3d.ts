@@ -1201,8 +1201,8 @@ function laneOf(id: string) {
 class RoadRush {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.3, 80);
-  private static N = 380;
-  private static LONG = 30;
+  private static N = 240;
+  private static LONG = 18; // pas plus loin : en côte ou en descente, le grain décollerait de la route
   private mesh: THREE.InstancedMesh;
   private mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, vertexColors: true });
   private at: { x: number; z: number; w: number; l: number }[] = [];
@@ -1247,7 +1247,7 @@ class RoadRush {
       p.z -= this.v * dt;
       if (p.z < 0) { p.z += RoadRush.LONG; p.x = (Math.random() - 0.5) * 6.4; }
       // étirés par la vitesse, comme sur une photo prise en roulant
-      e[0] = p.w * Math.min(1, (RoadRush.LONG - p.z) / 10); // naissent sans surgir au loin
+      e[0] = p.w * Math.min(1, (RoadRush.LONG - p.z) / 7); // naissent sans surgir au loin
       e[5] = 1; e[10] = p.l + this.v * 0.035; e[12] = p.x; e[13] = 0; e[14] = p.z;
       this.mesh.setMatrixAt(i, this.m);
     }
