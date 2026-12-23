@@ -58,7 +58,9 @@ export class Scenery {
   private svPrep = false;
   private applied = '';
   /** temps habituel pour préparer une photo (s) : on la choisit d'autant plus loin devant */
-  private svPrepS = 2.2;
+  private svPrepS = 1.7;
+  /** prochain endroit où chercher une photo */
+  private svNextD = 0;
   /** pas (encore) de photo Street View confirmée ici : la 3D reste affichée en attendant, jamais un écran noir */
   private svGap = true;
   /** l'absence de photo a déjà été annoncée sur ce tronçon */
@@ -79,6 +81,7 @@ export class Scenery {
   private worldRoute?: Route;
   private stage?: RiderStage;
   private stageEl: HTMLCanvasElement;
+  private rushEl: HTMLElement;
   private freeRoute?: Route;
   private freeD = 0;
   private grade = 0;
@@ -91,6 +94,7 @@ export class Scenery {
     private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
     this.reel = new StreetReel(this.svEl);
+    this.rushEl = document.getElementById('sv-rush')!;
     this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
     setTimeout(() => this.applyView(), 0);
   }
@@ -185,6 +189,7 @@ export class Scenery {
     this.worldEl.classList.toggle('hidden', v !== '3d');
     const sv = v === 'streetview';
     this.stageEl.classList.toggle('hidden', !sv);
+    this.rushEl.classList.toggle('hidden', !sv);
     this.overlay.enabled = v === '2d';
     this.overlay.drawRoad = true;
     if (v !== '3d') this.world?.stop();
@@ -254,7 +259,7 @@ export class Scenery {
     this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#15181b', fillOpacity: 1 }).addTo(this.map);
     setTimeout(() => this.map?.invalidateSize(), 50);
 
-    this.svGap = true; this.svTold = false; this.svMissD = -1e9; this.reel.reset(); this.svGlide = new Glide(0); this.svLastT = -1e9; this.svReason = this.svKeyBad ? this.svReason : '';
+    this.svGap = true; this.svTold = false; this.svMissD = -1e9; this.svNextD = 0; this.reel.reset(); this.svGlide = new Glide(0); this.svLastT = -1e9; this.svReason = this.svKeyBad ? this.svReason : '';
     if (googleKey !== this.key && !mapsPromise) this.svKeyBad = false;
     this.key = googleKey;
     this.myD = 0;
@@ -287,7 +292,9 @@ export class Scenery {
       const dt = Math.min(0.25, (now - last) / 1000);
       last = now;
       this.svGlide.step(this.myD, this.speed, dt);
-      this.reel.frame(dt, this.svGlide.shown, this.svHeadingAt(this.svGlide.shown));
+      this.reel.frame(dt, this.svGlide.shown, this.svHeadingAt(this.svGlide.shown), this.svGlide.v);
+      // flou de vitesse sur les bords : rien au pas, plein effet vers 45 km/h
+      this.rushEl.style.opacity = this.quality === 'light' ? '0' : Math.max(0, Math.min(1, (this.svGlide.v - 3) / 9.5)).toFixed(2);
       void this.svUpdate(this.myD);
       this.svLoop = requestAnimationFrame(loop);
     };
@@ -414,19 +421,15 @@ export class Scenery {
     const now = performance.now();
     const front = this.svGap ? undefined : this.reel.front;
     // dernière photo trop loin derrière (forêt, chemin, col…) : la 3D prend le relais
-    if (front && Math.abs(d - front.d) > 70) {
+    if (front && (d - front.d > 70 || front.d - d > 90)) {
       this.svGap = true;
       if (d > front.d) this.svNone(this.svReason || 'Aucune photo Street View récente sur ce tronçon'); // sinon : remise à zéro, rien à annoncer
       await this.applyView();
       return;
     }
-    const v = this.speed;
-    const target = Math.min(this.route.lengthM, d + (v > 0.5 ? Math.max(6, v * this.svPrepS) : 6));
-    if (!force) {
-      if (now - this.svLastT < (this.svGap ? 2000 : 400)) return;
-      if (Math.abs(d - this.svMissD) < 5) return; // rien de neuf à cet endroit : on attend d'avoir avancé
-      if (front && target < front.d + 9) return;
-    }
+    if (front) { this.svAhead(d); return; }
+    const target = Math.min(this.route.lengthM, d + 6);
+    if (!force && (now - this.svLastT < 2000 || Math.abs(d - this.svMissD) < 5)) return; // rien de neuf ici : on attend d'avoir avancé
     this.svLastT = now;
     this.svBusy = true;
     const route = this.route;
@@ -434,35 +437,65 @@ export class Scenery {
     try {
       const shot = await this.findShot(target);
       if (stale()) return; // le parcours ou la vue a changé pendant la recherche
-      if (front && (shot.id === front.id || shot.d < front.d + 5)) { this.svMissD = d; return; }
+      this.reel.reset();
       this.svPrep = true;
       this.svEl.classList.remove('hidden');
-      const t0 = performance.now();
       const ready = await this.reel.prepare(shot, this.svHeadingAt(shot.d));
-      this.svPrepS += (Math.min(5, (performance.now() - t0) / 1000 + 0.6) - this.svPrepS) * 0.3;
       if (stale() || this.svKeyBad) return;
       if (!ready) throw new Error('photo non chargée');
       this.svReason = '';
       this.svMissD = -1e9;
-      this.reel.show(this.svGap ? this.myD : this.svGlide.shown);
-      if (this.svGap) {
-        this.svGap = false;
-        if (this.svTold) this.onSvGap?.(false);
-        this.svTold = false;
-      }
+      this.reel.show(this.myD);
+      this.svGap = false;
+      this.svNextD = 0;
+      if (this.svTold) this.onSvGap?.(false);
+      this.svTold = false;
     } catch (e) {
-      const code = svCode(e);
-      if (code === 'REQUEST_DENIED') { this.keyRejected('Google a refusé la recherche Street View (REQUEST_DENIED) : clé non autorisée pour ce site ou API non activée.'); return; }
       if (route !== this.route) return;
-      const none = code === 'ZERO_RESULTS';
-      if (none) this.svMissD = d;
-      this.svReason = none ? 'Aucune photo Street View à moins de 60 m de la route ici' : `Erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
-      if (this.svGap) this.svNone(this.svReason);
+      if (this.svFailed(e)) this.svMissD = d;
+      if (!this.svKeyBad) this.svNone(this.svReason);
     } finally {
       this.svPrep = false;
       this.svBusy = false;
       const v = this.effectiveView;
       if (v !== this.applied || (v !== 'streetview' && !this.svEl.classList.contains('hidden'))) await this.applyView();
+    }
+  }
+
+  /** Note la raison d'un échec. Vrai s'il n'y a simplement pas de photo à cet endroit. */
+  private svFailed(e: unknown) {
+    const code = svCode(e);
+    if (code === 'REQUEST_DENIED') { this.keyRejected('Google a refusé la recherche Street View (REQUEST_DENIED) : clé non autorisée pour ce site ou API non activée.'); return false; }
+    const none = code === 'ZERO_RESULTS';
+    this.svReason = none ? 'Aucune photo Street View à moins de 60 m de la route ici' : `Erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
+    return none;
+  }
+
+  /** En roulant : prépare les photos suivantes, assez loin devant pour qu'elles soient prêtes en y arrivant. */
+  private async svAhead(d: number) {
+    const v = this.speed, last = this.reel.last, route = this.route!;
+    const now = performance.now();
+    if (!last || (v < 0.5 && last !== this.reel.front) || !this.reel.free || now - this.svLastT < 200) return;
+    // à l'arrêt, une seule photo d'avance ; en roulant, une tous les 9 m au minimum, plus espacées quand on roule vite
+    const target = Math.max(this.svNextD, last.d + Math.max(9, v * 1.2), d + v * this.svPrepS);
+    if (target > route.lengthM || target > d + 40 + v * this.svPrepS) return;
+    this.svLastT = now;
+    this.svBusy = true;
+    try {
+      const shot = await this.findShot(target);
+      if (route !== this.route || this.svGap || this.reel.last !== last) return;
+      if (shot.id === last.id || shot.d < last.d + 5) { this.svNextD = target + 8; return; } // photos plus espacées ici
+      this.svReason = '';
+      this.svNextD = 0;
+      const t0 = performance.now();
+      void this.reel.prepare(shot, this.svHeadingAt(shot.d)).then((ok) => {
+        if (ok) this.svPrepS += (Math.min(5, (performance.now() - t0) / 1000 + 0.3) - this.svPrepS) * 0.3;
+      });
+    } catch (e) {
+      if (route !== this.route) return;
+      if (this.svFailed(e)) this.svNextD = target + 8;
+    } finally {
+      this.svBusy = false;
     }
   }
 

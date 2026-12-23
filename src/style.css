@@ -212,6 +212,9 @@ body.riding .toast { top: auto; bottom: calc(230px + env(safe-area-inset-bottom)
 .streetview, .overlay, .world3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 /* Google empile ses éléments avec de grands z-index : isolés ici, ils ne recouvrent plus le cycliste */
 .streetview { isolation: isolate; overflow: hidden; }
+/* flou de vitesse : les bords filent, le centre de la route reste net */
+.sv-rush { position: absolute; inset: 0; pointer-events: none; opacity: 0; backdrop-filter: blur(5px);
+  -webkit-mask-image: radial-gradient(ellipse 62% 74% at 50% 50%, transparent 55%, #000 125%); mask-image: radial-gradient(ellipse 62% 74% at 50% 50%, transparent 55%, #000 125%); }
 .sv-layer { position: absolute; inset: 0; }
 .sv-layer canvas { scale: var(--advance, 1); }
 .plate { background: var(--plate); border-radius: 12px; }
@@ -299,7 +302,7 @@ body.running #btn-start { background: rgba(255,255,255,.16); color: var(--text);
 /* test FTP : son propre bouton lance le chrono */
 body:not(.running):not(.paused) .dock:has(#mode-ftp:not(.hidden) #ft-setup:not(.hidden)) .controls { display: none; }
 /* télé reliée + économie : le téléphone devient un compteur */
-body.tv-eco .world3d, body.tv-eco .streetview, body.tv-eco .overlay { display: none !important; }
+body.tv-eco .world3d, body.tv-eco .streetview, body.tv-eco .sv-rush, body.tv-eco .overlay { display: none !important; }
 body.tv-eco .power-row .main b { font-size: 7.4rem; } body.tv-eco .power-row b { font-size: 3rem; } body.tv-eco .stats b { font-size: 2.3rem; }
 /* cible des sheets de simulation */
 .sim-bar { background: var(--card2); border-radius: var(--r); padding: 12px; margin-bottom: 12px; }

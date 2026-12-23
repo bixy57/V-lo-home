@@ -8,6 +8,7 @@ import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBa
 import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
 import { Life, LifeView } from './life';
 import { Glide } from './glide';
+import { SV_PITCH, SV_ZOOM } from './streetview';
 
 interface Sample { x: number; y: number; z: number; d: number; dirX: number; dirZ: number }
 
@@ -1193,7 +1194,69 @@ function laneOf(id: string) {
 }
 
 /** Cyclistes 3D sur fond transparent, posés par-dessus Street View. */
+/**
+ * Grain de la route par-dessus les photos Street View : des grains de bitume et des repères au sol défilent
+ * à la vraie vitesse, avec le même cadrage que la photo, donc dans sa perspective.
+ */
+class RoadRush {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.3, 80);
+  private static N = 240;
+  private static LONG = 18; // pas plus loin : en côte ou en descente, le grain décollerait de la route
+  private mesh: THREE.InstancedMesh;
+  private mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, vertexColors: true });
+  private at: { x: number; z: number; w: number; l: number }[] = [];
+  private v = 0;
+  private m = new THREE.Matrix4();
+
+  constructor() {
+    // la caméra des voitures Google est à environ 2,5 m du sol
+    this.camera.position.set(0, 2.5, 0);
+    this.camera.rotation.set(THREE.MathUtils.degToRad(SV_PITCH), Math.PI, 0, 'YXZ');
+    // bouts transparents : les grains n'ont pas de bord franc
+    const geo = new THREE.PlaneGeometry(1, 1, 1, 2).rotateX(-Math.PI / 2);
+    const rgba = new Float32Array(geo.attributes.position.count * 4).fill(1);
+    for (let i = 0; i < geo.attributes.position.count; i++) rgba[i * 4 + 3] = Math.abs(geo.attributes.position.getZ(i)) > 0.4 ? 0 : 1;
+    geo.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
+    this.mesh = new THREE.InstancedMesh(geo, this.mat, RoadRush.N);
+    this.mesh.frustumCulled = false;
+    const c = new THREE.Color();
+    for (let i = 0; i < RoadRush.N; i++) {
+      this.at.push({ x: (Math.random() - 0.5) * 6.4, z: Math.random() * RoadRush.LONG, w: 0.016 + Math.random() * 0.036, l: 0.04 + Math.random() * 0.1 });
+      this.mesh.setColorAt(i, c.set(i % 3 ? '#23262a' : '#f1efe8'));
+    }
+    this.scene.add(this.mesh);
+  }
+
+  /** Même champ que Google : 180° / 2^zoom en largeur. */
+  resize(aspect: number) {
+    const half = THREE.MathUtils.degToRad(90 / 2 ** SV_ZOOM);
+    this.camera.aspect = aspect;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(half) / aspect));
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(dt: number, speedMs: number) {
+    this.v += (speedMs - this.v) * Math.min(1, dt * 2.5);
+    this.mat.opacity = Math.max(0, Math.min(0.62, (this.v - 1) * 0.085));
+    this.mesh.visible = this.mat.opacity > 0.01;
+    if (!this.mesh.visible) return;
+    const e = this.m.elements;
+    for (let i = 0; i < this.at.length; i++) {
+      const p = this.at[i];
+      p.z -= this.v * dt;
+      if (p.z < 0) { p.z += RoadRush.LONG; p.x = (Math.random() - 0.5) * 6.4; }
+      // étirés par la vitesse, comme sur une photo prise en roulant
+      e[0] = p.w * Math.min(1, (RoadRush.LONG - p.z) / 7); // naissent sans surgir au loin
+      e[5] = 1; e[10] = p.l + this.v * 0.035; e[12] = p.x; e[13] = 0; e[14] = p.z;
+      this.mesh.setMatrixAt(i, this.m);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
 export class RiderStage {
+  private rush = new RoadRush();
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
@@ -1256,11 +1319,13 @@ export class RiderStage {
     if (!w || !h) return;
     if (this.canvas.width !== Math.round(w * this.renderer.getPixelRatio())) {
       this.renderer.setSize(w, h, false);
+      this.rush.resize(w / h);
       this.camera.aspect = w / h;
       // écran large : le bas droit est pris par le panneau d'effort, on décale le cycliste pour le voir en entier
       if (w / h > 1.3) this.camera.setViewOffset(w, h, w * 0.1, h * 0.05, w, h); else this.camera.clearViewOffset();
       this.camera.updateProjectionMatrix();
     }
+    this.rush.update(dt, calmMotion.matches ? 0 : this.speedMs);
     this.me.update(dt, this.cadence, this.speedMs, this.grade);
     const seen = new Set<string>();
     for (const o of this.otherStates) {
@@ -1277,6 +1342,11 @@ export class RiderStage {
       r.update(dt, this.speedMs > 0.5 ? 85 : 0, this.speedMs, this.grade);
     }
     for (const [id, r] of this.others) if (!seen.has(id)) { this.scene.remove(r.group); r.dispose(); this.others.delete(id); }
+    // le grain d'abord, le cycliste et son ombre par-dessus
+    this.renderer.autoClear = false;
+    this.renderer.clear();
+    this.renderer.render(this.rush.scene, this.rush.camera);
+    this.renderer.clearDepth();
     this.renderer.render(this.scene, this.camera);
   }
 }
