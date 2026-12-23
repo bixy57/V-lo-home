@@ -3,6 +3,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Route, positionAt, virtualLoop, bearing, haversine } from './route';
 import { RiderOverlay, Kit } from './avatar';
+import { Glide } from './glide';
+import { StreetReel, Shot } from './streetview';
 import type { World3D, RiderStage } from './world3d';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
@@ -43,16 +45,20 @@ const within = <T>(p: Promise<T>, ms: number) => new Promise<T>((res, rej) => {
 });
 
 export class Scenery {
-  private pano?: google.maps.StreetViewPanorama;
   private map?: L.Map;
   private marker?: L.CircleMarker;
   private lastPanoD = -1e9;
   private svService?: google.maps.StreetViewService;
   private svBusy = false;
-  private svPanoId = '';
   private svLastT = 0;
-  private svMiss = 0;
-  private svHeading = 0;
+  private reel: StreetReel;
+  private svGlide = new Glide(0);
+  private svLoop = 0;
+  /** une photo se charge sous la 3D : le panneau doit rester en place pour que Google le dessine */
+  private svPrep = false;
+  private applied = '';
+  /** temps habituel pour préparer une photo (s) : on la choisit d'autant plus loin devant */
+  private svPrepS = 2.2;
   /** pas (encore) de photo Street View confirmée ici : la 3D reste affichée en attendant, jamais un écran noir */
   private svGap = true;
   /** l'absence de photo a déjà été annoncée sur ce tronçon */
@@ -84,6 +90,7 @@ export class Scenery {
   constructor(private sceneEl: HTMLElement, private svEl: HTMLElement, overlayEl: HTMLCanvasElement,
     private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
+    this.reel = new StreetReel(this.svEl);
     this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
     setTimeout(() => this.applyView(), 0);
   }
@@ -171,9 +178,10 @@ export class Scenery {
   others3d = () => this.riders3d;
 
   private async applyView() {
-    if (!this.visible || this.suspended) { this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
+    if (!this.visible || this.suspended) { this.svRun(false); this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
     const v = this.effectiveView;
-    this.svEl.classList.toggle('hidden', v !== 'streetview');
+    this.applied = v;
+    this.svEl.classList.toggle('hidden', v !== 'streetview' && !this.svPrep);
     this.worldEl.classList.toggle('hidden', v !== '3d');
     const sv = v === 'streetview';
     this.stageEl.classList.toggle('hidden', !sv);
@@ -188,9 +196,10 @@ export class Scenery {
       }
       this.stage.start();
     }
+    this.svRun(sv);
     if (this.svWanted) {
       if (!this.svService) void this.svInit();
-      else if (this.svGap || !this.svPanoId) void this.svUpdate(this.myD, true); // sans effet si une recherche est en cours
+      else if (this.svGap) void this.svUpdate(this.myD, true); // sans effet si une recherche est en cours
     }
     if (v === '3d') {
       const target = this.routeMode && this.route ? this.route : (this.freeRoute ??= virtualLoop());
@@ -245,7 +254,7 @@ export class Scenery {
     this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#15181b', fillOpacity: 1 }).addTo(this.map);
     setTimeout(() => this.map?.invalidateSize(), 50);
 
-    this.svGap = true; this.svTold = false; this.svMiss = 0; this.svMissD = -1e9; this.svPanoId = ''; this.svLastT = -1e9; this.svReason = this.svKeyBad ? this.svReason : '';
+    this.svGap = true; this.svTold = false; this.svMissD = -1e9; this.reel.reset(); this.svGlide = new Glide(0); this.svLastT = -1e9; this.svReason = this.svKeyBad ? this.svReason : '';
     if (googleKey !== this.key && !mapsPromise) this.svKeyBad = false;
     this.key = googleKey;
     this.myD = 0;
@@ -266,10 +275,43 @@ export class Scenery {
   }
 
   /**
-   * Street View : on cherche la photo officielle Google la plus proche d'un point situé un peu devant,
-   * au plus une fois toutes les 1,5 s (moins de rechargements et de flous), et on oriente la vue
-   * vers la route 40 m plus loin depuis l'endroit exact de la photo (vue alignée sur la route).
+   * Street View : la photo suivante se charge sous celle qu'on voit, puis les deux se fondent.
+   * Entre deux photos, l'image avance en continu avec le cycliste et suit l'axe de la route.
    */
+  private svRun(on: boolean) {
+    if (!on) { cancelAnimationFrame(this.svLoop); this.svLoop = 0; return; }
+    if (this.svLoop) return;
+    this.svGlide = new Glide(this.myD);
+    let last = performance.now();
+    const loop = (now: number) => {
+      const dt = Math.min(0.25, (now - last) / 1000);
+      last = now;
+      this.svGlide.step(this.myD, this.speed, dt);
+      this.reel.frame(dt, this.svGlide.shown, this.svHeadingAt(this.svGlide.shown));
+      void this.svUpdate(this.myD);
+      this.svLoop = requestAnimationFrame(loop);
+    };
+    this.svLoop = requestAnimationFrame(loop);
+  }
+
+  /** Axe de la route sous les roues : court, pour ne pas viser les maisons à l'approche d'un virage. */
+  private svHeadingAt(d: number) {
+    const r = this.route!;
+    const a = positionAt(r, Math.max(0, d - 3)), b = positionAt(r, Math.min(r.lengthM, d + 14));
+    return Math.hypot(b.lat - a.lat, b.lon - a.lon) < 1e-6 ? a.heading : bearing(a, b);
+  }
+
+  /** Distance sur le parcours de la photo, et son écart à la route. */
+  private onRoute(p: { lat: number; lon: number }, around: number) {
+    const r = this.route!;
+    let best = { d: around, off: Infinity };
+    for (let d = Math.max(0, around - 66); d <= Math.min(r.lengthM, around + 66); d += 3) {
+      const off = haversine(p, positionAt(r, d));
+      if (off < best.off) best = { d, off };
+    }
+    return best;
+  }
+
   /** raison du dernier passage en 3D, affichée à l'utilisateur */
   svReason = '';
   get svFallback() {
@@ -308,16 +350,6 @@ export class Scenery {
       this.svStarting = false;
     }
     if (this.svService) await this.svUpdate(this.myD, true);
-  }
-
-  /** Le panorama est facturé à chaque création : un seul par ouverture de l'appli, et seulement s'il y a une photo à montrer. */
-  private panorama() {
-    return this.pano ??= new google.maps.StreetViewPanorama(this.svEl, {
-      disableDefaultUI: true, addressControl: false, linksControl: false, panControl: false, zoomControl: false,
-      fullscreenControl: false, motionTracking: false, motionTrackingControl: false, clickToGo: false,
-      showRoadLabels: false, scrollwheel: false, disableDoubleClickZoom: true, imageDateControl: false,
-      visible: true,
-    });
   }
 
   /** Rien à montrer : la 3D est ou reste à l'écran, et on le dit une seule fois. */
@@ -379,62 +411,77 @@ export class Scenery {
 
   private async svUpdate(d: number, force = false) {
     if (!this.route || !this.svService || this.svBusy || !this.svWanted) return;
-    if (!force && this.svGap && Math.abs(d - this.svMissD) < 5) return;
     const now = performance.now();
-    if (!force && now - this.svLastT < (this.svGap ? 5000 : 1500)) return;
+    const front = this.svGap ? undefined : this.reel.front;
+    // dernière photo trop loin derrière (forêt, chemin, col…) : la 3D prend le relais
+    if (front && Math.abs(d - front.d) > 70) {
+      this.svGap = true;
+      if (d > front.d) this.svNone(this.svReason || 'Aucune photo Street View récente sur ce tronçon'); // sinon : remise à zéro, rien à annoncer
+      await this.applyView();
+      return;
+    }
+    const v = this.speed;
+    const target = Math.min(this.route.lengthM, d + (v > 0.5 ? Math.max(6, v * this.svPrepS) : 6));
+    if (!force) {
+      if (now - this.svLastT < (this.svGap ? 2000 : 400)) return;
+      if (Math.abs(d - this.svMissD) < 5) return; // rien de neuf à cet endroit : on attend d'avoir avancé
+      if (front && target < front.d + 9) return;
+    }
     this.svLastT = now;
     this.svBusy = true;
     const route = this.route;
-    const p = positionAt(route, Math.min(route.lengthM, d + 6));
+    const stale = () => route !== this.route || !this.svWanted || !this.visible || this.suspended;
     try {
-      const base = { location: { lat: p.lat, lng: p.lon }, radius: 60, preference: google.maps.StreetViewPreference.NEAREST };
-      const official = (google.maps as unknown as { StreetViewSource?: { GOOGLE?: string } }).StreetViewSource?.GOOGLE;
-      let data: google.maps.StreetViewPanoramaData;
-      try {
-        // de préférence les photos officielles Google (pas les photosphères de particuliers)
-        ({ data } = await within(this.svService.getPanorama((official ? { ...base, sources: [official] } : base) as google.maps.StreetViewLocationRequest), 8000));
-      } catch (e1) {
-        if (svCode(e1) !== 'ZERO_RESULTS') throw e1;
-        ({ data } = await within(this.svService.getPanorama(base as google.maps.StreetViewLocationRequest), 8000));
-      }
-      const loc = data.location;
-      if (!loc?.pano || !loc.latLng) throw new Error('aucune image');
-      this.svMiss = 0;
-      if (route !== this.route || !this.svWanted || !this.visible || this.suspended) return; // le parcours ou la vue a changé pendant la recherche
+      const shot = await this.findShot(target);
+      if (stale()) return; // le parcours ou la vue a changé pendant la recherche
+      if (front && (shot.id === front.id || shot.d < front.d + 5)) { this.svMissD = d; return; }
+      this.svPrep = true;
+      this.svEl.classList.remove('hidden');
+      const t0 = performance.now();
+      const ready = await this.reel.prepare(shot, this.svHeadingAt(shot.d));
+      this.svPrepS += (Math.min(5, (performance.now() - t0) / 1000 + 0.6) - this.svPrepS) * 0.3;
+      if (stale() || this.svKeyBad) return;
+      if (!ready) throw new Error('photo non chargée');
       this.svReason = '';
+      this.svMissD = -1e9;
+      this.reel.show(this.svGap ? this.myD : this.svGlide.shown);
       if (this.svGap) {
         this.svGap = false;
         if (this.svTold) this.onSvGap?.(false);
         this.svTold = false;
-        await this.applyView();
       }
-      const pano = this.panorama();
-      const ahead = positionAt(route, Math.min(route.lengthM, d + 45));
-      const from = { lat: loc.latLng.lat(), lon: loc.latLng.lng() };
-      let h = bearing(from, ahead);
-      if (Math.hypot(ahead.lat - from.lat, ahead.lon - from.lon) < 1e-5) h = p.heading;
-      // virages : on suit la route sans à-coups
-      const diff = ((h - this.svHeading + 540) % 360) - 180;
-      this.svHeading = (this.svHeading + (this.svPanoId ? diff * 0.7 : diff) + 360) % 360;
-      if (loc.pano !== this.svPanoId) {
-        this.svPanoId = loc.pano;
-        pano.setPano(loc.pano);
-      }
-      pano.setPov({ heading: this.svHeading, pitch: -2 });
-      pano.setZoom(0.6);
     } catch (e) {
-      // pas de photo ici (forêt, chemin, col…) : la 3D prend le relais jusqu'à la prochaine image
       const code = svCode(e);
       if (code === 'REQUEST_DENIED') { this.keyRejected('Google a refusé la recherche Street View (REQUEST_DENIED) : clé non autorisée pour ce site ou API non activée.'); return; }
       if (route !== this.route) return;
       const none = code === 'ZERO_RESULTS';
       if (none) this.svMissD = d;
-      const why = none ? 'Aucune photo Street View à moins de 60 m de la route ici' : `Erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
-      if (this.svGap) this.svNone(why);
-      else if (++this.svMiss >= 3) { this.svGap = true; this.svNone(why); await this.applyView(); }
+      this.svReason = none ? 'Aucune photo Street View à moins de 60 m de la route ici' : `Erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
+      if (this.svGap) this.svNone(this.svReason);
     } finally {
+      this.svPrep = false;
       this.svBusy = false;
+      const v = this.effectiveView;
+      if (v !== this.applied || (v !== 'streetview' && !this.svEl.classList.contains('hidden'))) await this.applyView();
     }
+  }
+
+  /** Photo la plus proche d'un point du parcours, de préférence prise par Google (pas les photosphères de particuliers). */
+  private async findShot(target: number): Promise<Shot> {
+    const p = positionAt(this.route!, target);
+    const base = { location: { lat: p.lat, lng: p.lon }, radius: 60, preference: google.maps.StreetViewPreference.NEAREST };
+    const official = (google.maps as unknown as { StreetViewSource?: { GOOGLE?: string } }).StreetViewSource?.GOOGLE;
+    const ask = async (req: object) => (await within(this.svService!.getPanorama(req as google.maps.StreetViewLocationRequest), 8000)).data;
+    let data: google.maps.StreetViewPanoramaData;
+    try {
+      data = await ask(official ? { ...base, sources: [official] } : base);
+    } catch (e) {
+      if (svCode(e) !== 'ZERO_RESULTS') throw e;
+      data = await ask(base);
+    }
+    const loc = data.location;
+    if (!loc?.pano || !loc.latLng) throw new Error('ZERO_RESULTS');
+    return { id: loc.pano, d: this.onRoute({ lat: loc.latLng.lat(), lon: loc.latLng.lng() }, target).d };
   }
 
   /** À appeler quand la carte redevient visible (changement d'onglet). */
