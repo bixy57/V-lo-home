@@ -1,6 +1,7 @@
 // Bibliothèque de parcours : quelques classiques de Lorraine et des Vosges.
-// Les traces sont calculées à la demande par BRouter (routage vélo sur OpenStreetMap, altitude incluse),
-// puis gardées en cache sur le téléphone.
+// Cuvry et les Vosges : tracés livrés avec l'appli (public/routes), contrôlés 100 % route revêtue sur OpenStreetMap.
+// Les autres sont calculés à la demande par BRouter (altitude incluse) avec le profil public/profil-route.brf,
+// qui interdit chemins, pistes et voies non revêtues, puis gardés en cache sur le téléphone.
 
 export interface LibraryRoute {
   id: string;
@@ -117,14 +118,16 @@ export function loopVia(lat: number, lon: number, km: number, bearingDeg: number
 const around = (key: string, town: string, lat: number, lon: number, list: { km: number; deg: number; terrain: 'plat' | 'vallonné'; desc: string }[]): LibraryRoute[] =>
   list.map((x) => ({ id: `t-${key}-${x.km}`, name: `${town} · boucle ${x.km} km`, region: 'Moselle', terrain: x.terrain, description: x.desc, via: loopVia(lat, lon, x.km, x.deg), loop: true, lengthKm: x.km }));
 
+/** Boucle au départ de Cuvry : `slot` garde l'ancien identifiant, `km` est la longueur réelle du tracé. */
+const cuvry = (slot: number, km: number, terrain: 'plat' | 'vallonné', description: string, via: [number, number][]): LibraryRoute =>
+  ({ id: `t-cuvry-${slot}`, name: `Cuvry · boucle ${km} km`, region: 'Moselle', terrain, description, via, loop: true, lengthKm: km });
+
 /** Boucles au départ de Cuvry et de Freyming-Merlebach (centres des communes). */
 const TOWNS: LibraryRoute[] = [
-  ...around('cuvry', 'Cuvry', 49.0425, 6.1705, [
-    { km: 15, deg: 100, terrain: 'plat', desc: 'Petit tour vers la Seille, roulant : idéal pour une séance courte.' },
-    { km: 25, deg: 260, terrain: 'vallonné', desc: 'Vers les côtes de Moselle : quelques bosses courtes.' },
-    { km: 40, deg: 135, terrain: 'plat', desc: 'Plateau de la Seille vers Verny et Louvigny, longues lignes droites.' },
-    { km: 60, deg: 235, terrain: 'vallonné', desc: 'La longue : côtes de Moselle et vallon de Gorze.' },
-  ]),
+  cuvry(15, 20, 'plat', 'Petit tour par Fleury, Verny et Pournoy-la-Chétive, roulant.', [[49.0425, 6.1705], [49.0415, 6.1925], [49.027, 6.213], [49.008, 6.203], [49.0185, 6.158]]),
+  cuvry(25, 23, 'vallonné', 'Vers la Moselle par Féy, Corny, Jouy-aux-Arches et Augny.', [[49.0425, 6.1705], [49.003, 6.16], [49.017, 6.1], [49.035, 6.061], [49.063, 6.08], [49.06, 6.115]]),
+  cuvry(40, 44, 'plat', 'Plateau de la Seille par Sillegny, Goin, Orny et Peltre, longues lignes droites.', loopVia(49.0425, 6.1705, 29, 135)),
+  cuvry(60, 60, 'vallonné', 'La longue : Ars, Gravelotte, vallon de Gorze, puis retour par Féy et Sillegny.', [[49.0425, 6.1705], [49.06, 6.115], [49.078, 6.073], [49.11, 6.027], [49.051, 6.001], [49.027, 6.047], [49.005, 6.1], [48.967, 6.183], [49.008, 6.203]]),
   ...around('freyming', 'Freyming-Merlebach', 49.1495, 6.8165, [
     { km: 15, deg: 0, terrain: 'vallonné', desc: 'Tour du Warndt : ça monte et descend sans arrêt.' },
     { km: 25, deg: 190, terrain: 'plat', desc: 'Vers le plateau lorrain, roulant.' },
@@ -153,12 +156,12 @@ const LOOPS: LibraryRoute[] = [
     [[49.0520, 7.4290], [49.0480, 7.5870], [48.9750, 7.5130]]),
   L('b-lacs-gerardmer', 'Lacs de Gérardmer et Longemer', 'Vosges', 'vallonné', 'Deux lacs, Xonrupt et la vallée des Bas-Rupts.',
     [[48.0716, 6.8780], [48.0820, 6.9270], [48.0640, 6.9500], [48.0560, 6.9010]]),
-  L('b-ballon', "Ballon d'Alsace et col de Bussang", 'Vosges', 'montagne', 'Montée du Ballon, descente sur Sewen, retour par Bussang.',
-    [[47.8566, 6.8226], [47.8222, 6.8406], [47.8060, 6.9040], [47.8770, 6.8660]]),
+  L('b-ballon', "Ballon d'Alsace et col de Bussang", 'Vosges', 'montagne', 'Montée du Ballon, descente sur Sewen et Masevaux, retour par Thann et le col de Bussang.',
+    [[47.8566, 6.8226], [47.8222, 6.8406], [47.8060, 6.9040], [47.7745, 6.9975], [47.8290, 7.0790], [47.8810, 6.9220], [47.8850, 6.8530]]),
   L('b-sainte-odile', 'Mont Sainte-Odile', 'Alsace', 'montagne', 'Obernai, Ottrott, le mont puis retour par Barr.',
-    [[48.4620, 7.4820], [48.4560, 7.4250], [48.4370, 7.4040], [48.4080, 7.4490]]),
+    [[48.4620, 7.4820], [48.4560, 7.4250], [48.4370, 7.4040], [48.4080, 7.4490], [48.4340, 7.4700]]),
   L('b-vins', 'Route des vins', 'Alsace', 'vallonné', 'Colmar, Kaysersberg, Riquewihr et Ribeauvillé.',
-    [[48.0790, 7.3580], [48.1380, 7.2630], [48.1660, 7.2980], [48.1950, 7.3190]]),
+    [[48.0790, 7.3580], [48.1380, 7.2630], [48.1660, 7.2980], [48.1950, 7.3190], [48.1880, 7.3970], [48.1280, 7.3850]]),
   L('b-grand-ballon', 'Grand Ballon et Markstein', 'Alsace', 'montagne', 'Le plus haut sommet des Vosges, retour par Guebwiller.',
     [[47.8060, 7.1760], [47.9010, 7.0980], [47.9230, 7.0330], [47.9100, 7.2100]]),
   L('b-montagne-reims', 'Montagne de Reims', 'Champagne', 'vallonné', 'Vignoble par Verzenay et Hautvillers.',
@@ -236,21 +239,66 @@ function virtualGpx(r: LibraryRoute) {
   return `<?xml version="1.0"?><gpx version="1.1" creator="Velo Maison" data-imaginary="1"><trk><name>${r.name}</name><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
 }
 
-const CACHE = 'route-cache:';
+/** Tracés livrés avec l'appli. */
+const SHIPPED = new Set(['t-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+  'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
-/** Renvoie le GPX du parcours (cache local, sinon calcul par BRouter). */
+const CACHE = 'route-cache2:';
+// Les anciens tracés pouvaient passer par des chemins : on les oublie, avec leurs distances et dénivelés.
+if (!localStorage.getItem('routes-v2')) {
+  for (const k of Object.keys(localStorage)) if (/^route-(cache|climb|km):/.test(k)) localStorage.removeItem(k);
+  localStorage.setItem('routes-v2', '1');
+}
+
+/** Dépose le profil « route revêtue uniquement » sur BRouter (il ne le garde que quelque temps) et renvoie son identifiant. */
+let profile: Promise<string> | undefined;
+function roadProfile(): Promise<string> {
+  return (profile ??= (async () => {
+    const src = await fetch('./profil-route.brf');
+    if (!src.ok) throw new Error(`Profil de route introuvable (${src.status})`);
+    const res = await fetch('https://brouter.de/brouter/profile', { method: 'POST', body: await src.text() });
+    if (!res.ok) throw new Error(`Calcul du parcours impossible (${res.status})`);
+    const { profileid, error } = (await res.json()) as { profileid?: string; error?: string };
+    if (!profileid || error) throw new Error('Calcul du parcours impossible (profil refusé)');
+    return profileid;
+  })().catch((e) => { profile = undefined; throw e; }));
+}
+
+/** Retire les allers-retours : un point de passage dans un cul-de-sac ne doit pas imposer de demi-tour. */
+export function trimSpurs(gpx: string): string {
+  const all = gpx.match(/<trkpt[\s\S]*?<\/trkpt>/g) ?? [];
+  const out: { x: string; lat: number; lon: number }[] = [];
+  const same = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+    Math.hypot((a.lat - b.lat) * 111000, (a.lon - b.lon) * 111000 * Math.cos((a.lat * Math.PI) / 180)) < 1;
+  for (const x of all) {
+    const p = { x, lat: Number(/lat="([^"]+)"/.exec(x)?.[1]), lon: Number(/lon="([^"]+)"/.exec(x)?.[1]) };
+    if (out.length && same(out[out.length - 1], p)) continue;
+    if (out.length > 1 && same(out[out.length - 2], p)) { out.pop(); continue; }
+    out.push(p);
+  }
+  if (out.length < 2) return gpx;
+  return `<?xml version="1.0"?><gpx version="1.1" creator="Velo Maison"><trk><name>x</name><trkseg>${out.map((p) => p.x).join('')}</trkseg></trk></gpx>`;
+}
+
+/** Renvoie le GPX du parcours (livré avec l'appli, sinon cache local, sinon calcul par BRouter). */
 export async function fetchLibraryGpx(r: LibraryRoute): Promise<string> {
   const named = (g: string) => g.replace(/<name>[^<]*<\/name>/, `<name>${r.name}</name>`);
   if (r.virtual) return virtualGpx(r);
+  if (SHIPPED.has(r.id)) {
+    const res = await fetch(`./routes/${r.id}.gpx`);
+    if (!res.ok) throw new Error(`Parcours introuvable (${res.status})`);
+    return named(await res.text());
+  }
   const cached = localStorage.getItem(CACHE + r.id);
   if (cached) return named(cached);
   const via = r.loop ? [...r.via, r.via[0]] : r.via;
   const lonlats = via.map(([lat, lon]) => `${lon},${lat}`).join('|');
-  const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=fastbike&alternativeidx=0&format=gpx`;
+  const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=${await roadProfile()}&alternativeidx=0&format=gpx`;
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Calcul du parcours impossible (${res.status})`);
-  const gpx = await res.text();
-  if (!gpx.includes('<trkpt')) throw new Error('Parcours introuvable');
+  if (!res.ok) { profile = undefined; throw new Error(`Calcul du parcours impossible (${res.status})`); }
+  const raw = await res.text();
+  if (!raw.includes('<trkpt')) throw new Error('Parcours introuvable');
+  const gpx = trimSpurs(raw);
   try { localStorage.setItem(CACHE + r.id, gpx); } catch { /* cache plein : tant pis */ }
   return named(gpx);
 }
