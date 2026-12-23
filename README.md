@@ -22,7 +22,7 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 2. Active « Maps JavaScript API » (APIs & Services > Library).
 3. Crée une clé (APIs & Services > Credentials > Create credentials > API key).
 4. Restreins-la : « Websites » avec `https://bixy57.github.io/*`, et « Maps JavaScript API » uniquement.
-5. Colle-la dans l'appli : onglet Parcours > Réglages du parcours.
+5. Colle-la dans l'appli : menu « … » > Clé Google (ou Réglages > Street View, carte et thème).
 
 ## Fonctions (étape 3)
 - Export de chaque sortie en fichier .fit (bouton « ⇪ Garmin » dans l'historique)

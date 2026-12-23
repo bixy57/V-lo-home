@@ -233,7 +233,7 @@ function virtualGpx(r: LibraryRoute) {
     const ele = r.virtual!(i / N).ele;
     pts.push(`<trkpt lat="${(lat0 + (y * scale) / 110540).toFixed(6)}" lon="${(lon0 + (x * scale) / kx).toFixed(6)}"><ele>${ele.toFixed(1)}</ele></trkpt>`);
   }
-  return `<?xml version="1.0"?><gpx version="1.1" creator="Velo Maison"><trk><name>${r.name}</name><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
+  return `<?xml version="1.0"?><gpx version="1.1" creator="Velo Maison" data-imaginary="1"><trk><name>${r.name}</name><trkseg>${pts.join('')}</trkseg></trk></gpx>`;
 }
 
 const CACHE = 'route-cache:';

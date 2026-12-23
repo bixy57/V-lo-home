@@ -114,9 +114,11 @@ setInterval(() => {
 }, 250);
 function renderSvStatus() { $('sv-status').classList.toggle('hidden', !scenery.svFallback); }
 setInterval(renderSvStatus, 2000);
-$('sv-status').onclick = () => {
-  toast(`${scenery.svReason || 'Street View indisponible'}<br><small>Nouvel essai dans 3 s…</small>`);
-  setTimeout(() => scenery.retryStreetView(), 3000);
+$('sv-status').onclick = async () => {
+  const b = $<HTMLButtonElement>('sv-status');
+  b.disabled = true; b.textContent = 'Street View : recherche…';
+  try { toast(await scenery.retryStreetView()); }
+  finally { b.disabled = false; b.textContent = 'Street View : réessayer'; renderSvStatus(); }
 };
 
 // ---- Appareils ----
@@ -1586,19 +1588,19 @@ keyInput.onchange = () => {
   else if (route) scenery.setRoute(route, keyInput.value.trim());
 };
 
-// ---- Tester la clé Google (requête de métadonnées Street View : gratuite) ----
+// ---- Tester la clé Google : même chemin que la vue Street View (Maps JavaScript API) ----
 $('gkey-test').onclick = async () => {
   const key = keyInput.value.trim();
   const out = $('gkey-result');
   if (!key) { out.textContent = 'Colle d’abord ta clé.'; return; }
   out.textContent = 'Test en cours…';
-  try {
-    const r = await (await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=48.6921,6.1844&key=${encodeURIComponent(key)}`)).json();
-    out.textContent = r.status === 'OK' ? '✓ Clé acceptée : Street View répond.'
-      : r.status === 'REQUEST_DENIED' ? `✗ Refusée : ${r.error_message ?? 'API non activée, facturation absente ou site non autorisé'}`
-      : r.status === 'ZERO_RESULTS' ? '✓ Clé acceptée (pas de photo à cet endroit de test).'
-      : `Réponse de Google : ${r.status}${r.error_message ? ` (${r.error_message})` : ''}`;
-  } catch (e) { out.textContent = `Test impossible : ${(e as Error).message}`; }
+  const r = await scenery.testKey(key);
+  out.textContent = `${r.ok ? '✓' : '✗'} ${r.text}`;
+};
+$('gkey-show').onclick = () => {
+  const hidden = keyInput.type === 'password';
+  keyInput.type = hidden ? 'text' : 'password';
+  $('gkey-show').textContent = hidden ? 'Masquer' : 'Afficher';
 };
 const basemapSel = $<HTMLSelectElement>('basemap');
 basemapSel.value = localStorage.getItem('basemap') ?? 'osm';
@@ -3186,19 +3188,22 @@ $('plan-icu').onclick = async () => {
     const a = scenery.ambience;
     $('cam-btn').querySelector('em')!.textContent = label(CAMS, scenery.camMode);
     $('sv-btn').querySelector('em')!.textContent = !localStorage.getItem('gkey') ? 'Clé à saisir' : svOn() ? 'Oui' : 'Non';
+    $('key-btn').querySelector('em')!.textContent = localStorage.getItem('gkey') ? 'Enregistrée' : 'À saisir';
     $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
     $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
     $('met-btn').querySelector('em')!.textContent = label(WEATHERS, a.weather);
   };
   $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
+  // la clé se saisit et se retrouve dans les réglages : on y va directement
+  const openKey = () => {
+    $('menu-sheet').classList.add('hidden');
+    showPage('settings');
+    $<HTMLDetailsElement>('set-view').open = true;
+    $('gkey').scrollIntoView({ block: 'center' }); $('gkey').focus();
+  };
+  $('key-btn').onclick = openKey;
   $('sv-btn').onclick = () => {
-    if (!localStorage.getItem('gkey')) { // la clé se saisit dans les réglages : on y va directement
-      $('menu-sheet').classList.add('hidden');
-      showPage('settings');
-      $<HTMLDetailsElement>('set-view').open = true;
-      $('gkey').scrollIntoView({ block: 'center' }); $('gkey').focus();
-      return;
-    }
+    if (!localStorage.getItem('gkey')) { openKey(); return; }
     const v = svOn() ? '3d' : 'streetview';
     $<HTMLSelectElement>('view-select').value = v;
     scenery.setView(v);
