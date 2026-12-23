@@ -210,6 +210,10 @@ body.riding .toast { top: auto; bottom: calc(230px + env(safe-area-inset-bottom)
 .scene { --text: #f4f2ec; --muted: #c0c7cc; --card2: #2a2f34; --line: rgba(255,255,255,.28); --accent2: #7cc4ff; --ok: #4fcf86; --bad: #ff6b62; --warn: #ffb340; --bg: #15181b;
   color: var(--text); position: fixed; inset: 0; overflow: hidden; background: #0d0f11; display: flex; flex-direction: column; z-index: 20; }
 .streetview, .overlay, .world3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+/* Google empile ses éléments avec de grands z-index : isolés ici, ils ne recouvrent plus le cycliste */
+.streetview { isolation: isolate; overflow: hidden; }
+.sv-layer { position: absolute; inset: 0; }
+.sv-layer canvas { scale: var(--advance, 1); }
 .plate { background: var(--plate); border-radius: 12px; }
 .ride-top { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 10px 6px; }
 .ride-top .round { background: var(--plate); }

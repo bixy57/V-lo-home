@@ -13,6 +13,8 @@ export interface Route {
   points: RoutePoint[];
   lengthM: number;
   climbM: number;
+  /** boucle inventée : ses coordonnées ne correspondent à aucune vraie route */
+  imaginary?: boolean;
 }
 
 const R = 6371000;
@@ -72,7 +74,8 @@ export function parseGpx(xml: string, fallbackName = 'Parcours'): Route {
   for (let i = 1; i < pts.length; i++) climb += Math.max(0, pts[i].ele - pts[i - 1].ele);
 
   const name = doc.getElementsByTagName('name')[0]?.textContent?.trim() || fallbackName;
-  return { name, points: pts, lengthM: pts[pts.length - 1].d, climbM: Math.round(climb) };
+  const imaginary = doc.documentElement.hasAttribute('data-imaginary');
+  return { name, points: pts, lengthM: pts[pts.length - 1].d, climbM: Math.round(climb), imaginary };
 }
 
 /** Position, altitude, cap et pente à la distance d. */

@@ -1,13 +1,17 @@
 // Vue du parcours : Street View (si clé Google), mini-carte OpenStreetMap et profil d'altitude.
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Route, positionAt, virtualLoop, bearing } from './route';
+import { Route, positionAt, virtualLoop, bearing, haversine } from './route';
 import { RiderOverlay, Kit } from './avatar';
+import { Glide } from './glide';
+import { StreetReel, Shot } from './streetview';
 import type { World3D, RiderStage } from './world3d';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
 
 let mapsPromise: Promise<void> | undefined;
+/** clé avec laquelle Google Maps a été chargé : il faut recharger la page pour en changer */
+let mapsKey = '';
 
 /** Code d'erreur d'une requête Street View (REQUEST_DENIED, ZERO_RESULTS…). */
 function svCode(e: unknown) {
@@ -18,31 +22,49 @@ function svCode(e: unknown) {
 }
 
 function loadGoogleMaps(key: string) {
-  mapsPromise ??= new Promise<void>((res, rej) => {
+  if (mapsPromise) return mapsPromise;
+  mapsKey = key;
+  mapsPromise = new Promise<void>((res, rej) => {
+    const fail = (why: string) => { mapsPromise = undefined; s.remove(); rej(new Error(why)); };
+    const late = setTimeout(() => fail('Google Maps ne répond pas'), 20000);
     const cb = '__veloMapsReady';
-    (window as unknown as Record<string, () => void>)[cb] = () => res();
+    (window as unknown as Record<string, () => void>)[cb] = () => { clearTimeout(late); res(); };
     const s = document.createElement('script');
     s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=${cb}`;
     s.async = true;
-    s.onerror = () => rej(new Error('Chargement Google Maps impossible'));
+    s.onerror = () => { clearTimeout(late); fail('chargement de Google Maps impossible (connexion ou bloqueur de publicité)'); };
     document.head.append(s);
   });
   return mapsPromise;
 }
 
+/** Google ne rappelle pas toujours : on n'attend jamais indéfiniment. */
+const within = <T>(p: Promise<T>, ms: number) => new Promise<T>((res, rej) => {
+  const t = setTimeout(() => rej(new Error('Google ne répond pas')), ms);
+  p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
+});
+
 export class Scenery {
-  private pano?: google.maps.StreetViewPanorama;
   private map?: L.Map;
   private marker?: L.CircleMarker;
   private lastPanoD = -1e9;
   private svService?: google.maps.StreetViewService;
   private svBusy = false;
-  private svPanoId = '';
   private svLastT = 0;
-  private svMiss = 0;
-  private svHeading = 0;
-  /** pas d'image Street View sur ce tronçon : on bascule sur la 3D en attendant */
-  private svGap = false;
+  private reel: StreetReel;
+  private svGlide = new Glide(0);
+  private svLoop = 0;
+  /** une photo se charge sous la 3D : le panneau doit rester en place pour que Google le dessine */
+  private svPrep = false;
+  private applied = '';
+  /** temps habituel pour préparer une photo (s) : on la choisit d'autant plus loin devant */
+  private svPrepS = 2.2;
+  /** pas (encore) de photo Street View confirmée ici : la 3D reste affichée en attendant, jamais un écran noir */
+  private svGap = true;
+  /** l'absence de photo a déjà été annoncée sur ce tronçon */
+  private svTold = false;
+  /** endroit de la dernière recherche sans résultat : inutile de redemander sans avoir avancé */
+  private svMissD = -1e9;
   /** clé refusée par Google (facturation non activée, API non activée, site non autorisé…) */
   private svKeyBad = false;
   onSvGap?: (gap: boolean, keyProblem?: boolean) => void;
@@ -68,6 +90,7 @@ export class Scenery {
   constructor(private sceneEl: HTMLElement, private svEl: HTMLElement, overlayEl: HTMLCanvasElement,
     private mapEl: HTMLElement, private profileEl: HTMLCanvasElement, private worldEl: HTMLCanvasElement) {
     this.overlay = new RiderOverlay(overlayEl);
+    this.reel = new StreetReel(this.svEl);
     this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
     setTimeout(() => this.applyView(), 0);
   }
@@ -135,10 +158,14 @@ export class Scenery {
   get effectiveView(): '3d' | 'streetview' | '2d' {
     if (this.view === '2d') return '2d';
     if (!this.routeMode || !this.route) return '3d';
-    if (this.view === 'auto') return this.key && !this.svGap && !this.svKeyBad ? 'streetview' : '3d';
-    if (this.view === 'streetview' && !this.key) return '3d';
-    if (this.view === 'streetview' && (this.svGap || this.svKeyBad)) return '3d';
+    if (this.view === 'auto') return this.svWanted && !this.svGap ? 'streetview' : '3d';
+    if (this.view === 'streetview') return this.svWanted && !this.svGap ? 'streetview' : '3d';
     return this.view;
+  }
+
+  /** Street View demandé et possible : clé acceptée, vrai parcours (les boucles imaginaires n'existent pas chez Google). */
+  private get svWanted() {
+    return (this.view === 'streetview' || this.view === 'auto') && !!this.key && !this.svKeyBad && this.routeMode && !!this.route && !this.route.imaginary;
   }
 
   private visible = false;
@@ -151,9 +178,10 @@ export class Scenery {
   others3d = () => this.riders3d;
 
   private async applyView() {
-    if (!this.visible || this.suspended) { this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
+    if (!this.visible || this.suspended) { this.svRun(false); this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
     const v = this.effectiveView;
-    this.svEl.classList.toggle('hidden', v !== 'streetview');
+    this.applied = v;
+    this.svEl.classList.toggle('hidden', v !== 'streetview' && !this.svPrep);
     this.worldEl.classList.toggle('hidden', v !== '3d');
     const sv = v === 'streetview';
     this.stageEl.classList.toggle('hidden', !sv);
@@ -167,31 +195,11 @@ export class Scenery {
         this.stage ??= new RiderStage(this.stageEl, this.overlay.kit);
       }
       this.stage.start();
-      if (!this.pano) {
-        try {
-          // Google appelle gm_authFailure quand la clé est refusée ; la mention « for development purposes only »
-          // (facturation non activée) donne un écran noir : dans les deux cas, on passe en 3D.
-          (window as unknown as { gm_authFailure: () => void }).gm_authFailure = () => this.keyRejected('Google a refusé la clé au chargement (gm_authFailure) : vérifie la facturation, l’API « Maps JavaScript API » et les sites autorisés.');
-          const devCheck = () => {
-            if (/development purposes only|à des fins de développement/i.test(this.svEl.textContent ?? '')) this.keyRejected('Google affiche « for development purposes only » : la facturation n’est pas (encore) active sur le projet de la clé. Ça peut prendre quelques minutes après l’activation.');
-          };
-          new MutationObserver(devCheck).observe(this.svEl, { childList: true, subtree: true, characterData: true });
-          await loadGoogleMaps(this.key);
-          const { StreetViewPanorama } = (await google.maps.importLibrary('streetView')) as google.maps.StreetViewLibrary;
-          this.pano ??= new StreetViewPanorama(this.svEl, {
-            disableDefaultUI: true, addressControl: false, linksControl: false, panControl: false, zoomControl: false,
-            fullscreenControl: false, motionTracking: false, motionTrackingControl: false, clickToGo: false,
-            showRoadLabels: false, scrollwheel: false, disableDoubleClickZoom: true, imageDateControl: false,
-            visible: true,
-          });
-          this.svService ??= new google.maps.StreetViewService();
-          this.svPanoId = '';
-          this.svLastT = 0;
-          this.svUpdate(this.myD, true);
-        } catch (e) {
-          this.svEl.textContent = (e as Error).message;
-        }
-      }
+    }
+    this.svRun(sv);
+    if (this.svWanted) {
+      if (!this.svService) void this.svInit();
+      else if (this.svGap) void this.svUpdate(this.myD, true); // sans effet si une recherche est en cours
     }
     if (v === '3d') {
       const target = this.routeMode && this.route ? this.route : (this.freeRoute ??= virtualLoop());
@@ -246,8 +254,7 @@ export class Scenery {
     this.marker = L.circleMarker([start.lat, start.lon], { radius: 7, color: '#fff', fillColor: '#15181b', fillOpacity: 1 }).addTo(this.map);
     setTimeout(() => this.map?.invalidateSize(), 50);
 
-    if (googleKey !== this.key) this.pano = undefined;
-    this.svGap = false; this.svMiss = 0; this.svPanoId = '';
+    this.svGap = true; this.svTold = false; this.svMissD = -1e9; this.reel.reset(); this.svGlide = new Glide(0); this.svLastT = -1e9; this.svReason = this.svKeyBad ? this.svReason : '';
     if (googleKey !== this.key && !mapsPromise) this.svKeyBad = false;
     this.key = googleKey;
     this.myD = 0;
@@ -268,15 +275,112 @@ export class Scenery {
   }
 
   /**
-   * Street View : on cherche la photo officielle Google la plus proche d'un point situé un peu devant,
-   * au plus une fois toutes les 1,5 s (moins de rechargements et de flous), et on oriente la vue
-   * vers la route 40 m plus loin depuis l'endroit exact de la photo (vue alignée sur la route).
+   * Street View : la photo suivante se charge sous celle qu'on voit, puis les deux se fondent.
+   * Entre deux photos, l'image avance en continu avec le cycliste et suit l'axe de la route.
    */
+  private svRun(on: boolean) {
+    if (!on) { cancelAnimationFrame(this.svLoop); this.svLoop = 0; return; }
+    if (this.svLoop) return;
+    this.svGlide = new Glide(this.myD);
+    let last = performance.now();
+    const loop = (now: number) => {
+      const dt = Math.min(0.25, (now - last) / 1000);
+      last = now;
+      this.svGlide.step(this.myD, this.speed, dt);
+      this.reel.frame(dt, this.svGlide.shown, this.svHeadingAt(this.svGlide.shown));
+      void this.svUpdate(this.myD);
+      this.svLoop = requestAnimationFrame(loop);
+    };
+    this.svLoop = requestAnimationFrame(loop);
+  }
+
+  /** Axe de la route sous les roues : court, pour ne pas viser les maisons à l'approche d'un virage. */
+  private svHeadingAt(d: number) {
+    const r = this.route!;
+    const a = positionAt(r, Math.max(0, d - 3)), b = positionAt(r, Math.min(r.lengthM, d + 14));
+    return Math.hypot(b.lat - a.lat, b.lon - a.lon) < 1e-6 ? a.heading : bearing(a, b);
+  }
+
+  /** Distance sur le parcours de la photo, et son écart à la route. */
+  private onRoute(p: { lat: number; lon: number }, around: number) {
+    const r = this.route!;
+    let best = { d: around, off: Infinity };
+    for (let d = Math.max(0, around - 66); d <= Math.min(r.lengthM, around + 66); d += 3) {
+      const off = haversine(p, positionAt(r, d));
+      if (off < best.off) best = { d, off };
+    }
+    return best;
+  }
+
   /** raison du dernier passage en 3D, affichée à l'utilisateur */
   svReason = '';
-  get svFallback() { return (this.view === 'streetview' || this.view === 'auto') && !!this.key && this.routeMode && (this.svGap || this.svKeyBad); }
+  get svFallback() {
+    return (this.view === 'streetview' || this.view === 'auto') && !!this.key && this.routeMode && !this.route?.imaginary
+      && (this.svKeyBad || (this.svGap && !!this.svReason));
+  }
 
-  private keyRejected(reason = 'Google a refusé la clé (facturation ou « Maps JavaScript API » non activée, ou site bixy57.github.io non autorisé).') {
+  /**
+   * Google appelle gm_authFailure quand la clé est refusée ; la mention « for development purposes only »
+   * (facturation non activée) donne un écran noir : dans les deux cas, on reste en 3D.
+   */
+  private watchKey() {
+    if (this.svWatch) return;
+    this.svWatch = true;
+    (window as unknown as { gm_authFailure: () => void }).gm_authFailure = () => this.keyRejected('Google a refusé la clé : vérifie la facturation, l’API « Maps JavaScript API » et les sites autorisés.');
+    const devCheck = () => {
+      if (/development purposes only|à des fins de développement/i.test(this.svEl.textContent ?? '')) this.keyRejected('Google affiche « for development purposes only » : la facturation n’est pas (encore) active sur le projet de la clé. Ça peut prendre quelques minutes après l’activation.');
+    };
+    new MutationObserver(devCheck).observe(this.svEl, { childList: true, subtree: true, characterData: true });
+  }
+  private svWatch = false;
+  private svStarting = false;
+
+  /** Prépare la recherche de photos, pendant que la 3D reste affichée. */
+  private async svInit() {
+    if (this.svStarting) return;
+    this.svStarting = true;
+    try {
+      this.watchKey();
+      await loadGoogleMaps(this.key);
+      await google.maps.importLibrary('streetView');
+      this.svService ??= new google.maps.StreetViewService();
+    } catch (e) {
+      this.svNone(`Street View indisponible : ${(e as Error).message}`);
+    } finally {
+      this.svStarting = false;
+    }
+    if (this.svService) await this.svUpdate(this.myD, true);
+  }
+
+  /** Rien à montrer : la 3D est ou reste à l'écran, et on le dit une seule fois. */
+  private svNone(reason: string) {
+    this.svReason = reason;
+    if (this.svTold) return;
+    this.svTold = true;
+    this.onSvGap?.(true);
+  }
+
+  /** Vérifie une clé comme la vue s'en servira : chargement de Google Maps puis recherche d'une photo à Nancy. */
+  async testKey(key: string): Promise<{ ok: boolean; text: string }> {
+    if (mapsPromise && mapsKey !== key) return { ok: false, text: 'Recharge la page pour tester une autre clé.' };
+    this.watchKey();
+    try {
+      await loadGoogleMaps(key);
+      await google.maps.importLibrary('streetView');
+      const find = new google.maps.StreetViewService().getPanorama({ location: { lat: 48.6921, lng: 6.1844 }, radius: 200 });
+      let none = false;
+      await within(find, 10000).catch((e) => { if (svCode(e) === 'ZERO_RESULTS') none = true; else throw e; });
+      await new Promise((r) => setTimeout(r, 1500)); // le refus de la clé arrive parfois juste après
+      if (this.svKeyBad) return { ok: false, text: this.svReason };
+      return { ok: true, text: none ? 'Clé acceptée, mais sans photo à l’endroit du test.' : 'Clé acceptée : Google trouve bien les photos.' };
+    } catch (e) {
+      if (this.svKeyBad) return { ok: false, text: this.svReason };
+      const code = svCode(e);
+      return { ok: false, text: code === 'REQUEST_DENIED' ? 'Clé refusée : active « Maps JavaScript API » dans Google Cloud et autorise ce site.' : `Test impossible : ${(e as Error).message || code}` };
+    }
+  }
+
+  private keyRejected(reason = 'Google a refusé la clé (facturation ou « Maps JavaScript API » non activée, ou site non autorisé).') {
     this.svReason = reason;
     if (this.svKeyBad) return;
     this.svKeyBad = true;
@@ -284,62 +388,100 @@ export class Scenery {
     this.applyView();
   }
 
-  /** Bouton « Réessayer Street View ». Après un refus de clé, Google exige de recharger la page. */
-  retryStreetView() {
-    if (this.svKeyBad) { location.reload(); return; }
-    this.svGap = false; this.svMiss = 0; this.svReason = '';
-    this.applyView().then(() => this.svUpdate(this.myD, true));
+  /** Bouton « Réessayer » : cherche tout de suite, la 3D reste affichée pendant ce temps. Renvoie ce qu'il faut dire. */
+  async retryStreetView(): Promise<string> {
+    if (this.svKeyBad) return `${this.svReason} Recharge la page une fois la clé corrigée.`;
+    this.svTold = true; // la réponse est affichée ici, pas deux fois
+    if (!this.svService) await this.svInit(); else await this.svUpdate(this.myD, true);
+    if (!this.svGap) return 'Retour sur Street View';
+    const near = await this.nearestPhoto();
+    return near ? `${this.svReason}. La plus proche est à ${near} m.` : this.svReason || 'Recherche en cours…';
+  }
+
+  /** Distance (m) de la photo la plus proche dans un rayon de 1 km, pour expliquer une absence. */
+  private async nearestPhoto() {
+    if (!this.route || !this.svService || this.svKeyBad) return 0;
+    const p = positionAt(this.route, this.myD);
+    try {
+      const { data } = await within(this.svService.getPanorama({ location: { lat: p.lat, lng: p.lon }, radius: 1000, preference: google.maps.StreetViewPreference.NEAREST }), 8000);
+      const l = data.location?.latLng;
+      return l ? Math.round(haversine(p, { lat: l.lat(), lon: l.lng() })) : 0;
+    } catch { return 0; }
   }
 
   private async svUpdate(d: number, force = false) {
-    if (!this.route || !this.svService || this.svBusy || !this.key || this.svKeyBad) return;
-    const wantSv = this.view === 'streetview' || this.view === 'auto';
-    if (!wantSv || !this.routeMode) return;
+    if (!this.route || !this.svService || this.svBusy || !this.svWanted) return;
     const now = performance.now();
-    if (!force && now - this.svLastT < (this.svGap ? 5000 : 1500)) return;
+    const front = this.svGap ? undefined : this.reel.front;
+    // dernière photo trop loin derrière (forêt, chemin, col…) : la 3D prend le relais
+    if (front && Math.abs(d - front.d) > 70) {
+      this.svGap = true;
+      if (d > front.d) this.svNone(this.svReason || 'Aucune photo Street View récente sur ce tronçon'); // sinon : remise à zéro, rien à annoncer
+      await this.applyView();
+      return;
+    }
+    const v = this.speed;
+    const target = Math.min(this.route.lengthM, d + (v > 0.5 ? Math.max(6, v * this.svPrepS) : 6));
+    if (!force) {
+      if (now - this.svLastT < (this.svGap ? 2000 : 400)) return;
+      if (Math.abs(d - this.svMissD) < 5) return; // rien de neuf à cet endroit : on attend d'avoir avancé
+      if (front && target < front.d + 9) return;
+    }
     this.svLastT = now;
     this.svBusy = true;
     const route = this.route;
-    const p = positionAt(route, Math.min(route.lengthM, d + 6));
+    const stale = () => route !== this.route || !this.svWanted || !this.visible || this.suspended;
     try {
-      const base = { location: { lat: p.lat, lng: p.lon }, radius: 60, preference: google.maps.StreetViewPreference.NEAREST };
-      const official = (google.maps as unknown as { StreetViewSource?: { GOOGLE?: string } }).StreetViewSource?.GOOGLE;
-      let data: google.maps.StreetViewPanoramaData;
-      try {
-        // de préférence les photos officielles Google (pas les photosphères de particuliers)
-        ({ data } = await this.svService.getPanorama((official ? { ...base, sources: [official] } : base) as google.maps.StreetViewLocationRequest));
-      } catch (e1) {
-        if (svCode(e1) === 'REQUEST_DENIED') throw e1;
-        ({ data } = await this.svService.getPanorama(base as google.maps.StreetViewLocationRequest));
-      }
-      const loc = data.location;
-      if (!loc?.pano || !loc.latLng) throw new Error('aucune image');
-      this.svMiss = 0;
+      const shot = await this.findShot(target);
+      if (stale()) return; // le parcours ou la vue a changé pendant la recherche
+      if (front && (shot.id === front.id || shot.d < front.d + 5)) { this.svMissD = d; return; }
+      this.svPrep = true;
+      this.svEl.classList.remove('hidden');
+      const t0 = performance.now();
+      const ready = await this.reel.prepare(shot, this.svHeadingAt(shot.d));
+      this.svPrepS += (Math.min(5, (performance.now() - t0) / 1000 + 0.6) - this.svPrepS) * 0.3;
+      if (stale() || this.svKeyBad) return;
+      if (!ready) throw new Error('photo non chargée');
       this.svReason = '';
-      if (this.svGap) { this.svGap = false; this.onSvGap?.(false); await this.applyView(); }
-      const ahead = positionAt(route, Math.min(route.lengthM, d + 45));
-      const from = { lat: loc.latLng.lat(), lon: loc.latLng.lng() };
-      let h = bearing(from, ahead);
-      if (Math.hypot(ahead.lat - from.lat, ahead.lon - from.lon) < 1e-5) h = p.heading;
-      // virages : on suit la route sans à-coups
-      const diff = ((h - this.svHeading + 540) % 360) - 180;
-      this.svHeading = (this.svHeading + (this.svPanoId ? diff * 0.7 : diff) + 360) % 360;
-      if (loc.pano !== this.svPanoId) {
-        this.svPanoId = loc.pano;
-        this.pano?.setPano(loc.pano);
+      this.svMissD = -1e9;
+      this.reel.show(this.svGap ? this.myD : this.svGlide.shown);
+      if (this.svGap) {
+        this.svGap = false;
+        if (this.svTold) this.onSvGap?.(false);
+        this.svTold = false;
       }
-      this.pano?.setPov({ heading: this.svHeading, pitch: -2 });
-      this.pano?.setZoom(0.6);
     } catch (e) {
-      // pas de photo ici (forêt, chemin, col…) : la 3D prend le relais jusqu'à la prochaine image
       const code = svCode(e);
       if (code === 'REQUEST_DENIED') { this.keyRejected('Google a refusé la recherche Street View (REQUEST_DENIED) : clé non autorisée pour ce site ou API non activée.'); return; }
-      this.svReason = code === 'ZERO_RESULTS' ? 'aucune photo Street View à moins de 60 m de la trace sur ce tronçon'
-        : `erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
-      if (++this.svMiss >= 3 && !this.svGap) { this.svGap = true; this.onSvGap?.(true); await this.applyView(); }
+      if (route !== this.route) return;
+      const none = code === 'ZERO_RESULTS';
+      if (none) this.svMissD = d;
+      this.svReason = none ? 'Aucune photo Street View à moins de 60 m de la route ici' : `Erreur Google : ${String((e as Error)?.message ?? e).slice(0, 140)}`;
+      if (this.svGap) this.svNone(this.svReason);
     } finally {
+      this.svPrep = false;
       this.svBusy = false;
+      const v = this.effectiveView;
+      if (v !== this.applied || (v !== 'streetview' && !this.svEl.classList.contains('hidden'))) await this.applyView();
     }
+  }
+
+  /** Photo la plus proche d'un point du parcours, de préférence prise par Google (pas les photosphères de particuliers). */
+  private async findShot(target: number): Promise<Shot> {
+    const p = positionAt(this.route!, target);
+    const base = { location: { lat: p.lat, lng: p.lon }, radius: 60, preference: google.maps.StreetViewPreference.NEAREST };
+    const official = (google.maps as unknown as { StreetViewSource?: { GOOGLE?: string } }).StreetViewSource?.GOOGLE;
+    const ask = async (req: object) => (await within(this.svService!.getPanorama(req as google.maps.StreetViewLocationRequest), 8000)).data;
+    let data: google.maps.StreetViewPanoramaData;
+    try {
+      data = await ask(official ? { ...base, sources: [official] } : base);
+    } catch (e) {
+      if (svCode(e) !== 'ZERO_RESULTS') throw e;
+      data = await ask(base);
+    }
+    const loc = data.location;
+    if (!loc?.pano || !loc.latLng) throw new Error('ZERO_RESULTS');
+    return { id: loc.pano, d: this.onRoute({ lat: loc.latLng.lat(), lon: loc.latLng.lng() }, target).d };
   }
 
   /** À appeler quand la carte redevient visible (changement d'onglet). */

@@ -502,8 +502,8 @@
           <option value="2d">Route dessinée (économie de batterie)</option>
         </select></label>
         <label class="col">Clé Google Maps (Street View, payant) <input id="gkey" type="password" placeholder="AIza…" autocomplete="off" /></label>
-        <div class="url-row"><button id="gkey-test" class="secondary">Tester la clé</button><span id="gkey-result" class="hint"></span></div>
-        <p class="hint">Sans clé, tu roules dans le monde 3D. La clé reste sur ce téléphone.</p>
+        <div class="url-row"><button id="gkey-test" class="secondary">Tester la clé</button><button id="gkey-show" class="secondary">Afficher</button><span id="gkey-result" class="hint"></span></div>
+        <p class="hint">Sans clé, tu roules dans le monde 3D. La clé reste sur cet appareil. API à activer chez Google : « Maps JavaScript API ».</p>
         <label class="col">Fond de la mini-carte <select id="basemap">
           <option value="osm">OpenStreetMap (standard)</option>
           <option value="voyager">Plan clair (CARTO, gratuit)</option>
@@ -586,6 +586,7 @@
           <button id="hud-more"><svg class="i"><use href="#i-gauge"/></svg><span>Tous les compteurs</span><em></em></button>
           <button id="cam-btn"><svg class="i"><use href="#i-camera"/></svg><span>Vue</span><em></em></button>
           <button id="sv-btn"><svg class="i"><use href="#i-map"/></svg><span>Street View</span><em></em></button>
+          <button id="key-btn"><svg class="i"><use href="#i-map"/></svg><span>Clé Google</span><em></em></button>
           <button id="gfx-btn"><svg class="i"><use href="#i-gauge"/></svg><span>Graphismes</span><em></em></button>
           <button id="amb-btn"><svg class="i"><use href="#i-clock"/></svg><span>Heure du jour</span><em></em></button>
           <button id="met-btn"><svg class="i"><use href="#i-sun"/></svg><span>Météo</span><em></em></button>
