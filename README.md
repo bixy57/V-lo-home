@@ -34,6 +34,15 @@ interrompue est proposée à la réouverture (copie toutes les 10 s, base Indexe
 - Sur Android, le bouton ouvre le menu de partage : choisis Garmin Connect, sinon le fichier est téléchargé
   et s'importe sur https://connect.garmin.com/modern/import-data
 
+## Vraies rues en 3D
+- Sur un parcours, le monde 3D reprend les vrais bâtiments, rues, passages piétons, feux, lampadaires, bois, champs et cours d'eau de la carte, et le vrai relief
+- Mairies, gares, casernes, gendarmeries, stations-service, écoles et commerces sont placés au bon endroit avec leur enseigne ; panneau d'entrée au nom de la commune
+- Repères : plaques des rues, églises avec clocher et horloge, nom et altitude des cols à leur passage. Si ton point de départ est enregistré (« Depuis chez moi »), ta maison porte un panneau « Chez moi » : sa position reste dans le navigateur, elle n'est ni publiée ni envoyée au groupe ou à la télé
+- La carte ne donne ni les façades ni les couleurs : leur style est inventé, selon la région et la taille du bâtiment
+- Les rues des parcours livrés sont dans `public/real` ; pour les autres (GPX, « Depuis chez moi »), elles viennent d'OpenStreetMap par Overpass pendant que tu roules, puis restent en cache
+- Menu « … » > Décor des parcours : « Vraies rues » ou « Paysage inventé »
+- Données © contributeurs OpenStreetMap (ODbL) et Overture Maps ; relief Mapzen, EU-DEM
+
 ## Bibliothèque et plans
 - Parcours tout prêts en Lorraine et dans les Vosges (Ballon d'Alsace, Schlucht, Donon, Planche des Belles Filles, Nancy–Toul, Metz–Pont-à-Mousson, Côtes de Meuse…), uniquement sur routes revêtues : Cuvry et les Vosges sont livrés avec l'appli, les autres sont calculés à la demande par BRouter puis gardés en cache
 - 16 séances (récup, endurance, tempo, sweet spot, seuil, over-under, VO2max, sprints, force/vélocité, test de rampe)

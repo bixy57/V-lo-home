@@ -3346,6 +3346,7 @@ $('plan-icu').onclick = async () => {
     $('sv-btn').querySelector('em')!.textContent = !localStorage.getItem('gkey') ? 'Clé à saisir' : svOn() ? 'Oui' : 'Non';
     $('key-btn').querySelector('em')!.textContent = localStorage.getItem('gkey') ? 'Enregistrée' : 'À saisir';
     $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
+    $('decor-btn').querySelector('em')!.textContent = scenery.decor ? 'Vraies rues' : 'Paysage inventé';
     $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
     $('met-btn').querySelector('em')!.textContent = label(WEATHERS, a.weather);
   };
@@ -3366,6 +3367,7 @@ $('plan-icu').onclick = async () => {
     paint();
   };
   $('ride-menu').addEventListener('click', paint);
+  $('decor-btn').onclick = () => { scenery.setDecor(!scenery.decor); paint(); };
   $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
   $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); paint(); };
   $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); void scenery.applyAmbience(a); paint(); };
@@ -3455,7 +3457,7 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
 };
 const tv = new TvLink(() => ({
   name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.ambience, cam: scenery.camMode,
-  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM } : {}),
+  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);
 const call = setupCall({

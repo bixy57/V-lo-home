@@ -7,6 +7,7 @@ import { drawQr } from './group';
 import { newVersion } from './update';
 import { drawElevation, esc } from './ui';
 import type { World3D, TimeOfDay, Weather } from './world3d';
+import { RealStream } from './real';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
@@ -24,6 +25,7 @@ let setup: TvSetup | undefined;
 let route: Route | undefined;
 let world: World3D | undefined;
 let worldKey = '';
+let streets: RealStream | undefined;
 let ftp = 200;
 let lastTick = 0;
 let riding = false;
@@ -37,9 +39,18 @@ async function applySetup(s: TvSetup) {
     const m = await import('./world3d');
     world ??= Object.assign(new m.World3D(el<HTMLCanvasElement>('world')), { minPr: 0.5 });
     (window as unknown as { __world: World3D }).__world = world;
-    const key = route ? `${s.routeName}|${s.pts!.length}` : 'libre';
+    const key = route ? `${s.routeName}|${s.pts!.length}|${s.real !== false}` : 'libre';
     world.kit = s.kit;
-    if (key !== worldKey) { world.build(route ?? virtualLoop(), !route); worldKey = key; }
+    if (key !== worldKey) {
+      worldKey = key;
+      streets?.cancel(); streets = undefined;
+      const now = (streets = route && !route.imaginary && s.real !== false ? new RealStream(route) : undefined);
+      if (now) await Promise.race([now.ready, new Promise((r) => setTimeout(r, 6000))]);
+      if (streets !== now) return; // un autre parcours est arrivé entre-temps
+      world.build(route ?? virtualLoop(), !route, now && { dem: now.dem, chunks: now.chunks });
+      if (now) now.onChunk = (c) => { world?.addReal(c); el('credit').hidden = false; };
+      el('credit').hidden = !now?.chunks.length;
+    }
     world.setKit(s.kit);
     world.camMode = s.cam as World3D['camMode'];
     world.setMarkers(route ? s.markers : []);
@@ -67,6 +78,7 @@ function applyTick(k: TvTick) {
   riding = k.run;
   el('wait').hidden = true; el('hud').hidden = false;
   if (world) {
+    if (streets) streets.d = k.d;
     world.d = k.d; world.speedMs = k.v / 3.6; world.cadence = k.run ? k.c ?? 0 : 0;
     world.otherStates = k.others;
   }

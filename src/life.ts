@@ -9,6 +9,8 @@ export interface LifeView {
   at: (d: number) => RoadPoint;
   /** hauteur du sol par rapport à la route, à cette distance et ce décalage */
   ground: (d: number, o: number) => number;
+  /** vraies rues : pas d'éoliennes inventées */
+  real?: boolean;
   /** route bouclée : pas de début ni de fin */
   loop: boolean;
   length: number;
@@ -135,7 +137,7 @@ export class Life {
       if (k !== t.k) {
         t.k = k;
         const d = (k + 0.45) * TURBINE_EVERY;
-        t.g.visible = d > 0 && (v.loop || d < v.length);
+        t.g.visible = !v.real && d > 0 && (v.loop || d < v.length);
         if (t.g.visible) {
           const o = (k % 2 ? 1 : -1) * (170 + ((k * 37) % 90)), p = v.at(d);
           t.g.position.set(p.x - p.dirZ * o, p.y + v.ground(d, o) - 1, p.z + p.dirX * o);
