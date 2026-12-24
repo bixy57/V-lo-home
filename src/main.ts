@@ -6,7 +6,7 @@ import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanP
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
 import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
-import { Route, parseGpx, positionAt } from './route';
+import { Route, parseGpx, positionAt, gradeAt, virtualLoop } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor, refreshNet } from './multiplayer';
@@ -33,14 +33,14 @@ import { drawPmc, drawCurve, drawBars, drawRide } from './charts';
 import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
-type Mode = 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
+type Mode = 'free' | 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
 type AnyTrainer = Trainer | SimulatedTrainer;
 
 // ---- État ----
 const live: BikeData = {};
 let trainer: AnyTrainer | undefined;
 let hrStrap: HeartRateStrap | undefined;
-let mode: Mode = 'erg';
+let mode: Mode = 'free';
 let ergTarget = Number(localStorage.getItem('ergTarget') ?? 150);
 let slope = 0;
 let ftp = loadProfile().ftp;
@@ -604,7 +604,7 @@ function checkPrimes(passes: { id: string; name: string; from: number; to: numbe
 }
 /** Vitesses virtuelles : seulement quand le home trainer simule la route (pas en ERG, où il impose la puissance). */
 const virtualGears = () => localStorage.getItem('virtualGears') === '1';
-const gearUsed = () => virtualGears() && (((mode === 'slope' || mode === 'route') && trainerMode === 'sim') || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined));
+const gearUsed = () => virtualGears() && (mode === 'free' || ((mode === 'slope' || mode === 'route') && trainerMode === 'sim') || (mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined));
 /** Dérailleur arrière : +1 = pignon plus petit (plus dur). */
 function shift(delta: number) {
   gear = { ...gear, rear: Math.max(0, Math.min(CASSETTE.length - 1, gear.rear + delta)) };
@@ -784,7 +784,7 @@ void xpForLevel;
 let lastSent = '';
 function applyResistance() {
   if (!trainer?.connected || calibrating) return;
-  const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'ftp' ? ftpSlope : slope);
+  const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'free' ? feltGrade(freeGrade()) : mode === 'ftp' ? ftpSlope : slope);
   const rawTarget = currentErgTarget() ?? freeErgTarget();
   const target = rawTarget === undefined ? undefined : trainerTarget(antiSpiral(rawTarget));
   let key: string, send: () => Promise<unknown> | undefined;
@@ -863,9 +863,12 @@ let tickAt = performance.now();
 const routeDNow = () => (route ? Math.min(route.lengthM, routeD + (running ? virtSpeed * Math.min(1.2, (performance.now() - tickAt) / 1000) : 0)) : 0);
 function routeGrade() {
   if (!route) return 0;
-  const g = positionAt(route, routeDNow()).grade * (difficulty / 100);
-  return Math.round(Math.max(-5, g) * 10) / 10;
+  return feltGrade(positionAt(route, routeDNow()).grade);
 }
+const feltGrade = (g: number) => Math.round(Math.max(-5, g * (difficulty / 100)) * 10) / 10;
+/** Sortie libre : pente de la boucle dessinée à l'écran. Aucune puissance visée, même si le home trainer est réglé sur ERG. */
+const freeLoop = virtualLoop();
+const freeGrade = () => Math.round(gradeAt(freeLoop, distance % freeLoop.lengthM) * 10) / 10 + 0; // + 0 : jamais « -0,0 »
 
 // ---- Onglets et réglages ----
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
@@ -1076,7 +1079,7 @@ async function restoreDraft(d: Draft) {
   } else {
     const w = d.workoutId ? findWorkout(d.workoutId) : undefined;
     if (w) { workout = w; $<HTMLSelectElement>('workout-select').value = w.id; }
-    selectMode(w ? 'workout' : d.mode === 'slope' ? 'slope' : 'erg');
+    selectMode(w ? 'workout' : d.mode === 'slope' || d.mode === 'erg' ? d.mode : 'free');
   }
   ({ startedAt, samples, elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, planSessionKey } = d);
   Object.assign(st, d.stats);
@@ -1188,7 +1191,7 @@ let lastCda = 0.32;
 let lastAutoShift = 0;
 /** Pente ressentie actuelle (route, pente simulée ou test FTP libre). */
 function currentGrade() {
-  return mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
+  return mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'free' ? freeGrade() : mode === 'slope' ? slope
     : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
 }
 const isSim = () => trainer instanceof SimulatedTrainer;
@@ -1236,7 +1239,7 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
 }
 
 // la résistance est recalculée 4 fois par seconde (une commande n'est envoyée que si elle change de 0,1 %)
-every(250, () => { if (running && (mode === 'route' || mode === 'slope')) applyResistance(); });
+every(250, () => { if (running && (mode === 'free' || mode === 'route' || mode === 'slope')) applyResistance(); });
 function simTick() {
   if (!running) return;
   tickAt = performance.now();
@@ -1309,7 +1312,7 @@ function simTick() {
     }
   } else {
     // Pente, test FTP, ERG, séance : même calcul que sur un parcours. La pente ressentie (currentGrade :
-    // pente choisie en mode Pente, 0 en ERG/séance) entre dans la physique : m·g·sin θ freine en montée.
+    // celle de la boucle en sortie libre, choisie en mode Pente, 0 en ERG/séance) entre dans la physique : m·g·sin θ freine en montée.
     lastCda = baseCda();
     distance += advanceVirtual(currentGrade(), lastCda, massKg);
     scenery.freeRide(distance);
@@ -1370,8 +1373,7 @@ function render() {
   const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#f2d02c', '#ff8a2b', '#ff4d55'];
   document.querySelectorAll('#zones span').forEach((el, i) => el.classList.toggle('on', i === zone));
   $('m-power').style.color = zone >= 0 ? ZC[zone] : '';
-  const g = mode === 'route' && route ? positionAt(route, routeD).grade : mode === 'slope' ? slope
-    : mode === 'ftp' && ftpTest && !ftpTest.done && currentErgTarget() === undefined ? ftpSlope : 0;
+  const g = currentGrade();
   $('hud-grade').textContent = g.toFixed(1).replace('.', ',');
   if (windCfg.kmh > 0) {
     if (!running) envNow();
@@ -2176,9 +2178,9 @@ function showRaceEnd() {
 }
 $('re-save').onclick = () => { $('race-end').classList.add('hidden'); $('btn-stop').click(); };
 
-// Effort en simulation, sur un parcours : boutons (et flèches) sans ouvrir les options
+// Effort en simulation, sur un parcours ou en sortie libre : boutons (et flèches) sans ouvrir les options
 function renderEffort() {
-  const s = trainer instanceof SimulatedTrainer && mode === 'route' && !currentWk() && !gearUsed() ? trainer : null;
+  const s = trainer instanceof SimulatedTrainer && (mode === 'route' || mode === 'free') && !currentWk() && !gearUsed() ? trainer : null;
   $('sim-effort').classList.toggle('hidden', !s);
   if (s) $('se-v').textContent = `${s.simMode === 'auto' ? Math.round((s.autoPct / 100) * ftp) : s.manualPower} W`;
 }
@@ -3175,7 +3177,7 @@ $('h-today-go').onclick = () => {
 document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (b.onclick = () => {
   const q = b.dataset.q;
   if (q === 'race') openRace();
-  else if (q === 'free') { selectMode('erg'); showPage('ride'); }
+  else if (q === 'free') { selectMode('free'); showPage('ride'); }
   else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
   else showPage(q === 'group' ? 'group' : 'route');
 }));
@@ -3432,6 +3434,7 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
     return at ? { line: `${at.step.label} (${at.index + 1}/${k.w.steps.length})`, big: `${Math.round((at.pct / 100) * ftp)} W · ${fmtTime(at.remainingS)}` } : { line: 'Séance terminée' };
   }
   if (mode === 'route' && route) return { line: route.name, big: `reste ${((route.lengthM - routeD) / 1000).toFixed(1).replace('.', ',')} km` };
+  if (mode === 'free') return { line: 'Sortie libre' };
   if (mode === 'erg') return { line: 'Puissance visée', big: `${ergTarget} W` };
   if (mode === 'slope') return { line: 'Pente simulée', big: `${slope.toFixed(1).replace('.', ',')} %` };
   return { line: 'Test FTP', big: $('ft-rem').textContent ?? '' };

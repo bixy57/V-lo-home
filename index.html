@@ -195,13 +195,15 @@
 
           <div class="dock">
             <div class="seg">
-              <button data-mode="erg" class="tab active">ERG</button>
+              <button data-mode="free" class="tab active">Libre</button>
               <button data-mode="slope" class="tab">Pente</button>
+              <button data-mode="erg" class="tab">ERG</button>
               <button data-mode="workout" class="tab">Séance</button>
               <button data-mode="route" class="tab">Parcours</button>
               <button data-mode="ftp" class="tab">Test FTP</button>
             </div>
-            <div id="mode-erg" class="mode setter">
+            <p id="mode-free" class="mode free-note">Pédale comme tu veux, la pente règle la résistance.</p>
+            <div id="mode-erg" class="mode setter hidden">
               <button data-delta="-10" aria-label="Moins 10 watts"><svg class="i"><use href="#i-minus"/></svg></button>
               <div><b><span id="erg-target">150</span></b><small>watts visés</small></div>
               <button data-delta="10" aria-label="Plus 10 watts"><svg class="i"><use href="#i-plus"/></svg></button>
