@@ -11,7 +11,7 @@ import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
-import { ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
+import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
 import type { LiveSky } from './weather';
 import { AREA, type Dem, type RealData } from './real';
@@ -293,6 +293,12 @@ export class World3D {
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // un effet refusé par la carte graphique ne doit jamais coûter le décor entier
+    this.renderer.debug.onShaderError = (gl, prog, vs, fs) => {
+      const log = [gl.getProgramInfoLog(prog), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+      const first = dropWeatherEffects(this.scene);
+      this.onNote?.(`Effet 3D refusé par la carte graphique${first ? ', décor simplifié' : ''} : ${log || 'sans détail'}`);
+    };
     this.scene.background = new THREE.Color(HORIZON);
     this.scene.fog = new THREE.FogExp2(HORIZON, 0.00105); // perspective aérienne : le lointain bleuit
     this.scene.add((this.dome = skyDome()));
@@ -1126,6 +1132,10 @@ export class World3D {
     return p;
   }
 
+  onNote?: (text: string) => void;
+  /** dessin impossible plusieurs fois de suite */
+  onFail?: (e: Error) => void;
+  private fails = 0;
   private run = 0;
   start() {
     if (this.running) return;
@@ -1144,7 +1154,10 @@ export class World3D {
       skipped = 0;
       const t0 = performance.now();
       this.rawDt = (now - this.last) / 1000;
-      this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
+      try {
+        this.frame(Math.min(0.25, (now - this.last) / 1000)); // au-delà, on « saute » plutôt que de ralentir le temps
+        this.fails = 0;
+      } catch (e) { if (++this.fails === 10) this.onFail?.(e as Error); }
       this.cpuMs += (performance.now() - t0 - this.cpuMs) * 0.2;
       this.last = now;
     };

@@ -94,6 +94,14 @@ const NOISE = `float wxHash(vec2 p){ return fract(sin(dot(mod(p, 289.0), vec2(12
 float wxNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wxHash(i), wxHash(i + vec2(1.0, 0.0)), f.x), mix(wxHash(i + vec2(0.0, 1.0)), wxHash(i + vec2(1.0, 1.0)), f.x), f.y); }`;
 
+/** Un pilote graphique a refusé ces effets : les matières reprennent leur forme d'origine, le décor reste visible. */
+let plain = false;
+export function dropWeatherEffects(root: THREE.Object3D) {
+  if (plain) return false;
+  plain = true;
+  root.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) if (x.userData.wx) x.needsUpdate = true; });
+  return true;
+}
 /** Rend une matière sensible à la météo. La chaussée est dégagée : elle luit sous la pluie et blanchit à peine. */
 export function weatherize(m: THREE.Material, road = false) {
   if (m.userData.wx || !((m as THREE.MeshStandardMaterial).isMeshStandardMaterial || (m as THREE.MeshLambertMaterial).isMeshLambertMaterial)) return;
@@ -101,6 +109,7 @@ export function weatherize(m: THREE.Material, road = false) {
   const before = m.onBeforeCompile, was = before.toString();
   m.onBeforeCompile = (s, r) => {
     before.call(m, s, r);
+    if (plain) return;
     Object.assign(s.uniforms, ground);
     s.vertexShader = `${VARY}\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 wxP = vec4(transformed, 1.0); vec3 wxN = objectNormal;
@@ -124,7 +133,7 @@ export function weatherize(m: THREE.Material, road = false) {
         #include <opaque_fragment>`);
   };
   // sans cette clé, deux matières différentes partageraient le même programme
-  m.customProgramCacheKey = () => `wx${road ? 'r' : 'g'}|${was}`;
+  m.customProgramCacheKey = () => `wx${plain ? 0 : road ? 'r' : 'g'}|${was}`;
   m.needsUpdate = true;
 }
 /** À appeler une fois le décor construit : tout ce qui s'y trouve, d'où que ça vienne, prend la neige et la pluie. */

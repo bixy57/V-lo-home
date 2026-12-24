@@ -12,7 +12,7 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor, refreshNet } from './multiplayer';
 import { every, onWake, isAndroid, KeepAlive, FloatingWindow } from './background';
-import { newVersion } from './update';
+import { newVersion, reloadIfStale } from './update';
 import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
 import { setupCall } from './callui';
@@ -1073,6 +1073,18 @@ every(2000, () => {
   checkedAt = now;
   void trainer.check();
 });
+// décor introuvable ou image perdue : on répare si possible, sinon on le dit, jamais d'écran noir muet
+scenery.onWorldError = (e) => {
+  $('scene-err').classList.toggle('hidden', !e);
+  if (!e) return;
+  diag(`✗ Décor 3D : ${e.message}`);
+  $('scene-why').textContent = e.message.replace(/https?:\S*\//, '').slice(0, 110);
+  void reloadIfStale(() => !running && !startedAt && !mp.joined);
+};
+scenery.onNote = (t) => diag(`✗ ${t}`);
+$('scene-reload').onclick = () => { keepDraft(); location.reload(); };
+// le monde 3D se charge dès l'accueil : prêt plus vite, et une version périmée se voit avant de partir
+setTimeout(() => { import('./world3d').catch(() => reloadIfStale(() => !running && !startedAt && !mp.joined)); }, 1500);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); keepDraft(); return; }
@@ -1803,6 +1815,7 @@ function renderRouteCard() {
   if (route && currentPage === 'route') drawElevation($<HTMLCanvasElement>('rt-preview'), route);
 }
 async function useRoute(r: Route) {
+  st.lastEle = NaN; // changer de parcours n'est pas monter
   {
     route = r;
     routeD = 0;

@@ -215,7 +215,22 @@ export class Scenery {
   get currentMarkers() { return this.markers; }
   others3d = () => this.riders3d;
 
-  private async applyView(): Promise<void> {
+  /** Le décor 3D n'a pas pu s'afficher (ou de nouveau : null) : l'appli prévient, au lieu de laisser un écran noir. */
+  onWorldError?: (e: Error | null) => void;
+  private applyView(): Promise<void> {
+    return this.showView().then(() => { if (this.world && this.broken) { this.broken = false; this.onWorldError?.(null); } }, (e) => this.fail(e as Error));
+  }
+  onNote?: (text: string) => void;
+  private broken = false;
+  private fail(e: Error) { this.building = false; this.broken = true; this.onWorldError?.(e); }
+  private lostTimer = 0;
+  /** La carte graphique peut retirer l'image (mémoire pleine) : le plus souvent elle revient seule en un instant. */
+  private watchContext() {
+    this.worldEl.addEventListener('webglcontextlost', () => { clearTimeout(this.lostTimer); this.lostTimer = window.setTimeout(() => this.fail(new Error('image retirée par la carte graphique')), 3000); });
+    this.worldEl.addEventListener('webglcontextrestored', () => { clearTimeout(this.lostTimer); void this.applyView(); });
+  }
+
+  private async showView(): Promise<void> {
     if (!this.visible || this.suspended) { this.svRun(false); this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
     const v = this.effectiveView;
     this.applied = v;
@@ -248,6 +263,9 @@ export class Scenery {
         // deux appels rapprochés attendent le même chargement : un seul monde par écran
         if (!this.world) {
           this.world = new World3D(this.worldEl);
+          this.watchContext();
+          this.world.onNote = (t) => this.onNote?.(t);
+          this.world.onFail = (e) => this.fail(e);
           (window as unknown as { __world: unknown }).__world = this.world;
           this.world.setKit(this.overlay.kit);
           this.world.setQuality(this.quality);
@@ -259,7 +277,7 @@ export class Scenery {
         await Promise.race([s.ready, new Promise((r) => setTimeout(r, 4000))]);
         this.building = false;
         this.waited = s;
-        return this.applyView();
+        return this.showView();
       }
       if (this.building) return;
       if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks, home: loadHome() ?? undefined }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
