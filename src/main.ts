@@ -20,7 +20,7 @@ import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
 import { $, ico, toast, drawElevation } from './ui';
-import { kitFor } from './rider3d';
+import { kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
