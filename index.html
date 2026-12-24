@@ -175,6 +175,7 @@
           <div class="under">
             <div id="grade-bar" class="hidden"><span id="hud-grade-bar"></span></div>
             <div class="plate prof"><canvas id="hud-profile" class="hud-profile hidden"></canvas></div>
+            <div id="hud-met" class="hud-wind hidden"></div>
             <div id="hud-wind" class="hud-wind hidden"><span id="hud-wind-arrow" class="wind-arrow">↑</span><span id="hud-wind-txt"></span></div>
           </div>
           <div id="race-board" class="plate race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
@@ -546,7 +547,9 @@
       </details>
 
       <details class="panel fold">
-        <summary>Vent</summary>
+        <summary>Vent et météo</summary>
+        <label class="check"><input id="w-live" type="checkbox" /> Vrai vent et vraie température du parcours dans ta vitesse, quand la météo est « En direct » (menu « … » en roulant)</label>
+        <p class="hint">Météo : <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Seule une position arrondie à environ 1 km lui est envoyée. Les réglages ci-dessous servent quand la météo en direct est coupée ou indisponible.</p>
         <label>Vitesse moyenne <span><input id="w-kmh" type="number" min="0" max="80" step="1" /> km/h</span></label>
         <label>Provenance <span><input id="w-from" type="number" min="0" max="359" step="5" /> ° (0 = N, 90 = E)</span></label>
         <label>Cap hors parcours <span><input id="w-heading" type="number" min="0" max="359" step="5" /> °</span></label>

@@ -239,10 +239,10 @@ body.riding .toast { top: auto; bottom: calc(230px + env(safe-area-inset-bottom)
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 4px; padding: 7px 6px; text-align: center; }
 .stats b { display: block; font: 600 1.75rem/1 var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
 body.hud-compact .stats .x, body.hud-compact .power em, body.hud-compact .power-chart { display: none; }
-.under { display: flex; justify-content: flex-end; gap: 6px; }
+.under { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .under .prof { width: 42%; max-width: 190px; overflow: hidden; }
 .hud-profile { width: 100%; height: 40px; display: block; }
-.hud-wind { display: flex; align-items: center; gap: 5px; background: var(--plate); border-radius: 99px; padding: 3px 12px; font-size: .9rem; }
+.hud-wind { white-space: nowrap; display: flex; align-items: center; gap: 5px; background: var(--plate); border-radius: 99px; padding: 3px 12px; font-size: .9rem; }
 .wind-arrow { display: inline-block; transition: transform .8s; }
 .race-board { width: 172px; padding: 7px 7px 5px; pointer-events: none; margin-top: -46px; }
 .race-pos { font-size: .95rem; color: var(--muted); padding: 0 4px 3px; }

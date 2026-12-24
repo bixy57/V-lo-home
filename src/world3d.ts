@@ -10,13 +10,19 @@ import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
+import { ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
+import { Precip } from './precip';
+import type { LiveSky } from './weather';
 import { AREA, type Dem, type RealData } from './real';
+
+export type { TimeOfDay, Weather } from './sky';
 
 interface Sample { x: number; y: number; z: number; d: number; dirX: number; dirZ: number }
 
 const STEP = 8; // m entre deux points de la route 3D
 const ROAD_W = 6.2;
 const HORIZON = '#d9e8f1';
+const SNOWY = new THREE.Color('#e9eef4');
 const DASH = 13; // m : marquage axial français T1 = trait de 3 m, vide de 10 m
 
 /** Bruit pseudo-aléatoire déterministe et doux (somme de sinus), pour les collines. */
@@ -172,20 +178,6 @@ function houseGeo(wall: string, roof: string) {
 type Other = Rider3D & { glide: Glide; shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
 
 export interface Marker { d: number; kind: 'finish' | 'sprint' | 'climb'; label: string }
-export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
-export type Weather = 'clear' | 'cloudy' | 'rain' | 'fog';
-const AMBIENCE: Record<TimeOfDay, { top: string; mid: string; bottom: string; cloud: string; sun: [number, number, number]; sunColor: string; sunI: number; hemiColor: string; hemi: number; fog: number; exposure: number }> = {
-  morning: { top: '#6f9fd0', mid: '#c9d6dc', bottom: '#f6e2cb', cloud: '#ffe6d2', sun: [40, 14, 30], sunColor: '#ffdcb4', sunI: 2.4, hemiColor: '#ffeedd', hemi: 1.6, fog: 1.3, exposure: 1.1 },
-  day: { top: '#3d7fc4', mid: '#8fbfe6', bottom: '#dfeaf0', cloud: '#ffffff', sun: [-30, 45, 20], sunColor: '#fff1d6', sunI: 2.6, hemiColor: '#e2f1ff', hemi: 1.45, fog: 1, exposure: 1.15 },
-  evening: { top: '#4f74ab', mid: '#c4b1b8', bottom: '#f3cfa8', cloud: '#ffdcc0', sun: [-45, 11, -35], sunColor: '#ffc08a', sunI: 2.4, hemiColor: '#ffe9d8', hemi: 1.4, fog: 1.1, exposure: 1.12 },
-  night: { top: '#04081a', mid: '#0d1830', bottom: '#1b2640', cloud: '#56607a', sun: [20, 40, -30], sunColor: '#b8c8ff', sunI: 0.55, hemiColor: '#8fa8d8', hemi: 0.42, fog: 1.4, exposure: 0.95 },
-};
-const WEATHER: Record<Weather, { grey: number; sun: number; hemi: number; fog: number }> = {
-  clear: { grey: 0, sun: 1, hemi: 1, fog: 1 },
-  cloudy: { grey: 0.45, sun: 0.55, hemi: 1.3, fog: 1.4 },
-  rain: { grey: 0.7, sun: 0.3, hemi: 0.95, fog: 2.4 },
-  fog: { grey: 0.55, sun: 0.4, hemi: 1.1, fog: 5.5 },
-};
 /** Heure du jour d'après l'heure réelle (lever/coucher moyens en Lorraine selon le mois). */
 export function realTimeOfDay(d = new Date()): TimeOfDay {
   const rise = [8.3, 7.8, 7.0, 7.0, 6.1, 5.5, 5.7, 6.4, 7.2, 8.0, 7.6, 8.2][d.getMonth()];
@@ -239,7 +231,9 @@ export class World3D {
   private hemi!: THREE.HemisphereLight;
   private cloudMat?: THREE.SpriteMaterial;
   private ridges: { mat: THREE.MeshBasicMaterial; base: THREE.Color; k: number }[] = [];
-  private rain?: THREE.LineSegments;
+  private precip?: Precip;
+  /** allure du balancement des arbres */
+  private breeze = 0.6;
   private sunDir = new THREE.Vector3(-30, 45, 20);
   ambience: { time: TimeOfDay; weather: Weather } = { time: 'day', weather: 'clear' };
   private last = performance.now();
@@ -435,7 +429,8 @@ export class World3D {
     rg.setAttribute('uv', new THREE.Float32BufferAttribute(ruv, 2));
     rg.setIndex(ri);
     rg.computeVertexNormals();
-    const road = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }));
+    const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide });
+    const road = new THREE.Mesh(rg, roadMat);
     road.receiveShadow = true;
     this.worldGroup.add(road);
 
@@ -673,6 +668,8 @@ export class World3D {
     this.origin = { lat: lat0, lon: lon0, y0 };
     for (const c of real?.chunks ?? []) this.addReal(c);
     if (this.soft) this.simplify();
+    weatherizeAll(this.worldGroup, road.material as THREE.Material);
+    for (const m of this.near) weatherizeAll(m);
 
     if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
@@ -1095,7 +1092,7 @@ export class World3D {
   private lifeView(): LifeView {
     return {
       d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race,
-      grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'fog',
+      grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'snow' || this.ambience.weather === 'fog',
     };
   }
 
@@ -1253,45 +1250,40 @@ export class World3D {
     if (dirty) { cr.body.instanceMatrix.needsUpdate = true; cr.head.instanceMatrix.needsUpdate = true; cr.legs.instanceMatrix.needsUpdate = true; }
   }
 
-  /** Heure du jour et météo : ciel, lumières, brouillard, nuages, pluie. */
-  setAmbience(time: TimeOfDay, weather: Weather) {
-    this.ambience = { time, weather };
-    const P = AMBIENCE[time];
-    const W = WEATHER[weather];
-    const grey = new THREE.Color('#8f99a3');
-    const mixC = (c: string, k: number) => new THREE.Color(c).lerp(grey, k);
-    this.sky.uniforms.top.value = mixC(P.top, W.grey);
-    this.sky.uniforms.mid.value = mixC(P.mid, W.grey);
-    const horizon = mixC(P.bottom, W.grey * 0.8);
-    if (weather === 'fog') horizon.lerp(new THREE.Color('#d8dde0'), 0.6);
-    this.sky.uniforms.bottom.value = horizon;
-    this.sunDir.set(P.sun[0], P.sun[1], P.sun[2]).normalize().multiplyScalar(55);
-    this.sky.uniforms.sun.value = this.sunDir.clone().normalize().multiplyScalar(W.grey > 0.4 ? -1 : 1); // soleil caché par mauvais temps
-    (this.scene.background as THREE.Color).copy(horizon);
+  /** Heure du jour et météo : ciel, lumières, brouillard, nuages, pluie, neige. live : le vrai temps du parcours, à la place des réglages. */
+  setAmbience(time: TimeOfDay, weather: Weather, live?: LiveSky) {
+    const K = lookOf(time, weather, live), before = this.ambience;
+    this.ambience = { time: K.time, weather: K.kind };
+    this.sky.uniforms.top.value = K.top;
+    this.sky.uniforms.mid.value = K.mid;
+    this.sky.uniforms.bottom.value = K.horizon;
+    this.sky.uniforms.sun.value = K.disc;
+    this.sunDir.copy(K.light).multiplyScalar(55);
+    (this.scene.background as THREE.Color).copy(K.horizon);
     const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.copy(horizon);
-    fog.density = 0.00105 * P.fog * W.fog;
-    // les crêtes prennent la lumière du moment et se fondent dans l'horizon
-    const dim = time === 'night' ? 0.16 : time === 'day' ? 1 : 0.72;
-    for (const r of this.ridges) r.mat.color.copy(r.base).multiplyScalar(dim).lerp(horizon, Math.min(0.96, 0.12 + r.k * 0.17 + W.grey * 0.35 + (weather === 'fog' ? 0.5 : 0)));
-    this.hemi.color.set(P.hemiColor);
-    this.hemi.intensity = P.hemi * W.hemi;
-    this.sun.color.set(P.sunColor);
-    this.sun.intensity = P.sunI * W.sun;
-    this.renderer.toneMappingExposure = P.exposure;
-    this.town?.setNight(time);
-    if (this.cloudMat) { this.cloudMat.opacity = Math.min(1, 0.75 + W.grey); this.cloudMat.color = mixC(P.cloud, W.grey * 0.6); }
-    if (weather === 'rain' && !this.rain) {
-      const N = 1400, pos = new Float32Array(N * 6);
-      for (let i = 0; i < N; i++) {
-        const x = (Math.random() - 0.5) * 36, y = Math.random() * 22 - 2, z = (Math.random() - 0.5) * 36;
-        pos.set([x, y, z, x + 0.03, y + 0.45, z], i * 6);
-      }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#c9d6e3', transparent: true, opacity: 0.45, fog: false }));
-      this.rain.frustumCulled = false;
-      this.scene.add(this.rain);
-    } else if (weather !== 'rain' && this.rain) { this.scene.remove(this.rain); this.rain.geometry.dispose(); this.rain = undefined; }
+    fog.color.copy(K.horizon);
+    fog.density = K.fog;
+    // les crêtes prennent la lumière du moment et se fondent dans l'horizon ; enneigées, elles blanchissent
+    const white = K.cover[3];
+    for (const r of this.ridges) r.mat.color.copy(r.base).lerp(SNOWY, white * 0.5).multiplyScalar(K.ridgeDim).lerp(K.horizon, Math.min(0.96, 0.12 + r.k * 0.17 + K.ridgeFade));
+    this.hemi.color.copy(K.hemiColor);
+    this.hemi.intensity = K.hemi;
+    this.sun.color.copy(K.sunColor);
+    this.sun.intensity = K.sunI;
+    this.renderer.toneMappingExposure = K.exposure;
+    if (before.time !== K.time) this.town?.setNight(K.time);
+    if (this.cloudMat) { this.cloudMat.opacity = K.cloudOpacity; this.cloudMat.color.copy(K.cloudColor); }
+    // sol : la blancheur suit l'altitude, donc un col peut être blanc au-dessus d'une vallée verte
+    const [y0, c0, y1, c1] = K.cover;
+    ground.uCover.value.set(y0 - this.origin.y0, c0, y1 - this.origin.y0, c1);
+    ground.uWet.value = K.wet;
+    ground.uDust.value = Math.min(0.55, K.snow * 0.22);
+    ground.uSkyLow.value.copy(K.horizon);
+    if (this.near) this.near[1].visible = c0 < 0.25; // pas de fleurs dans la neige
+    const air = live?.air, a = air ? THREE.MathUtils.degToRad(air.fromDeg) : 0, w = air ? Math.min(12, air.windKmh / 3.6 * 0.6) : 0.8;
+    this.breeze = 0.5 + w / 6;
+    if (K.rain + K.snow > 0 && !this.precip) { this.precip = new Precip(this.soft); this.scene.add(this.precip.group); }
+    this.precip?.set(K.rain, K.snow, -Math.sin(a) * w, Math.cos(a) * w, K.horizon.clone().lerp(new THREE.Color('#ffffff'), K.time === 'night' ? 0.25 : 0.6));
   }
 
   private frame(dt: number) {
@@ -1307,7 +1299,7 @@ export class World3D {
     this.glide.step(this.d, this.speedMs, dt);
     const vis = this.glide.v;
     const myLane = 1.2;
-    wind.value += dt;
+    wind.value += dt * this.breeze;
     this.updateNear();
     this.adapt();
     (this.life ??= this.addLife()).update(dt, this.lifeView());
@@ -1365,17 +1357,6 @@ export class World3D {
     const rp = this.me.group.position;
     this.sun.position.set(rp.x + this.sunDir.x, rp.y + this.sunDir.y, rp.z + this.sunDir.z);
     this.animateCrowd(performance.now() / 1000);
-    if (this.rain) {
-      // pluie : un bloc de gouttes qui suit la caméra
-      const a = this.rain.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = a.array as Float32Array;
-      for (let i = 0; i < arr.length; i += 6) {
-        arr[i + 1] -= 22 * dt; arr[i + 4] -= 22 * dt;
-        if (arr[i + 1] < -2) { arr[i + 1] += 22; arr[i + 4] += 22; }
-      }
-      a.needsUpdate = true;
-      this.rain.position.copy(this.camera.position);
-    }
     this.sun.target.position.copy(rp);
     // en ville, les maisons font de l'ombre sur la chaussée : la zone d'ombre s'élargit et avance devant le cycliste
     const span = this.town && this.town.urban[Math.min(this.samples.length - 1, Math.round(this.wrap(this.shownD) / STEP))] ? 30 : 14, sc = this.sun.shadow.camera;
@@ -1410,6 +1391,7 @@ export class World3D {
     this.camera.lookAt(lookAbs);
     this.dome.position.copy(camAbs); // sinon le ciel reste au départ et disparaît sur les longs parcours
     this.updateStreaks(rush, vis, dt);
+    this.precip?.update(dt, camAbs, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))), calmMotion.matches ? 0.4 : [0.45, 0.7, 1][this.tier]);
     const tr = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
