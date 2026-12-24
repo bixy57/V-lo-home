@@ -2,6 +2,7 @@ import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, Calibr
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
+import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
 import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider } from './race';
@@ -83,6 +84,15 @@ const tssOf = () => { const np = npOf(); return Math.round(((elapsed * np * (np 
 let difficulty = Number(localStorage.getItem('difficulty') ?? 50);
 let phys = loadPhys();
 let windCfg = loadWind();
+const meteo = new LiveWeather();
+let here: Weather1 | undefined; // météo en direct là où l'on roule, remise à jour chaque seconde
+let hereAir: Weather1 | undefined; // la même, si le vrai vent et la vraie température comptent dans la vitesse
+let skyNow: LiveSky | undefined;
+let skyKey = '';
+const weatherHere = () => { const p = mode === 'route' && route && !route.imaginary ? positionAt(route, routeD) : undefined; return meteo.at(p ? routeD : 0, p?.ele); };
+/** Vent et température utilisés par la physique : ceux du lieu s'ils sont connus, sinon les réglages. */
+const windUsed = () => (hereAir ? liveWind(hereAir, windCfg.headingDeg) : windCfg);
+const airTemp = () => hereAir?.tempC ?? phys.tempC;
 let trainerMode: TrainerMode = loadTrainerMode();
 let climbDelay = loadClimbDelay();
 let powerMeter: PowerMeter | undefined;
@@ -96,8 +106,8 @@ const baseCda = () => phys.cda ?? cdaOf(profile);
 function envNow() {
   const pos = mode === 'route' && route ? positionAt(route, routeD) : undefined;
   const heading = pos ? pos.heading : windCfg.headingDeg;
-  windNow = windAt(windCfg, elapsed + performance.now() / 1000 * (running ? 0 : 1), heading);
-  return { crr: phys.crr ?? crrOf(profile), rho: rhoAt(pos?.ele ?? 200, phys.tempC), wind: windNow.head / 3.6, eta: phys.drivetrain };
+  windNow = windAt(windUsed(), elapsed + performance.now() / 1000 * (running ? 0 : 1), heading);
+  return { crr: phys.crr ?? crrOf(profile), rho: rhoAt(pos?.ele ?? 200, airTemp()), wind: windNow.head / 3.6, eta: phys.drivetrain };
 }
 const scenery = new Scenery($('scene'), $('streetview'), $<HTMLCanvasElement>('overlay'), $('minimap'), $<HTMLCanvasElement>('profile'), $<HTMLCanvasElement>('world3d'));
 scenery.onSvGap = (gap, keyProblem) => {
@@ -1275,12 +1285,14 @@ function simTick() {
       const front = ahead.filter((x) => x.d > b.d + 0.3).sort((x, y) => x.d - y.d)[0];
       const followed = ahead.some((x) => x.d < b.d && x.d > b.d - 8);
       const bd0 = draftFactor(ahead.map((x) => x.d - b.d));
-      const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) };
+      const bp = positionAt(route, b.d);
+      // même vent pour tout le monde, chacun selon le cap de la route là où il est
+      const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(bp.ele, airTemp()), wind: windAt(windUsed(), elapsed, bp.heading).head / 3.6 };
       const isHare = b.id === HARE_ID;
       const watts = isHare ? hare.wkg * profile.weightKg : botWatts(b, {
         massKg: profile.weightKg, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
         wheel: front ? { gapM: front.d - b.d, v: front.v } : null, followed,
-        powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, 0) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
+        powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, env0.wind) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
       });
       const from = b.d;
       // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
@@ -1289,7 +1301,7 @@ function simTick() {
       b.pace = pace;
       const bd = isHare ? 0 : draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
-        b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), crr: phys.crr ?? crrOf(profile), rho: rhoAt(positionAt(route, b.d).ele, phys.tempC) }, 0.25);
+        b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), ...env0 }, 0.25);
         b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
       }
       if (race && !race.done.has(b.id) && b.d >= route.lengthM) race.done.set(b.id, crossTime(from, b.v, route.lengthM, elapsed));
@@ -1389,11 +1401,13 @@ function render() {
   $('m-power').style.color = zone >= 0 ? ZC[zone] : '';
   const g = currentGrade();
   $('hud-grade').textContent = g.toFixed(1).replace('.', ',');
-  if (windCfg.kmh > 0) {
+  $('hud-met').classList.toggle('hidden', !here);
+  if (here) $('hud-met').textContent = `${Math.round(here.tempC)} °C, ${weatherLabel(here)}`;
+  if (windUsed().kmh > 0) {
     if (!running) envNow();
     $('hud-wind').classList.remove('hidden');
     $('hud-wind-arrow').style.transform = `rotate(${Math.round(Math.atan2(windNow.cross, windNow.head) * 180 / Math.PI) + 180}deg)`;
-    $('hud-wind-txt').textContent = `${Math.round(windNow.kmh)} km/h ${windLabel(windNow)}`;
+    $('hud-wind-txt').textContent = `${Math.round(windNow.kmh / (hereAir ? ROAD_WIND : 1))} km/h ${windLabel(windNow)}`;
   } else $('hud-wind').classList.add('hidden');
   const showProfile = mode === 'route' && !!route;
   $('grade-bar').classList.toggle('hidden', showProfile);
@@ -3359,7 +3373,7 @@ $('plan-icu').onclick = async () => {
 {
   const CAMS = [['chase', 'Derrière'], ['side', 'De côté'], ['drone', 'Drone'], ['bars', 'Guidon']] as const;
   const TIMES = [['auto', 'Heure réelle'], ['morning', 'Matin'], ['day', 'Plein jour'], ['evening', 'Coucher de soleil'], ['night', 'Nuit']] as const;
-  const WEATHERS = [['clear', 'Beau temps'], ['cloudy', 'Nuageux'], ['rain', 'Pluie'], ['fog', 'Brouillard']] as const;
+  const WEATHERS = [['live', 'En direct'], ['clear', 'Beau temps'], ['cloudy', 'Nuageux'], ['rain', 'Pluie'], ['snow', 'Neige'], ['fog', 'Brouillard']] as const;
   const GFX = [['auto', 'Automatiques'], ['light', 'Légers'], ['high', 'Au maximum']] as const;
   const after = (l: readonly (readonly [string, string])[], cur: string) => l[(l.findIndex(([m]) => m === cur) + 1) % l.length][0];
   const label = (l: readonly (readonly [string, string])[], cur: string) => l.find(([m]) => m === cur)?.[1] ?? l[0][1];
@@ -3372,7 +3386,7 @@ $('plan-icu').onclick = async () => {
     $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
     $('decor-btn').querySelector('em')!.textContent = scenery.decor ? 'Vraies rues' : 'Paysage inventé';
     $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
-    $('met-btn').querySelector('em')!.textContent = label(WEATHERS, a.weather);
+    $('met-btn').querySelector('em')!.textContent = a.weather !== 'live' ? label(WEATHERS, a.weather) : here ? `En direct : ${weatherLabel(here)}, ${Math.round(here.tempC)} °C` : 'En direct (en attente)';
   };
   $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
   // la clé se saisit et se retrouve dans les réglages : on y va directement
@@ -3393,11 +3407,41 @@ $('plan-icu').onclick = async () => {
   $('ride-menu').addEventListener('click', paint);
   $('decor-btn').onclick = () => { scenery.setDecor(!scenery.decor); paint(); };
   $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
-  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); paint(); };
-  $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); void scenery.applyAmbience(a); paint(); };
+  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); skyTick(); paint(); };
+  $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); skyNow = undefined; void scenery.applyAmbience(a); skyTick(); paint(); };
   paint();
-  // heure réelle : on remet l'ambiance à jour toutes les 10 minutes
-  setInterval(() => { if (scenery.ambience.time === 'auto') void scenery.applyAmbience(); }, 600000);
+  skyTick();
+  every(1000, skyTick);
+}
+
+// ===================== Météo en direct =====================
+scenery.live = () => skyNow;
+let meteoOk = true;
+meteo.onChange = (ok, detail) => {
+  diag(ok ? `Météo en direct · ${detail}` : `✗ Météo en direct : ${detail}`);
+  if (!ok && meteoOk && !here && scenery.ambience.weather === 'live') toast('Météo en direct indisponible : beau temps en attendant, je réessaie.');
+  meteoOk = ok;
+};
+{
+  const box = $<HTMLInputElement>('w-live');
+  box.checked = localStorage.getItem('meteoPhys') !== '0';
+  box.onchange = () => { localStorage.setItem('meteoPhys', box.checked ? '1' : '0'); skyTick(); lastSent = ''; applyResistance(); render(); };
+}
+/** Suit la météo et le soleil du lieu où l'on roule : relevé, physique, ciel. */
+function skyTick() {
+  const a = scenery.ambience;
+  if (currentPage === 'ride' || running) meteo.follow(mode === 'route' ? route : undefined, a.weather === 'live');
+  const w = a.weather === 'live' ? weatherHere() : undefined, cover = meteo.cover();
+  const shown = !!here !== !!w;
+  here = w;
+  hereAir = localStorage.getItem('meteoPhys') !== '0' ? w : undefined;
+  if (shown && !running) render();
+  const to: LiveSky = {};
+  if (a.time === 'auto') to.sun = meteo.sun().map((v) => Math.round(v * 10) / 10) as [number, number];
+  if (w && cover) to.air = { cloud: w.cloud, rain: w.precip * (1 - w.snowShare), snow: w.precip * w.snowShare, visM: w.visM, windKmh: w.windKmh, fromDeg: Math.round(w.fromDeg), cover };
+  skyNow = easeSky(skyNow, to, 0.08);
+  const key = JSON.stringify(skyNow, (_, v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v));
+  if (key !== skyKey) { skyKey = key; void scenery.paintSky(); }
 }
 
 // ===================== Fantôme : ta meilleure sortie sur ce parcours =====================
@@ -3480,7 +3524,7 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
   return { line: 'Test FTP', big: $('ft-rem').textContent ?? '' };
 };
 const tv = new TvLink(() => ({
-  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.ambience, cam: scenery.camMode,
+  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
   ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);
@@ -3545,6 +3589,7 @@ function renderTv() {
       ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
       others: other().filter((o) => Math.abs(o.d - (mode === 'route' ? routeD : distance)) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })),
       cd: race?.state === 'grid' ? raceCd : group.countdown(),
+      sky: skyKey ? JSON.parse(skyKey) as LiveSky : undefined,
     });
   });
 }

@@ -7,6 +7,7 @@ import { Glide } from './glide';
 import { StreetReel, Shot } from './streetview';
 import type { World3D, RiderStage } from './world3d';
 import { RealStream, realOn } from './real';
+import type { LiveSky } from './weather';
 import { loadHome } from './library';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
@@ -124,14 +125,24 @@ export class Scenery {
 
   /** Ambiance : heure ('auto' = heure réelle) et météo, gardées sur le téléphone. */
   get ambience(): { time: string; weather: string } {
-    try { return { time: 'auto', weather: 'clear', ...JSON.parse(localStorage.getItem('ambience') ?? '{}') }; } catch { return { time: 'auto', weather: 'clear' }; }
+    try {
+      const a = JSON.parse(localStorage.getItem('ambience') ?? '{}') as { time?: string; weather?: string; v?: number };
+      // avant la météo en direct, « beau temps » était enregistré sans avoir été choisi
+      return { time: a.time ?? 'auto', weather: (a.v === 2 && a.weather) || 'live' };
+    } catch { return { time: 'auto', weather: 'live' }; }
   }
+  /** vrai temps du moment, fourni par l'appli */
+  live?: () => LiveSky | undefined;
   async applyAmbience(a = this.ambience) {
-    localStorage.setItem('ambience', JSON.stringify(a));
+    localStorage.setItem('ambience', JSON.stringify({ time: a.time, weather: a.weather, v: 2 }));
+    await this.paintSky();
+  }
+  /** Peint le ciel du moment ; appelé aussi en roulant pour suivre la météo et le soleil. */
+  async paintSky() {
     if (!this.world) return;
-    const m = await import('./world3d');
+    const a = this.ambience, m = await import('./world3d');
     const t = (a.time === 'auto' ? m.realTimeOfDay() : a.time) as import('./world3d').TimeOfDay;
-    this.world.setAmbience(t, a.weather as import('./world3d').Weather);
+    this.world?.setAmbience(t, (a.weather === 'live' ? 'clear' : a.weather) as import('./world3d').Weather, this.live?.());
   }
   private markers: import('./world3d').Marker[] = [];
   setMarkers(ms: import('./world3d').Marker[]) {

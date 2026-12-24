@@ -1,5 +1,6 @@
 // Vraies rues en 3D : à partir des données de real.ts, monte bâtiments, voies, trottoirs, feux, commerces et arbres
 // autour du cycliste, par carrés de 200 m construits petit à petit (jamais plus de quelques millisecondes par image).
+import { weatherize } from './sky';
 import * as THREE from 'three';
 import { broadleaf, conifer, shrub } from './flora';
 import { AREA, KZ, kxAt, type PlaceKind, type RealData } from './real';
@@ -321,6 +322,9 @@ export class Town {
 
   constructor(private g: TownGround, small: boolean) {
     this.mats = new Mats(g.floraMat, small);
+    // pluie et neige : posées une fois sur les matières communes, elles valent pour tous les carrés
+    for (const k of ['over', 'asph'] as const) weatherize(this.mats[k], true);
+    for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
     this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;

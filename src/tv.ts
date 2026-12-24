@@ -8,6 +8,7 @@ import { newVersion } from './update';
 import { drawElevation, esc } from './ui';
 import type { World3D, TimeOfDay, Weather } from './world3d';
 import { RealStream } from './real';
+import type { LiveSky } from './weather';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
@@ -29,6 +30,8 @@ let streets: RealStream | undefined;
 let ftp = 200;
 let lastTick = 0;
 let riding = false;
+let sky: LiveSky | undefined;
+let paintSky = () => {};
 
 
 async function applySetup(s: TvSetup) {
@@ -54,7 +57,8 @@ async function applySetup(s: TvSetup) {
     world.setKit(s.kit);
     world.camMode = s.cam as World3D['camMode'];
     world.setMarkers(route ? s.markers : []);
-    world.setAmbience((s.ambience.time === 'auto' ? m.realTimeOfDay() : s.ambience.time) as TimeOfDay, s.ambience.weather as Weather);
+    paintSky = () => world?.setAmbience((s.ambience.time === 'auto' ? m.realTimeOfDay() : s.ambience.time) as TimeOfDay, s.ambience.weather as Weather, sky);
+    paintSky();
     world.start();
   } catch (e) {
     console.warn('3D indisponible sur cette télé', e); // les compteurs restent affichés
@@ -75,6 +79,8 @@ function drawProfile(d: number, others: TvTick['others']) {
 
 function applyTick(k: TvTick) {
   lastTick = Date.now();
+  const now = JSON.stringify(k.sky);
+  if (now !== JSON.stringify(sky)) { sky = k.sky; paintSky(); }
   riding = k.run;
   el('wait').hidden = true; el('hud').hidden = false;
   if (world) {

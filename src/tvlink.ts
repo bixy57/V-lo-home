@@ -4,6 +4,7 @@ import type { Kit } from './avatar';
 import type { Route, RoutePoint } from './route';
 import type { Marker } from './world3d';
 import type { Signal } from './call';
+import type { LiveSky } from './weather';
 
 export interface TvRider { id: string; name: string; d: number; speed?: number; lane?: number; kit?: Kit }
 /** Décor : envoyé au branchement puis à chaque changement. */
@@ -30,6 +31,8 @@ export interface TvTick {
   pos?: string; others: TvRider[];
   /** compte à rebours du départ (s) */
   cd?: number;
+  /** soleil et météo du moment */
+  sky?: LiveSky;
 }
 
 /** Appel du groupe : qui est là, puis la mise en relation de chaque image. */

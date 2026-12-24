@@ -74,6 +74,13 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - Avec le home trainer ou en simulation (boutons moins et plus, ou flèches du clavier, pour l'effort)
 - En sortie libre, séance ou ERG, des compagnons roulent avec toi (nombre réglé dans Parcours › Partenaires virtuels)
 
+## Météo en direct
+- Sur un vrai parcours, le ciel, la pluie, la neige, le brouillard et la hauteur du soleil sont ceux du lieu, au moment où tu roules ; la neige au sol dépend de l'altitude
+- Hors parcours : météo de ton point de départ, sinon du dernier vrai parcours, sinon de Cuvry
+- Le vrai vent et la vraie température comptent dans la vitesse, pour toi et pour les coureurs virtuels (à couper dans Réglages › Vent et météo)
+- Menu « … » > Météo pour choisir un temps à la main
+- Données : [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), gratuit pour un usage non commercial, sans clé ; positions arrondies à environ 1 km
+
 ## Lièvre
 - Sur un parcours, « Suivre un lièvre » place devant toi un coureur en jaune qui tient une allure fixe en W/kg, réglable pendant la sortie
 - Il peut t'attendre quand tu décroches
