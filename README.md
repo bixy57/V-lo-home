@@ -5,7 +5,7 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 ## Fonctions (étape 1)
 - Connexion Bluetooth FTMS au home trainer, ceinture cardio Bluetooth en option
 - Puissance, cadence, vitesse, fréquence cardiaque, durée, distance
-- Mode ERG (puissance imposée) et mode pente (simulation)
+- Sortie libre (aucune puissance visée, la pente de la boucle règle la résistance), mode ERG (puissance imposée) et mode pente (simulation)
 - Séances structurées calculées sur ta FTP
 - Historique des sorties stocké sur le téléphone
 - Simulateur pour tester sans matériel
@@ -59,7 +59,7 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 ## Course
 - « Faire une course », sur l'accueil : circuit, 3, 8 ou 19 coureurs virtuels, trois niveaux par rapport à ta FTP, départ en grille, classement à l'arrivée
 - Avec le home trainer ou en simulation (boutons moins et plus, ou flèches du clavier, pour l'effort)
-- En roue libre, séance ou ERG, des compagnons roulent avec toi (nombre réglé dans Parcours › Partenaires virtuels)
+- En sortie libre, séance ou ERG, des compagnons roulent avec toi (nombre réglé dans Parcours › Partenaires virtuels)
 
 ## Lièvre
 - Sur un parcours, « Suivre un lièvre » place devant toi un coureur en jaune qui tient une allure fixe en W/kg, réglable pendant la sortie

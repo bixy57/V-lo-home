@@ -119,7 +119,7 @@ function eleAt(route: Route, d: number) {
   return a.ele + (b.ele - a.ele) * k;
 }
 
-/** Boucle virtuelle presque plate (~6 km) pour rouler en ERG, en pente simulée ou en séance. */
+/** Boucle virtuelle presque plate (~6 km) pour rouler librement, en ERG, en pente simulée ou en séance. */
 export function virtualLoop(): Route {
   const lat0 = 48.69, lon0 = 6.18, kx = 111320 * Math.cos((lat0 * Math.PI) / 180), kz = 110540;
   const pts: RoutePoint[] = [];
