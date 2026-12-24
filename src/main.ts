@@ -388,6 +388,9 @@ document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) =
     trainer.save(); renderSim();
   };
 });
+/** Plafond de la simulation : au-dessus d'un sprint de très haut niveau. */
+const SIM_MAX_W = 2000;
+const simMaxPct = () => Math.max(150, Math.floor((SIM_MAX_W / ftp) * 20) * 5);
 const simInputs: [string, (s: SimulatedTrainer, v: number) => void][] = [
   ['sim-pct', (s, v) => { s.autoPct = v; }],
   ['sim-power', (s, v) => { s.manualPower = v; }],
@@ -414,6 +417,7 @@ function renderSim() {
   document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) => b.classList.toggle('on', b.dataset.sm === s.simMode));
   $('sim-auto').classList.toggle('hidden', s.simMode !== 'auto');
   $('sim-manual').classList.toggle('hidden', s.simMode !== 'manual');
+  $<HTMLInputElement>('sim-pct').max = String(simMaxPct());
   $<HTMLInputElement>('sim-pct').value = String(s.autoPct);
   $<HTMLInputElement>('sim-power').value = String(s.manualPower);
   $<HTMLInputElement>('sim-cad').value = String(s.manualCadence);
@@ -901,7 +905,7 @@ document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
 
 $('mode-erg').querySelectorAll<HTMLButtonElement>('[data-delta]').forEach((b) => {
   b.onclick = () => {
-    ergTarget = Math.max(50, Math.min(1000, ergTarget + Number(b.dataset.delta)));
+    ergTarget = Math.max(50, Math.min(2000, ergTarget + Number(b.dataset.delta)));
     localStorage.setItem('ergTarget', String(ergTarget));
     applyResistance();
     render();
@@ -2225,14 +2229,30 @@ function renderEffort() {
   $('sim-effort').classList.toggle('hidden', !s);
   if (s) $('se-v').textContent = `${s.simMode === 'auto' ? Math.round((s.autoPct / 100) * ftp) : s.manualPower} W`;
 }
-for (const b of document.querySelectorAll<HTMLButtonElement>('#sim-effort button')) b.onclick = () => {
+function changeEffort(k: number, step = 1) {
   if (!(trainer instanceof SimulatedTrainer)) return;
-  const k = Number(b.dataset.e);
-  if (trainer.simMode === 'auto') trainer.autoPct = Math.max(40, Math.min(150, trainer.autoPct + k * 5));
-  else trainer.manualPower = Math.max(0, Math.min(600, trainer.manualPower + k * 10));
+  if (trainer.simMode === 'auto') trainer.autoPct = Math.max(40, Math.min(simMaxPct(), trainer.autoPct + k * 5 * step));
+  else trainer.manualPower = Math.max(0, Math.min(SIM_MAX_W, trainer.manualPower + k * 10 * step));
   if (!race) trainer.save();
   renderSim(); renderEffort();
-};
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('#sim-effort button')) {
+  const k = Number(b.dataset.e);
+  let timer = 0, held = false;
+  const release = () => { clearTimeout(timer); timer = 0; };
+  // bouton maintenu : l'effort défile, de plus en plus vite, pour atteindre un sprint sans cent appuis
+  b.onpointerdown = (e) => {
+    if (e.button) return;
+    release(); held = false;
+    let n = 0;
+    const repeat = () => { if (!b.offsetParent) return release(); held = true; changeEffort(k, ++n > 12 ? 3 : 1); timer = window.setTimeout(repeat, 100); };
+    timer = window.setTimeout(repeat, 450);
+  };
+  b.onpointerup = release;
+  b.onpointercancel = b.onpointerleave = () => { release(); held = false; };
+  b.oncontextmenu = (e) => e.preventDefault();
+  b.onclick = () => { if (held) held = false; else changeEffort(k); };
+}
 setInterval(renderEffort, 500);
 // le navigateur dessine sans carte graphique : on le dit, c'est la première cause de saccades sur ordinateur
 setInterval(() => {
