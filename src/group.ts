@@ -319,7 +319,7 @@ export function setupGroup(h: GroupHost) {
         const s = Date.parse(e.start_at), open_ = isOpenGroup(e);
         const li = document.createElement('li');
         li.className = 'ev-card';
-        li.innerHTML = `<div class="ev-when">${open_ ? '<b>Ouvert</b>' : `<b>${new Date(s).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</b><i>${new Date(s).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })}</i>`}</div>
+        li.innerHTML = `<div class="ev-when">${open_ ? '<b>Ouvert</b>' : `<b>${new Date(s).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</b><i>${new Date(s).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', ...(s - Date.now() > 6 * 864e5 && { month: 'short' }) })}</i>`}</div>
           <div class="ev-main"><b>${esc(e.title)}</b><span class="hint">${esc(e.route_name)} · par ${esc(e.created_by)}</span><em>${e.kind === 'course' ? 'Course' : 'Sortie'}${open_ ? '' : s > Date.now() ? ` · ${rel(s)}` : ' · en cours'}</em></div>`;
         const b = document.createElement('button');
         b.textContent = codes.includes(e.code) ? 'Ouvrir' : 'Rejoindre';
@@ -348,25 +348,46 @@ export function setupGroup(h: GroupHost) {
   };
 
   // ---- Créer : maintenant ou plus tard ----
-  let nowMode = true, kind: 'sortie' | 'course' | 'seance' = 'sortie', whenId = '30';
+  let nowMode = true, kind: 'sortie' | 'course' | 'seance' = 'sortie';
   const date = inputOf('inv-date'), time = inputOf('inv-time');
+  const MAX_DAYS = 59;
   const at = (days: number, hh: number, mm: number) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(hh, mm, 0, 0); return x; };
   const evening = () => (new Date().getHours() >= 18 ? 1 : 0);
-  function plannedStart(): Date {
-    if (whenId === '30' || whenId === '60') { const d = new Date(Date.now() + Number(whenId) * 60000); d.setSeconds(0, 0); return d; }
-    if (whenId === 'evening') return at(evening(), 18, 30);
-    if (whenId === 'sat') return at(((6 - new Date().getDay() + 7) % 7) || 7, 10, 0);
-    return new Date(`${date.value}T${time.value || '18:30'}`);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const dayOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const hourOf = (d: Date) => `${two(d.getHours())}:${two(d.getMinutes())}`;
+  /** à la minute supérieure, puisque l'heure se saisit sans les secondes */
+  const inMin = (m: number) => new Date(Math.ceil(Date.now() / 60_000 + m) * 60_000);
+  /** Les raccourcis ne font que remplir la date et l'heure : ce qui est affiché est ce qui sera créé. */
+  const shortcuts = (): [string, Date][] => [
+    ['Dans 30 min', inMin(30)], ['Dans 1 h', inMin(60)],
+    [evening() ? 'Demain 18 h 30' : 'Ce soir 18 h 30', at(evening(), 18, 30)],
+    ['Samedi 10 h', at(((6 - new Date().getDay() + 7) % 7) || 7, 10, 0)],
+  ];
+  const plannedStart = () => new Date(`${date.value}T${time.value}`);
+  function startError(): string {
+    const t = plannedStart().getTime();
+    if (Number.isNaN(t)) return 'Choisis la date et l’heure du départ.';
+    if (t <= Date.now()) return 'Cette heure est déjà passée : choisis une heure à venir.';
+    if (t > Date.now() + MAX_DAYS * 864e5) return 'Choisis une date dans les deux mois.';
+    return '';
   }
+  function setPlanned(d: Date) { date.value = dayOf(d); time.value = hourOf(d); renderWhen(); }
   function renderWhen() {
-    const opts: [string, string][] = [['30', 'Dans 30 min'], ['60', 'Dans 1 h'], ['evening', evening() ? 'Demain 18 h 30' : 'Ce soir 18 h 30'], ['sat', 'Samedi 10 h'], ['custom', 'Autre']];
-    $('inv-when').innerHTML = opts.map(([id, l]) => `<button class="chip-f${id === whenId ? ' on' : ''}" data-w="${id}">${l}</button>`).join('');
-    show('inv-custom', whenId === 'custom');
-    const s = plannedStart();
-    $('inv-when-txt').textContent = Number.isNaN(s.getTime()) ? 'Choisis le jour et l’heure.' : `Départ ${when(s.getTime())}`;
+    $('inv-when').innerHTML = shortcuts().map(([l, d], i) => `<button class="chip-f${dayOf(d) === date.value && hourOf(d) === time.value ? ' on' : ''}" data-w="${i}">${l}</button>`).join('');
+    const err = startError(), txt = $('inv-when-txt');
+    txt.classList.toggle('err', !!err);
+    txt.textContent = err || `Départ ${when(plannedStart().getTime())}, ${rel(plannedStart().getTime())}`;
   }
-  $('inv-when').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b) { whenId = b.dataset.w!; renderWhen(); } };
+  $('inv-when').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-w]'); if (b) setPlanned(shortcuts()[Number(b.dataset.w)][1]); };
   date.oninput = time.oninput = renderWhen;
+  function setMode(now: boolean) {
+    nowMode = now;
+    document.querySelectorAll<HTMLElement>('#inv-mode button').forEach((b) => b.classList.toggle('on', (b.dataset.m === 'now') === now));
+    show('inv-when-box', !now);
+    if (!now) renderWhen();
+  }
+  document.querySelectorAll<HTMLElement>('#inv-mode button').forEach((b) => (b.onclick = () => setMode(b.dataset.m === 'now')));
   document.querySelectorAll<HTMLButtonElement>('#inv-kind button').forEach((b) => (b.onclick = () => {
     kind = b.dataset.k as typeof kind;
     document.querySelectorAll('#inv-kind button').forEach((x) => x.classList.toggle('on', x === b));
@@ -384,19 +405,16 @@ export function setupGroup(h: GroupHost) {
   wkSel.onchange = renderWk;
   function openCreate(now: boolean) {
     if (!mp.available) { toast('Le serveur multijoueur n’est pas configuré.'); return; }
-    nowMode = now;
     const r = h.route();
     $('inv-route').innerHTML = (r ? `<option value="__current">${esc(r.name)} (${(r.lengthM / 1000).toFixed(1).replace(".", ",")} km), déjà choisi</option>` : '')
       + LIBRARY.map((x) => `<option value="${x.id}">${esc(x.name)}${x.virtual ? ' (imaginaire)' : ''} · ${knownKm(x) ?? approxKm(x)} km</option>`).join('');
     wkSel.innerHTML = h.workouts().map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
     wkSel.value = h.workout();
     if (!wkSel.value) wkSel.selectedIndex = 0;
-    const t = at(1, 18, 30);
-    date.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-    time.value = '18:30';
-    $('inv-h').textContent = now ? 'Rouler maintenant' : 'Prévoir une sortie';
-    show('inv-when-box', !now);
-    renderWhen();
+    date.min = dayOf(new Date());
+    date.max = dayOf(at(MAX_DAYS, 0, 0));
+    setPlanned(at(evening(), 18, 30));
+    setMode(now);
     show('inv-sheet', true);
     renderWk();
   }
@@ -406,8 +424,7 @@ export function setupGroup(h: GroupHost) {
   $('inv-sheet').addEventListener('click', (e) => { if (e.target === $('inv-sheet')) show('inv-sheet', false); });
   $('inv-go').onclick = async () => {
     const start = nowMode ? null : plannedStart();
-    if (start && !(start.getTime() > Date.now())) { toast('Choisis une heure de départ à venir.'); return; }
-    if (start && start.getTime() > Date.now() + 59 * 864e5) { toast('Choisis une date dans les deux mois.'); return; }
+    if (start && startError()) { renderWhen(); toast(startError()); return; }
     await ensureName();
     const btn = $<HTMLButtonElement>('inv-go');
     btn.disabled = true; btn.textContent = 'Préparation du parcours…';
