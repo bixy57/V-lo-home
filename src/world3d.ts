@@ -265,7 +265,7 @@ export class World3D {
   private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
   private town?: Town;
-  private tour?: { x: number; z: number; y: number; r: number; up: number; aim: number; a0: number; a1: number; t: number; out: number };
+  private tour?: { x: number; z: number; y: number; r: number; up: number; aim: number; a0: number; a1: number; near?: boolean; t: number; out: number };
   private marks?: Landmarks;
   /** maison du cycliste, lue sur son appareil : jamais envoyée ni enregistrée ailleurs */
   private home?: { lat: number; lon: number; look?: HouseLook };
@@ -901,10 +901,17 @@ export class World3D {
   }
 
   /** Survol d'un monument : la caméra tourne autour, puis revient derrière le cycliste. */
-  flyover(l?: { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number }) {
+  flyover(l?: { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number; home?: boolean }) {
     if (!l) { if (this.tour) this.tour.out = Math.max(this.tour.out, 0.001); return; }
     if (!this.samples.length || this.loop) return;
     const kx = 111320 * Math.cos((this.origin.lat * Math.PI) / 180), x = (l.lon - this.origin.lon) * kx, z = -(l.lat - this.origin.lat) * 110540;
+    const own = l.home ? this.town?.homeSpot() : undefined;
+    if (own) { // vue de la rue : on tourne devant la façade
+      const q = this.at(own.d), a = Math.atan2(q.z - own.z, q.x - own.x);
+      this.tour = { ...l, x: own.x, z: own.z, y: this.groundY(own.x, own.z), a0: a + THREE.MathUtils.degToRad(l.a0), a1: a + THREE.MathUtils.degToRad(l.a1), near: true, t: 0, out: 0 };
+      return;
+    }
+    if (l.home) return;
     this.tour = { ...l, x, z, y: this.groundY(x, z), a0: THREE.MathUtils.degToRad(l.a0), a1: THREE.MathUtils.degToRad(l.a1), t: 0, out: 0 };
   }
 
@@ -1448,7 +1455,7 @@ export class World3D {
       if (T.out) T.out += Math.min(dt, 0.1) / 1.6;
       if (T.out >= 1) this.tour = undefined;
       else {
-        const u = Math.min(1, T.t / LAST), a = T.a0 + (T.a1 - T.a0) * (calmMotion.matches ? 0.5 : u * u * (3 - 2 * u)), e = T.out * T.out * (3 - 2 * T.out), wide = this.camera.aspect < 1 ? 1.5 : 1;
+        const u = Math.min(1, T.t / LAST), a = T.a0 + (T.a1 - T.a0) * (calmMotion.matches ? 0.5 : u * u * (3 - 2 * u)), e = T.out * T.out * (3 - 2 * T.out), wide = this.camera.aspect >= 1 ? 1 : T.near ? 1.15 : 1.5;
         const from = new THREE.Vector3(T.x + Math.cos(a) * T.r * wide, T.y + T.up * wide, T.z + Math.sin(a) * T.r * wide);
         from.y = Math.max(from.y, this.groundY(from.x, from.z) + 4);
         camAbs.lerpVectors(from, camAbs, e); lookAbs.lerpVectors(new THREE.Vector3(T.x, T.y + T.aim, T.z), lookAbs, e);

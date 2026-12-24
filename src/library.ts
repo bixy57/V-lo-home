@@ -319,7 +319,8 @@ export async function roadGpx(via: [number, number][]): Promise<string> {
 export interface HomeStart { lat: number; lon: number; label: string }
 const HOME = 'homeStart';
 export const loadHome = (): HomeStart | null => { try { return JSON.parse(localStorage.getItem(HOME) ?? 'null'); } catch { return null; } };
-export const saveHome = (h: HomeStart | null) => (h ? localStorage.setItem(HOME, JSON.stringify(h)) : localStorage.removeItem(HOME));
+export const HOME_LINK = 'homeLink';
+export const saveHome = (h: HomeStart | null) => (localStorage.removeItem(HOME_LINK), h ? localStorage.setItem(HOME, JSON.stringify(h)) : localStorage.removeItem(HOME));
 export const HOME_KMS = [15, 25, 40, 60];
 const DIRS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
 /** Boucle depuis mon point de départ, dans une des 8 directions. */
@@ -329,6 +330,11 @@ export function homeLoop(h: HomeStart, km: number, dir: number): LibraryRoute {
 }
 /** Adresse → position (OpenStreetMap Nominatim), appelé depuis le téléphone. */
 export async function geocode(q: string): Promise<HomeStart> {
+  // en France, l'adresse exacte (numéro compris) vient du service public ; ailleurs ou sinon, OpenStreetMap
+  try {
+    const r = await fetch(`https://data.geopf.fr/geocodage/search?limit=1&q=${encodeURIComponent(q)}`), f = r.ok ? ((await r.json()) as { features: { geometry: { coordinates: [number, number] }; properties: { label: string; score: number } }[] }).features[0] : undefined;
+    if (f && f.properties.score > 0.6) return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], label: f.properties.label };
+  } catch { /* on essaie l'autre */ }
   const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=fr,de,lu,be,ch&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'fr' } });
   if (!res.ok) throw new Error(`recherche impossible (${res.status})`);
   const r = (await res.json()) as { lat: string; lon: string; display_name: string }[];

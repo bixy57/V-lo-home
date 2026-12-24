@@ -19,6 +19,8 @@ export interface Route {
   real?: string;
   /** parcours public d'origine, quand celui-ci part de chez moi : seul lui peut être partagé */
   base?: Route;
+  /** mon point de départ, sur l'appareil seulement */
+  start?: { lat: number; lon: number };
 }
 
 const R = 6371000;

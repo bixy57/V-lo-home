@@ -92,6 +92,7 @@ def extra(P,enc):
   GONE.append(Point(6.10437,49.07868).buffer(.00006)) # petit pylône de façade, sans étage
   put('restos',la,lo,q,n)
   return o
+RECENT=box(6.1475,49.0395,6.1553,49.0444) # quartier récent de Cuvry autour de l'EHPAD, sans date dans la BD TOPO : enduits clairs, fenêtres sans volets
 def gone(q):return any(q.intersection(g).area>.4*q.area for g in GONE)
 
 JAUMONT=['#eedcb0','#e6d0a0','#f2e4c2','#e2cda4','#efe2c6','#ead5a8'];PASTEL=['#f0e2c4','#e8cfa6','#f3ead8','#e6d9c0','#ecc9a4','#dfd6c6','#f1dcb4','#d9c8b0'];NEW=['#f6f5f1','#f0eee8','#f4efe2','#e2dfd8','#ebe4d4','#d9d8d4','#f7f4ec']
@@ -123,6 +124,7 @@ def plus(q,r,e,P):
     elif use=='Résidentiel':k='a' if(flats>5 and not old and(h or 0)>7) else'h'
   style=1 if year>=1978 and k in('h','a','d','s',0) else 0
   if not style and old and k in('h','a','p',0):style=3
+  if RECENT.contains(c) and k in('h','a',0):style=1;k=k or'h'
   if CENTRE.contains(c) and k in('s','i') and(h or 0)>5:k,style='p',3
   if SQUARE.buffer(.00018).intersects(g) and area>45 and name!='Mairie de Pont-à-Mousson':style=2;k='h'
   if name in('Opéra-théâtre','Mairie de Pont-à-Mousson','Palais de Justice'):style=2 if name=='Opéra-théâtre' else 3;k='p'

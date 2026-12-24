@@ -29,7 +29,7 @@ import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, g
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { haltsOf, fromHome, NEAR_HOME, type Halt } from './demo';
-import { LOOK0, loadLook, saveLook, lookFromHash, type HouseLook } from './house';
+import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
@@ -3170,12 +3170,18 @@ renderHome();
 {
   const ids = ['type', 'side', 'tree', 'walls', 'roof', 'porch', 'garage'] as const;
   const field = (k: string) => $<HTMLInputElement>(`hs-${k}`);
-  const sent = lookFromHash(location.hash);
-  if (sent) {
-    saveLook(sent);
+  /** Lien privé ouvert : tout s'enregistre ici, l'adresse de la page est nettoyée, et la démo est prête à partir de chez moi. */
+  const receive = () => {
+    const look = lookFromHash(location.hash), start = startFromHash(location.hash);
+    if (!look && !start) return;
+    if (look) saveLook(look);
+    if (start) { saveHome(start); localStorage.setItem('demoFromHome', '1'); renderHome(); }
     history.replaceState(null, '', location.pathname + location.search);
     setTimeout(() => toast(loadHome() ? 'Ta maison est enregistrée sur cet appareil.' : 'Ta maison est enregistrée. Indique ton adresse dans Parcours › Boucles depuis chez moi.'), 800);
-  }
+    fill();
+    const demo = LIBRARY.find((r) => r.id === 'demo-michael');
+    if (start && demo && !startedAt) setTimeout(() => { showPage('route'); void loadRoute(() => fetchLibraryGpx(demo), demo.name); }, 0); // une fois la page d'accueil en place
+  };
   const fill = () => {
     const l = loadLook(), v = l ?? LOOK0;
     field('on').checked = !!l; $('hs-set').classList.toggle('hidden', !l);
@@ -3188,6 +3194,8 @@ renderHome();
   };
   for (const k of ['on', ...ids]) field(k).onchange = keep;
   fill();
+  receive();
+  addEventListener('hashchange', receive); // appli déjà ouverte
 }
 
 // ===================== Accueil « Aujourd'hui » =====================

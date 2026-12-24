@@ -1,9 +1,9 @@
 // Mode démo : sauter d'un monument à l'autre, et rejoindre un parcours livré depuis son propre départ (sur l'appareil seulement).
 import { haversine, parseGpx, type Route } from './route';
-import { roadGpx, type HomeStart } from './library';
+import { HOME_LINK, roadGpx, type HomeStart } from './library';
 
 /** Survol : centre visé, rayon, hauteur de la caméra et de la visée (m), angles de départ et d'arrivée (degrés, 0 = est, 90 = sud). */
-export interface Look { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number }
+export interface Look { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number; home?: boolean }
 interface Stop { name: string; lat: number; lon: number; look?: Look }
 export interface Halt extends Stop { d: number }
 
@@ -28,6 +28,8 @@ const STOPS: Record<string, Stop[]> = {
 export function haltsOf(route: Route | null | undefined): Halt[] {
   const out: Halt[] = [];
   let from = 0;
+  // ma maison d'abord : la caméra se place dans la rue, les angles partent de la direction de la rue
+  if (route?.start) out.push({ name: 'Chez moi', ...route.start, d: 0, look: { ...route.start, r: 25, up: 8, aim: 2.6, a0: -50, a1: 8, home: true } });
   for (const s of STOPS[route?.real ?? ''] ?? []) {
     let best = Infinity, d = -1;
     for (const p of route!.points) { if (p.d < from) continue; const e = haversine(p, s); if (e < best - 0.5) { best = e; d = p.d; } else if (best < 25 && p.d > d + 400) break; }
@@ -36,17 +38,37 @@ export function haltsOf(route: Route | null | undefined): Halt[] {
   return out;
 }
 
+type P = { lat: number; lon: number; ele: number };
+/** Trajet de secours par la route si BRouter ne répond pas : itinéraire OSRM, altitudes de l'IGN. */
+async function backup(a: { lat: number; lon: number }, b: { lat: number; lon: number }): Promise<P[]> {
+  const r = await fetch(`https://routing.openstreetmap.de/routed-car/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`, { signal: AbortSignal.timeout(9000) });
+  const line = ((await r.json()) as { routes: { geometry: { coordinates: [number, number][] } }[] }).routes[0].geometry.coordinates;
+  const few = line.length > 150 ? line.filter((_, i) => i % Math.ceil(line.length / 150) === 0 || i === line.length - 1) : line;
+  let ele: number[] = [];
+  try { ele = ((await (await fetch(`https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${few.map((q) => q[0]).join('|')}&lat=${few.map((q) => q[1]).join('|')}&resource=ign_rge_alti_wld&delimiter=|&zonly=true`, { signal: AbortSignal.timeout(9000) })).json()) as { elevations: number[] }).elevations; } catch { /* tant pis : à plat */ }
+  return few.map(([lon, lat], i) => ({ lat, lon, ele: ele[i] > -100 ? ele[i] : 0 }));
+}
+/** Trajet de chez moi au départ du parcours, gardé sur l'appareil pour les fois suivantes. */
+async function homeLink(a: { lat: number; lon: number }, b: { lat: number; lon: number }): Promise<P[]> {
+  const key = [a.lat, a.lon, b.lat, b.lon].join();
+  try { const c = JSON.parse(localStorage.getItem(HOME_LINK) ?? 'null') as { key: string; pts: P[] } | null; if (c?.key === key) return c.pts; } catch { /* à refaire */ }
+  const slow = new Promise<never>((_, no) => setTimeout(() => no(new Error('trop long')), 9000));
+  const pts = await Promise.race([roadGpx([[a.lat, a.lon], [b.lat, b.lon]]), slow]).then((x) => parseGpx(x).points.map(({ lat, lon, ele }) => ({ lat, lon, ele }))).catch(() => backup(a, b));
+  try { localStorage.setItem(HOME_LINK, JSON.stringify({ key, pts })); } catch { /* cache plein */ }
+  return pts;
+}
+
 export const NEAR_HOME = 6000;
 /** Prolonge un parcours livré depuis mon départ. Le trajet est calculé et gardé sur l'appareil ; `base` reste le parcours public. */
 export async function fromHome(base: Route, h: HomeStart): Promise<Route> {
   const s = base.points[0], gap = haversine(h, s);
   if (gap > NEAR_HOME) throw new Error('ton départ est trop loin de ce parcours');
   if (gap < 40) return base;
-  const link = parseGpx(await roadGpx([[h.lat, h.lon], [s.lat, s.lon]]));
-  const last = link.points[link.points.length - 1], up = s.ele - last.ele, points = link.points.filter((p) => haversine(p, s) > 6).map((p) => ({ ...p, ele: p.ele + up }));
+  const link = await homeLink(h, s), up = s.ele - link[link.length - 1].ele, points: Route['points'] = [];
+  for (const p of link) { const q = points[points.length - 1]; if (haversine(p, s) > 6) points.push({ ...p, ele: p.ele + up, d: q ? q.d + haversine(q, p) : 0 }); }
   if (!points.length) return base;
   const join = points[points.length - 1].d + haversine(points[points.length - 1], s);
   for (const p of base.points) points.push({ ...p, d: p.d + join });
   let climb = 0; for (let i = 1; i < points.length; i++) climb += Math.max(0, points[i].ele - points[i - 1].ele);
-  return { ...base, points, lengthM: points[points.length - 1].d, climbM: Math.round(climb), base };
+  return { ...base, points, lengthM: points[points.length - 1].d, climbM: Math.round(climb), base, start: { lat: h.lat, lon: h.lon } };
 }

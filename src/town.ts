@@ -442,7 +442,7 @@ export class Town {
       const ao = Math.abs(r.o), par = Math.abs(((bx - ax) * r.dirX + (bz - az) * r.dirZ) / len);
       if (name && k <= 2 && ao < 4 && par > 0.8) this.own[r.i] = name;
       // au-delà du départ ou de l'arrivée, la rue continue : elle n'est plus recouverte par la route du parcours
-      const tip = r.i < 2 ? 0 : r.i > this.g.n - 3 ? this.g.n - 1 : -1, end = tip < 0 ? undefined : this.g.sample(tip), past = end && ((mx - end.x) * end.dirX + (mz - end.z) * end.dirZ) * (tip ? 1 : -1) > -1;
+      const tip = r.i < 2 ? 0 : r.i > this.g.n - 3 ? this.g.n - 1 : -1, end = tip < 0 ? undefined : this.g.sample(tip), past = end && ((mx - end.x) * end.dirX + (mz - end.z) * end.dirZ) * (tip ? 1 : -1) > -4;
       if (!past) if ((ao < 7 && par > 0.8 && k !== 5) || (ao < 2.4 && k !== 5) || (k === 4 && ao < 9)) continue; // la route du parcours, ou son propre trottoir
       if (name && k <= 2 && ao < 8 && par < 0.8) this.corner(r, name, w);
       if (ao < 8 && k !== 4) for (const e of [[ax, az], [bx, bz], [mx, mz]]) {
@@ -478,6 +478,8 @@ export class Town {
       last = name; since = i;
     }
   }
+  /** Ma maison (centre du bâtiment) et l'endroit de la route devant elle. */
+  homeSpot() { const h = this.home; return h?.b && { x: h.b.cx, z: h.b.cz, d: h.b.n.d }; }
   private findHome() {
     const h = this.g.home;
     if (!h) return;
@@ -713,7 +715,7 @@ export class Town {
       for (const right of [false, true]) if (this.walk(i, right) > 0 && rnd(i * 3 + (right ? 1 : 0)) < 0.13 && !this.gaps[right ? 1 : 0][Math.floor(a.d / 2)]) { const p = e(a, (right ? 1 : -1) * (HALF + 0.4), CURB); prop.color('#39424a').pole(p[0], p[1], p[2], 0.06, 0.85); prop.color('#e9e9e6').pole(p[0], p[1] + 0.72, p[2], 0.064, 0.09); }
       this.townSign(i, e, prop, labels);
       const own = this.starts.get(i);
-      if (own) this.street(labels, prop, a.d + (i > 1 && !this.urban[i - 2] ? 16 : 1), 1, own); // un peu après le panneau du village
+      if (own) this.street(labels, prop, a.d + (this.home && Math.abs(a.d - this.home.d) < 20 ? 34 : i > 1 && !this.urban[i - 2] ? 16 : 1), 1, own); // un peu après le panneau du village
       for (const q of this.corners.get(i) ?? []) if (q.name !== this.own[i] && q.name !== own) this.street(labels, prop, q.d, q.sg, q.name);
       if (i % 12 === 0) yield;
     }
@@ -724,7 +726,7 @@ export class Town {
     for (const b of c.b) {
       this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace);
       // voiture devant la maison
-      if (b.area > 60 && b.area < 400 && (b.st ?? 0) < 2 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
+      if (!(b.home && g.home?.look) && b.area > 60 && b.area < 400 && (b.st ?? 0) < 2 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
         const sg = Math.sign(b.n.o) || 1, p = g.at(b.n.d + (rnd(b.seed + 41) - 0.5) * 9), o = sg * (b.min - 3.2), x = p.x - p.dirZ * o, z = p.z + p.dirX * o;
         if (Math.abs(o) > 8 && !this.blocked(x, z) && !this.blocked(x + 2, z) && !this.blocked(x, z + 2) && !this.blocked(x - 2, z) && !this.blocked(x, z - 2)) cars.push({ x, z, a: Math.atan2(p.dirX, p.dirZ) + 1.57 + (rnd(b.seed) - 0.5) * 0.2, o: Math.abs(o) });
       } if (++k % 6 === 0) yield; }

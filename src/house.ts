@@ -26,6 +26,12 @@ export function lookFromHash(hash: string): HouseLook | undefined {
   return clean({ type: type as HouseLook['type'], walls: `#${walls}`, roof: `#${roof}`, porch: `#${porch}`, garage: `#${garage}`, side: side as HouseLook['side'], tree: tree as HouseLook['tree'] });
 }
 
+/** Départ joint au même lien privé : #…&depart=latitude,longitude */
+export function startFromHash(hash: string) {
+  const m = /[#&]depart=(-?\d+\.\d+),(-?\d+\.\d+)/.exec(hash);
+  return m && Math.abs(+m[1]) < 90 && Math.abs(+m[2]) < 180 ? { lat: +m[1], lon: +m[2], label: 'Chez moi' } : undefined;
+}
+
 export function ownHouse(b: Bld, L: HouseLook, lo: number, _walls: Buf, roof: Buf, prop: Buf, trees: { k: number; x: number; z: number; s: number; o: number }[], bushes: { x: number; z: number; s: number; y?: number }[], g: TownGround) {
   const R = rect(b.pts), m = g.at(b.n.d);
   // façade : le côté du rectangle tourné vers la route
