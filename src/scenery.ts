@@ -6,6 +6,7 @@ import { RiderOverlay, Kit } from './avatar';
 import { Glide } from './glide';
 import { StreetReel, Shot } from './streetview';
 import type { World3D, RiderStage } from './world3d';
+import { RealStream, realOn } from './real';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
 
@@ -79,6 +80,7 @@ export class Scenery {
 
   private world?: World3D;
   private worldRoute?: Route;
+  private stream?: RealStream;
   private stage?: RiderStage;
   private stageEl: HTMLCanvasElement;
   private rushEl: HTMLElement;
@@ -98,6 +100,26 @@ export class Scenery {
     this.stageEl = document.getElementById('stage3d') as HTMLCanvasElement;
     setTimeout(() => this.applyView(), 0);
   }
+
+  private building = false;
+  /** données déjà attendues une fois */
+  private waited?: RealStream;
+  /** Vraies rues du parcours : demandées dès qu'il est choisi, ajoutées au monde à mesure qu'elles arrivent. */
+  private loadReal() {
+    this.stream?.cancel(); this.stream = undefined;
+    const route = this.route;
+    if (!route || route.imaginary || !realOn()) { this.credit(); return; }
+    const s = (this.stream = new RealStream(route));
+    s.onChunk = (c) => { if (this.world && this.worldRoute === route) this.world.addReal(c); this.credit(); };
+    this.credit();
+  }
+  private credit() { document.getElementById('credit3d')?.classList.toggle('hidden', !(this.stream?.chunks.length && this.effectiveView === '3d')); }
+  /** Vraies rues ou paysage inventé : le monde est refait avec le nouveau réglage. */
+  setDecor(real: boolean) {
+    localStorage.setItem('decor', real ? 'reel' : 'invente');
+    this.loadReal(); this.worldRoute = undefined; void this.applyView();
+  }
+  get decor() { return realOn(); }
 
   /** Ambiance : heure ('auto' = heure réelle) et météo, gardées sur le téléphone. */
   get ambience(): { time: string; weather: string } {
@@ -181,7 +203,7 @@ export class Scenery {
   get currentMarkers() { return this.markers; }
   others3d = () => this.riders3d;
 
-  private async applyView() {
+  private async applyView(): Promise<void> {
     if (!this.visible || this.suspended) { this.svRun(false); this.world?.stop(); this.stage?.stop(); this.overlay.enabled = false; return; }
     const v = this.effectiveView;
     this.applied = v;
@@ -202,6 +224,7 @@ export class Scenery {
       this.stage.start();
     }
     this.svRun(sv);
+    this.credit();
     if (this.svWanted) {
       if (!this.svService) void this.svInit();
       else if (this.svGap) void this.svUpdate(this.myD, true); // sans effet si une recherche est en cours
@@ -218,7 +241,16 @@ export class Scenery {
           this.world.setQuality(this.quality);
         }
       }
-      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute); this.worldRoute = target; void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
+      const s = target === this.route ? this.stream : undefined;
+      if (this.worldRoute !== target && s && this.waited !== s && !this.building) { // vraies rues : un court instant pour les recevoir, sinon le décor habituel en attendant
+        this.building = true;
+        await Promise.race([s.ready, new Promise((r) => setTimeout(r, 4000))]);
+        this.building = false;
+        this.waited = s;
+        return this.applyView();
+      }
+      if (this.building) return;
+      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? this.mates : this.otherDs;
       this.world.race = this.race;
@@ -244,6 +276,7 @@ export class Scenery {
 
   async setRoute(route: Route, googleKey: string) {
     this.route = route;
+    this.loadReal();
     this.lastPanoD = -1e9;
     const start = positionAt(route, 0);
 
@@ -270,6 +303,7 @@ export class Scenery {
   update(d: number) {
     if (!this.route) return;
     this.myD = d;
+    if (this.stream) this.stream.d = d;
     if (this.world) this.world.d = d;
     const p = positionAt(this.route, d);
     this.marker?.setLatLng([p.lat, p.lon]);

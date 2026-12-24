@@ -9,6 +9,8 @@ import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
 import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
+import { Town, type Near } from './town';
+import { AREA, type Dem, type RealData } from './real';
 
 interface Sample { x: number; y: number; z: number; d: number; dirX: number; dirZ: number }
 
@@ -25,7 +27,7 @@ function rand(seed: number) {
   const x = Math.sin(seed * 12.9898) * 43758.5453;
   return x - Math.floor(x);
 }
-/** Hauteur du terrain par rapport à la route, à une distance latérale o. */
+/** Paysage inventé : hauteur du terrain par rapport à la route, à une distance latérale o. */
 function terrainH(d: number, o: number) {
   const ao = Math.abs(o);
   if (ao < ROAD_W / 2 + 0.9) return -0.06;
@@ -265,6 +267,13 @@ export class World3D {
   private tiles: { m: THREE.InstancedMesh; x: number; z: number; far: number }[] = [];
   private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
+  private town?: Town;
+  private origin = { lat: 0, lon: 0, y0: 0 };
+  private posts?: THREE.InstancedMesh;
+  /** sol tel qu'il est dessiné : écarts latéraux des profils, hauteurs par rapport à la route, surface à recolorer */
+  private relief!: { off: number[]; eo: Float32Array; h: Float32Array; pos: THREE.BufferAttribute; col: THREE.BufferAttribute };
+  /** point de route le plus proche, sur une grille */
+  private field!: { x0: number; z0: number; w: number; h: number; s: number; idx: Int32Array };
   private nearKey = NaN;
   d = 0;
   cadence = 0;
@@ -307,11 +316,12 @@ export class World3D {
   }
 
   /** loop : parcours virtuel bouclé (la distance repart à zéro). */
-  build(route: Route, loop = false) {
+  build(route: Route, loop = false, real?: { dem?: Dem; chunks: RealData[] }) {
     this.loop = loop;
     this.length = route.lengthM;
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
+    this.town?.dispose(); this.town = undefined;
     this.others.forEach((o) => { this.scene.remove(o.group); o.dispose(); });
     this.others.clear();
     this.life?.reset();
@@ -338,6 +348,7 @@ export class World3D {
       return s / 7;
     });
     if (loop) ys[n] = ys[0];
+    this.twin = this.levelTwins(raw, ys);
     this.samples = raw.map((p, i) => {
       const a = raw[wi(i - 3)], b = raw[wi(i + 3)];
       const dx = b.x - a.x, dz = b.z - a.z, n = Math.hypot(dx, dz) || 1;
@@ -345,23 +356,24 @@ export class World3D {
     });
     const S = this.samples;
 
+    this.indexRoute();
+
     // ---- Terrain (profils en travers) ----
+    const dem = real?.dem;
     const offsets = [-420, -260, -150, -90, -50, -28, -16, -9, -5.5, -ROAD_W / 2 - 0.9, -ROAD_W / 2 - 0.1, ROAD_W / 2 + 0.1, ROAD_W / 2 + 0.9, 5.5, 9, 16, 28, 50, 90, 150, 260, 420];
+    if (dem) { offsets.unshift(-1150, -720); offsets.push(720, 1150); } // vrai relief : la vallée se voit de plus loin
     const cols = offsets.length;
-    /** Hauteur du sol tel qu'il est dessiné (entre deux profils) : rien ne flotte ni ne s'enterre. */
-    const groundH = (d: number, o: number) => {
-      const j = Math.max(1, offsets.findIndex((x) => x >= o)), a = offsets[j - 1], b = offsets[j];
-      const t = Math.min(1, (o - a) / (b - a));
-      return terrainH(d, a) * (1 - t) + terrainH(d, b) * t;
-    };
+    const heights = this.shapeGround(offsets, dem && ((x: number, z: number) => dem.at(lat0 - z / kz, lon0 + x / kx)));
+    const groundH = (d: number, o: number) => this.hAt(d, o);
     const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
     const grassA = new THREE.Color('#ffffff'), grassB = new THREE.Color('#c9d8b4'), gravel = new THREE.Color('#b7ad98');
     const wheat = new THREE.Color('#f6dc86'), plough = new THREE.Color('#c9a27a'), meadow = new THREE.Color('#e6f2c8');
     S.forEach((s, i) => {
       const nx = -s.dirZ, nz = s.dirX; // normale à gauche
-      offsets.forEach((o) => {
+      offsets.forEach((_, j) => {
+        const o = this.relief.eo[i * cols + j];
         const x = s.x + nx * o, z = s.z + nz * o;
-        pos.push(x, s.y + terrainH(s.d, o), z);
+        pos.push(x, s.y + heights[i * cols + j], z);
         uv.push(x / 7, z / 7);
         const ao = Math.abs(o);
         const parcel = Math.floor(s.d / 160 + (o > 0 ? 0.5 : 0)) * 7 + (ao > 40 ? 3 : 0);
@@ -387,6 +399,7 @@ export class World3D {
     for (let i = 0; i < gn.count; i++) if (gn.getY(i) < 0) gn.setXYZ(i, -gn.getX(i), -gn.getY(i), -gn.getZ(i));
     // découpé en tronçons d'environ 500 m : ceux qui sont hors champ ne coûtent rien
     const groundMat = breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide }));
+    this.relief.pos = geo.getAttribute('position') as THREE.BufferAttribute; this.relief.col = geo.getAttribute('color') as THREE.BufferAttribute;
     const LEN = 60, perRow = (cols - 1) * 6;
     for (let from = 0; from < S.length - 1; from += LEN) {
       const to = Math.min(S.length - 1, from + LEN), part = new THREE.BufferGeometry();
@@ -454,6 +467,7 @@ export class World3D {
     }
     post.count = np;
     this.worldGroup.add(post);
+    this.posts = post;
 
     // ---- Bornes kilométriques : chapeau jaune des départementales, avec le vrai kilomètre ----
     const kms = Math.min(120, Math.floor((route.lengthM - 1) / 1000));
@@ -656,11 +670,200 @@ export class World3D {
     this.nearKey = NaN;
     this.buildCrowd();
     this.setMarkers(this.markers);
+    this.origin = { lat: lat0, lon: lon0, y0 };
+    for (const c of real?.chunks ?? []) this.addReal(c);
     if (this.soft) this.simplify();
 
     if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
+  }
+
+  /** pour chaque point de route : point d'un passage précédent au même endroit, ou -1 */
+  private twin = new Int32Array(0);
+  /** Route empruntée deux fois (aller-retour) : même hauteur aux deux passages, sinon l'un recouvre l'autre. */
+  private levelTwins(p: { x: number; z: number }[], ys: number[]) {
+    const n = p.length, twin = new Int32Array(n).fill(-1), used = new Uint8Array(n), C = 16, grid = new Map<number, number[]>();
+    const key = (a: number, b: number) => (a + 65536) * 262144 + b + 65536;
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(p[i].x / C), b = Math.floor(p[i].z / C);
+      let bd = 15 * 15;
+      for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (const j of grid.get(key(a + u, b + v)) ?? []) { const d = (p[j].x - p[i].x) ** 2 + (p[j].z - p[i].z) ** 2; if (j < i - 30 && d < bd) { bd = d; twin[i] = j; } }
+      if (twin[i] >= 0) used[twin[i]] = 1; else { const k = key(a, b); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); }
+    }
+    const delta = new Float32Array(n);
+    for (let i = 0; i < n; i++) if (twin[i] >= 0) {
+      // hauteur au droit du point, entre deux points du premier passage
+      const j = twin[i], u = Math.max(0, j - 1), v = Math.min(n - 1, j + 1), a = p[u], b = p[v], l = (b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1;
+      const t = Math.max(0, Math.min(1, ((p[i].x - a.x) * (b.x - a.x) + (p[i].z - a.z) * (b.z - a.z)) / l)), f = u + t * (v - u), k = Math.min(n - 2, Math.floor(f));
+      delta[i] = ys[k] + (ys[k + 1] - ys[k]) * (f - k) - ys[i];
+    }
+    // raccord progressif, sans marche à l'entrée du tronçon commun
+    const fade = (i: number, from: number) => { if (from >= 0 && from < n && twin[i] < 0 && !used[i] && Math.abs(delta[from] * 0.93) > Math.abs(delta[i])) delta[i] = delta[from] * 0.93; };
+    for (let i = 0; i < n; i++) fade(i, i - 1);
+    for (let i = n - 1; i >= 0; i--) fade(i, i + 1);
+    for (let i = 0; i < n; i++) ys[i] += delta[i];
+    // à plus de 7 m, c'est une autre chaussée : même hauteur, mais son propre trottoir
+    for (let i = 0; i < n; i++) if (twin[i] >= 0 && Math.hypot(p[twin[i]].x - p[i].x, p[twin[i]].z - p[i].z) > 7) twin[i] = -1;
+    // simple croisement : pas un tronçon commun
+    for (let i = 0; i < n;) { let j = i; while (j < n && twin[j] >= 0) j++; if (j > i && j - i < 5) twin.fill(-1, i, j); i = Math.max(j, i + 1); }
+    return twin;
+  }
+
+  /** Grille grossière qui donne, partout, le point de route le plus proche (propagation de proche en proche). */
+  private indexRoute() {
+    const S = this.samples, M = 1500;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (const p of S) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+    x0 -= M; z0 -= M;
+    const s = Math.max(30, Math.sqrt(((x1 + M - x0) * (z1 + M - z0)) / 1.2e6)), w = Math.ceil((x1 + M - x0) / s), h = Math.ceil((z1 + M - z0) / s);
+    const idx = new Int32Array(w * h).fill(-1), dist = new Float32Array(w * h).fill(1e12);
+    const tryIt = (c: number, cx: number, cz: number, i: number) => { if (i < 0) return; const d = (S[i].x - cx) ** 2 + (S[i].z - cz) ** 2; if (d < dist[c]) { dist[c] = d; idx[c] = i; } };
+    S.forEach((p, i) => { const a = Math.floor((p.x - x0) / s), b = Math.floor((p.z - z0) / s); tryIt(b * w + a, x0 + (a + 0.5) * s, z0 + (b + 0.5) * s, i); });
+    for (let pass = 0; pass < 4; pass++) {
+      const f = pass % 2 ? -1 : 1;
+      for (let q = 0; q < h; q++) for (let r = 0; r < w; r++) {
+        const b = f > 0 ? q : h - 1 - q, a = f > 0 ? r : w - 1 - r, c = b * w + a, cx = x0 + (a + 0.5) * s, cz = z0 + (b + 0.5) * s;
+        for (const [da, db] of [[-f, 0], [0, -f], [-f, -f], [f, -f]]) if (a + da >= 0 && a + da < w && b + db >= 0 && b + db < h) tryIt(c, cx, cz, idx[(b + db) * w + a + da]);
+      }
+    }
+    this.field = { x0, z0, w, h, s, idx };
+  }
+  /** Point de route le plus proche d'un endroit du monde, avec l'écart latéral (droite positive). */
+  private nearest(x: number, z: number): Near | undefined {
+    const f = this.field, S = this.samples, a = Math.floor((x - f.x0) / f.s), b = Math.floor((z - f.z0) / f.s);
+    if (a < 0 || b < 0 || a >= f.w || b >= f.h) return undefined;
+    const d2 = (i: number) => (S[i].x - x) ** 2 + (S[i].z - z) ** 2;
+    let best = -1, bd = 1e18, last = -1;
+    for (let p = -1; p <= 1; p++) for (let q = -1; q <= 1; q++) {
+      if (a + p < 0 || a + p >= f.w || b + q < 0 || b + q >= f.h) continue;
+      let i = f.idx[(b + q) * f.w + a + p];
+      if (i < 0 || i === last) continue;
+      last = i;
+      let d = d2(i);
+      for (const dir of [1, -1]) for (let k = i + dir, miss = 0; k >= 0 && k < S.length && miss < 4; k += dir) { const e = d2(k); if (e < d) { d = e; i = k; miss = 0; } else miss++; }
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return undefined;
+    // projeté sur le tronçon voisin le plus proche
+    let r: Near | undefined, rd = 1e18;
+    for (const i of [best - 1, best]) {
+      if (i < 0 || i + 1 >= S.length) continue;
+      const p = S[i], q = S[i + 1], dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / l2)), l = Math.sqrt(l2);
+      const ex = x - p.x - dx * t, ez = z - p.z - dz * t, e = ex * ex + ez * ez;
+      if (e < rd) { rd = e; r = { i: t > 0.5 ? i + 1 : i, d: p.d + (q.d - p.d) * t, o: Math.sqrt(e) * (-ex * dz + ez * dx >= 0 ? 1 : -1), dirX: dx / l, dirZ: dz / l }; }
+    }
+    return r;
+  }
+  /** Hauteur du sol dessiné par rapport à la route (entre deux profils) : rien ne flotte ni ne s'enterre. */
+  private hAt(d: number, o: number) {
+    const { off, eo, h } = this.relief, n = off.length, S = this.samples;
+    d = this.wrap(d);
+    const i = Math.max(0, Math.min(S.length - 2, Math.floor(d / STEP))), u = Math.max(0, Math.min(1, (d - S[i].d) / ((S[i + 1].d - S[i].d) || 1)));
+    const at = (k: number) => {
+      const r = k * n; let j = 1;
+      while (j < n - 1 && eo[r + j] < o) j++;
+      const a = eo[r + j - 1], b = eo[r + j], t = b > a ? Math.max(0, Math.min(1, (o - a) / (b - a))) : 1;
+      return h[r + j - 1] * (1 - t) + h[r + j] * t;
+    };
+    return at(i) * (1 - u) + at(i + 1) * u;
+  }
+  private groundY(x: number, z: number, n = this.nearest(x, z)) { return n ? this.at(n.d).y + this.hAt(n.d, n.o) : 0; }
+
+  /** Hauteurs du terrain : relief réel si on l'a, collines inventées sinon. */
+  private shapeGround(off: number[], alt?: (x: number, z: number) => number) {
+    const S = this.samples, n = off.length, h = new Float32Array(S.length * n), eo = new Float32Array(S.length * n);
+    S.forEach((_, i) => eo.set(off, i * n));
+    this.relief = { off, eo, h } as World3D['relief'];
+    if (!alt) { S.forEach((s, i) => off.forEach((o, j) => { h[i * n + j] = terrainH(s.d, o); })); return h; }
+    // la trace et le relief n'ont pas la même altitude : on ne garde que les différences avec la route
+    const raw = S.map((s) => alt(s.x, s.z)), road = raw.map((_, i) => { let t = 0, k = 0; for (let q = -5; q <= 5; q++) { const v = raw[i + q]; if (v === v && v !== undefined) { t += v; k++; } } return k ? t / k : NaN; });
+    const shape = (i: number, o: number, x: number, z: number) => {
+      const ao = Math.abs(o);
+      if (ao < ROAD_W / 2 + 0.95) return -0.06;
+      const e = alt(x, z) - road[i];
+      if (e !== e) return terrainH(S[i].d, o);
+      const b = Math.min(1, (ao - 4) / 40), lim = (ao - 3) * 0.75; // talus : jamais plus raides que nature au bord de la route
+      return -0.12 + Math.max(-lim, Math.min(lim, e * b * b * (3 - 2 * b))) + Math.sin(S[i].d * 0.21 + o) * 0.05;
+    };
+    // chaque tronçon s'arrête à mi-chemin du tronçon voisin (lacet, virage, retour) : le terrain ne recouvre jamais une autre route
+    const mine = (i: number, o: number) => { const s = S[i], q = this.nearest(s.x - s.dirZ * o, s.z + s.dirX * o); return !q || Math.abs(q.o) > Math.abs(o) - 1.5; };
+    const mid = off.findIndex((o) => o > 0);
+    S.forEach((s, i) => {
+      for (const side of [1, -1]) {
+        let limit = Infinity, prev = ROAD_W / 2 + 0.9;
+        for (let j = side > 0 ? mid : mid - 1; j >= 0 && j < n; j += side) {
+          const ao = Math.abs(off[j]);
+          if (limit === Infinity && ao > 5 && !mine(i, off[j])) {
+            let a = prev, b = ao;
+            for (let k = 0; k < 7; k++) { const m = (a + b) / 2; if (mine(i, side * m)) a = m; else b = m; }
+            limit = a + Math.min(2.5, a * 0.15);
+          }
+          prev = ao;
+          eo[i * n + j] = side * Math.min(ao, limit);
+        }
+        // au bord commun, les deux tronçons visent la même hauteur moyenne : ils se rejoignent en talus
+        let edge = NaN;
+        if (limit < Infinity) {
+          const at = (o: number) => [s.x - s.dirZ * o, s.z + s.dirX * o] as const, [x, z] = at(side * limit), q = this.nearest(...at(side * (limit + 2)));
+          const own = shape(i, side * limit, x, z);
+          edge = q ? (own + S[q.i].y - s.y + shape(q.i, q.o, x, z)) / 2 : own;
+        }
+        let past = 0;
+        for (let j = side > 0 ? mid : mid - 1; j >= 0 && j < n; j += side) {
+          const o = eo[i * n + j], ao = Math.abs(o);
+          let v = shape(i, o, s.x - s.dirZ * o, s.z + s.dirX * o);
+          if (edge === edge && ao > 5) { const t = Math.min(1, (ao - 4.5) / Math.max(1, limit - 4.5)); v += (edge - shape(i, side * limit, s.x - s.dirZ * side * limit, s.z + s.dirX * side * limit)) * t * t * (3 - 2 * t); }
+          if (Math.abs(off[j]) > limit && past++) v -= 5; // jupe : aucun jour entre les deux terrains
+          h[i * n + j] = v;
+        }
+      }
+    });
+    return h;
+  }
+
+  /** Vraies rues d'une partie du parcours : elles remplacent le décor inventé. */
+  addReal(data: RealData) {
+    const town = (this.town ??= this.newTown());
+    town.add(data);
+    const S = this.samples, { off, eo, h, pos, col } = this.relief, n = off.length, c = new THREE.Color();
+    const tone: Record<number, string> = {
+      [AREA.built]: '#dfe6cf', [AREA.industry]: '#cfcabd', [AREA.forest]: '#8f8f62', [AREA.meadow]: '#ecf5cf', [AREA.vineyard]: '#d9c9a0', [AREA.orchard]: '#e4efc8',
+      [AREA.water]: '#8d9a8a', [AREA.grass]: '#ffffff', [AREA.paved]: '#c4c1b8', [AREA.cemetery]: '#d9d5ca', [AREA.scrub]: '#cdd1a2',
+    };
+    const from = Math.max(0, Math.floor((data.from ?? 0) / STEP)), to = Math.min(S.length - 1, data.to === undefined ? S.length - 1 : Math.ceil(data.to / STEP));
+    for (let i = from; i <= to; i++) for (let j = 0; j < n; j++) {
+      const k = i * n + j, ao = Math.abs(eo[k]);
+      if (ao < ROAD_W / 2 + 1) { if (town.urban[i]) col.setXYZ(k, 0.72, 0.71, 0.68); continue; }
+      const x = pos.getX(k), z = pos.getZ(k), a = town.area(x, z);
+      // les champs changent de culture de l'un à l'autre
+      if (a === AREA.field) { const r = rand(Math.floor(x / 140) * 7 + Math.floor(z / 140) * 13); c.set(r < 0.35 ? '#ffd985' : r < 0.6 ? '#d3a27a' : '#c3dd8c'); } else c.set(tone[a] ?? '#f1f4e2');
+      const f = 0.94 + rand(k) * 0.1; col.setXYZ(k, c.r * f, c.g * f, c.b * f);
+      if (a === AREA.water && ao > 6) { h[k] -= 1.3; pos.setY(k, pos.getY(k) - 1.3); }
+    }
+    col.needsUpdate = pos.needsUpdate = true;
+    // décor inventé : retiré là où l'on connaît le vrai
+    const m = new THREE.Matrix4(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const cull = (mesh: THREE.InstancedMesh, gone: (q: Near) => boolean) => {
+      let hit = false;
+      for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); if (!m.elements[0] && !m.elements[5] && !m.elements[8]) continue; const q = this.nearest(m.elements[12], m.elements[14]); if (q && gone(q)) { mesh.setMatrixAt(i, zero); hit = true; } }
+      if (hit) mesh.instanceMatrix.needsUpdate = true;
+    };
+    for (const t of this.tiles) cull(t.m, (q) => town.isCovered(q.i));
+    this.tiles = this.tiles.filter((t) => { for (let i = 0; i < t.m.count; i++) { t.m.getMatrixAt(i, m); if (m.elements[0] || m.elements[5]) return true; } t.m.removeFromParent(); t.m.dispose(); return false; });
+    if (this.posts) cull(this.posts, (q) => town.urban[q.i] === 1);
+    this.nearKey = NaN;
+  }
+  private newTown() {
+    const S = this.samples, { lat, lon, y0 } = this.origin;
+    const t = new Town({
+      n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.at(d), sample: (i) => S[i],
+      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, floraMat: (this.flora ??= floraMaterial()),
+    }, this.soft || this.quality === 'light');
+    this.scene.add(t.group);
+    t.setDetail([0.35, 0.65, 1][this.tier]);
+    t.setNight(this.ambience.time);
+    return t;
   }
 
   /** Découpe un décor répété en carrés de 500 m, masqués quand ils sont loin ou hors champ. */
@@ -712,7 +915,8 @@ export class World3D {
         const side = n(k, salt + 1) < 0.5 ? -1 : 1;
         const o = side * (oMin + n(k, salt + 2) ** 1.6 * (oMax - oMin));
         const p = this.at(d);
-        v.set(p.x - p.dirZ * o, p.y + terrainH(this.wrap(d), o) - 0.02, p.z + p.dirX * o);
+        v.set(p.x - p.dirZ * o, p.y + this.hAt(d, o) - 0.02, p.z + p.dirX * o);
+        if (this.town && !this.grows(v.x, v.z, d, o)) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return n(k, salt + 6); }
         q.setFromAxisAngle(up, n(k, salt + 3) * 6.28);
         const s = size * (0.6 + n(k, salt + 4) * 0.9);
         sc.set(s, s * (0.8 + n(k, salt + 5) * 0.5), s);
@@ -729,6 +933,12 @@ export class World3D {
     }
     tuft.count = nt;
     for (const m of this.near) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+
+  /** Herbe et cailloux : ni sur un trottoir, ni dans une rue, ni sous une maison. */
+  private grows(x: number, z: number, d: number, o: number) {
+    const t = this.town!, i = Math.round(this.wrap(d) / STEP);
+    return Math.abs(o) > t.walk(Math.min(this.samples.length - 1, i), o > 0) && !t.blocked(x, z);
   }
 
   // filets d'air sur les bords, à partir d'environ 30 km/h
@@ -776,6 +986,21 @@ export class World3D {
     this.setTier(tier);
   }
   private patch?: THREE.Mesh;
+  private beam?: THREE.Mesh;
+  /** Phare du vélo : la nuit, une tache claire sur la route devant la roue. */
+  private updateBeam() {
+    const on = this.ambience.time === 'night';
+    if (this.beam) this.beam.visible = on;
+    if (!on) return;
+    if (!this.beam) {
+      const t = canvasTex(64, 128, (x) => { x.fillStyle = '#000'; x.fillRect(0, 0, 64, 128); x.scale(1, 2); const g = x.createRadialGradient(32, 40, 2, 32, 36, 30); g.addColorStop(0, 'rgba(255,240,205,.85)'); g.addColorStop(0.5, 'rgba(255,226,170,.32)'); g.addColorStop(1, 'rgba(255,220,160,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); }, false);
+      const g = new THREE.PlaneGeometry(4.2, 13, 1, 6).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 7.6);
+      this.beam = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
+      this.beam.frustumCulled = false; this.beam.renderOrder = 3;
+      this.scene.add(this.beam);
+    }
+    this.beam.position.copy(this.me!.group.position); this.beam.position.y += 0.06; this.beam.quaternion.copy(this.me!.group.quaternion);
+  }
   private setTier(t: number) {
     this.tier = t;
     // sans ombres calculées, une tache sombre garde le vélo posé sur la route
@@ -791,6 +1016,7 @@ export class World3D {
       this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
     }
     this.nearKey = NaN;
+    this.town?.setDetail([0.35, 0.65, 1][t]);
   }
   private get floor() { return this.soft ? Math.min(0.5, 640 / (this.canvas.clientWidth || 1280)) : Math.min(this.minPr, 0.5); }
   get graphics() { return `${this.soft ? 'sans carte graphique · ' : ''}${Math.round(this.fps)} images/s · définition ×${this.pr.toFixed(2)} · détail ${this.tier + 1}/3 · ${this.drawCalls} objets`; }
@@ -868,7 +1094,7 @@ export class World3D {
   private addLife() { const l = new Life(); this.scene.add(l.group); return l; }
   private lifeView(): LifeView {
     return {
-      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => terrainH(this.wrap(d), o), loop: this.loop, length: this.length, race: this.race,
+      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race,
       grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'fog',
     };
   }
@@ -1053,6 +1279,7 @@ export class World3D {
     this.sun.color.set(P.sunColor);
     this.sun.intensity = P.sunI * W.sun;
     this.renderer.toneMappingExposure = P.exposure;
+    this.town?.setNight(time);
     if (this.cloudMat) { this.cloudMat.opacity = Math.min(1, 0.75 + W.grey); this.cloudMat.color = mixC(P.cloud, W.grey * 0.6); }
     if (weather === 'rain' && !this.rain) {
       const N = 1400, pos = new Float32Array(N * 6);
@@ -1087,6 +1314,10 @@ export class World3D {
     const p = this.place(this.me, this.shownD, myLane);
     this.me.update(dt, this.cadence, vis, p.slope * 100);
 
+    // rues : en roulant, on ne prend que quelques millisecondes par image pour en construire de nouvelles
+    this.town?.step(p.x, p.z, [380, 560, 760][this.tier], dt, vis < 0.5 ? 14 : 3.5);
+
+    this.updateBeam();
     if (this.patch?.visible) { this.patch.position.copy(this.me.group.position); this.patch.position.y += 0.02; this.patch.quaternion.copy(this.me.group.quaternion); }
 
     // autres cyclistes (positions lissées, chacun dans sa file)
@@ -1146,6 +1377,10 @@ export class World3D {
       this.rain.position.copy(this.camera.position);
     }
     this.sun.target.position.copy(rp);
+    // en ville, les maisons font de l'ombre sur la chaussée : la zone d'ombre s'élargit et avance devant le cycliste
+    const span = this.town && this.town.urban[Math.min(this.samples.length - 1, Math.round(this.wrap(this.shownD) / STEP))] ? 30 : 14, sc = this.sun.shadow.camera;
+    if (sc.right !== span) { sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = span > 14 ? -40 : 1; sc.updateProjectionMatrix(); }
+    if (span > 14) { this.sun.position.x += p.dirX * 14; this.sun.position.z += p.dirZ * 14; this.sun.target.position.x += p.dirX * 14; this.sun.target.position.z += p.dirZ * 14; }
 
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
     // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse

@@ -13,6 +13,8 @@ export interface TvSetup {
   pts?: [number, number, number, number][];
   routeName?: string;
   climbM?: number;
+  /** parcours imaginaire, ou paysage inventé demandé : pas de vraies rues */
+  real?: boolean;
   kit: Kit;
   ambience: { time: string; weather: string };
   cam: string;
@@ -86,7 +88,7 @@ export class TvLink {
   sendSetup(force = false) {
     if (!this.net) return;
     const s = this.getSetup();
-    const key = JSON.stringify([s.routeName, s.pts?.length, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
+    const key = JSON.stringify([s.routeName, s.pts?.length, s.real, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
     if (!force && key === this.setupKey) return;
     this.setupKey = key;
     this.net.send('setup', s);

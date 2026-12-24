@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><base href="/"><title>Aperçu du monde 3D</title><style>body{margin:0}canvas{width:1200px;height:675px;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+// Page de contrôle (développement seulement) : construit un parcours et rend une image à la distance voulue.
+import { parseGpx } from '/src/route.ts';
+import { World3D } from '/src/world3d.ts';
+import { RealStream } from '/src/real.ts';
+import '/src/style.css';
+let w;
+window.apercu = async (id, time, chunks) => {
+  const route = parseGpx(await (await fetch(id.includes('/') ? id : `/routes/${id}.gpx`)).text());
+  w = window.w = new World3D(document.getElementById('c'));
+  const s = window.s = new RealStream(route);
+  const t0 = performance.now(); await s.ready; const t1 = performance.now();
+  w.build(route, false, { dem: s.dem, chunks: chunks ?? s.chunks }); w.setAmbience(time, 'clear'); w.setQuality('high'); w.setPr?.(1);
+  return { charge: Math.round(t1 - t0), construit: Math.round(performance.now() - t1), relief: !!s.dem, morceaux: s.chunks.length, km: route.lengthM / 1000 };
+};
+window.vue = (d, cam) => {
+  w.camMode = cam; w.d = d; w.shownD = d; w.speedMs = 0; w.cadence = 80; w.camPos.set(0, 0, 0);
+  const T = w.town; let ms = 0, worst = 0, n = 0;
+  if (T) { const p = w.at(d); T.sortT = 0; do { const t = performance.now(); T.step(p.x, p.z, 760, 0.6, 3.5); const e = performance.now() - t; ms += e; worst = Math.max(worst, e); n++; } while (T.want.length && n < 5000); }
+  w.nearKey = NaN;
+  for (let i = 0; i < 3; i++) w.frame(0.5);
+  const t = performance.now(); w.frame(0.016);
+  const img = document.getElementById('c').toDataURL('image/jpeg', 0.88);
+  return { img, info: { construction: Math.round(ms), pire: Math.round(worst), images: n, dessins: w.drawCalls, triangles: w.renderer.info.render.triangles } };
+};
+</script>
+<script type="module">window.lieux = () => { const o = []; for (const c of w.town.cells.values()) for (const b of c.b) if (b.role) o.push([Math.round(b.n.d), b.role, b.name, Math.round(b.min)]); return o.sort((a, b) => a[0] - b[0]); };</script>
+<script type="module">
+import * as THREE from '/node_modules/three/build/three.module.js';
+// Contrôle : au-dessus de la route, le premier obstacle vu d'en haut doit être la route, pas le terrain, une maison ou un objet.
+window.degage = (pas) => {
+  const S = w.samples, { eo, h, off, pos } = w.relief, n = off.length, bad = [];
+  // triangles du terrain rangés par case de 20 m
+  const G = new Map(), C = 20, P = (i) => [pos.getX(i), pos.getY(i), pos.getZ(i)];
+  const road = new Set(); S.forEach((s) => { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) road.add(`${Math.floor(s.x / C) + a},${Math.floor(s.z / C) + b}`); });
+  for (let i = 0; i + 1 < S.length; i++) for (let j = 0; j + 1 < n; j++) for (const t of [[i * n + j, (i + 1) * n + j, i * n + j + 1], [i * n + j + 1, (i + 1) * n + j, (i + 1) * n + j + 1]]) {
+    const v = t.map(P), x0 = Math.min(...v.map((p) => p[0])), x1 = Math.max(...v.map((p) => p[0])), z0 = Math.min(...v.map((p) => p[2])), z1 = Math.max(...v.map((p) => p[2]));
+    for (let a = Math.floor(x0 / C); a <= x1 / C; a++) for (let b = Math.floor(z0 / C); b <= z1 / C; b++) { const k = `${a},${b}`; if (road.has(k)) (G.get(k) ?? G.set(k, []).get(k)).push(v); }
+  }
+  for (let d = 0; d < w.length; d += pas) { const p = w.at(d); let up = 0;
+    for (const o of [-2.5, 0, 1.2, 2.5]) { const x = p.x - p.dirZ * o, z = p.z + p.dirX * o;
+      for (const [a, b, c] of G.get(`${Math.floor(x / C)},${Math.floor(z / C)}`) ?? []) { const D = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]); if (Math.abs(D) < 1e-6) continue; const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / D, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / D; if (u < 0 || v < 0 || u + v > 1) continue; up = Math.max(up, u * a[1] + v * b[1] + (1 - u - v) * c[1] - p.y - 0.02); } }
+    if (up > 0.02) bad.push([Math.round(d), +up.toFixed(2)]); }
+  return { points: Math.floor(w.length / pas), recouverts: bad.length, pires: bad.sort((a, b) => b[1] - a[1]).slice(0, 8) };
+};
+</script>
