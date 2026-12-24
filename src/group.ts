@@ -104,6 +104,7 @@ export function setupGroup(h: GroupHost) {
   }
   function leave(refresh = true) {
     mp.leave();
+    mp.onGroup?.();
     ev = null; evRoute = null; evWk = null; startAt = null; started = false; finished = false;
     remember();
     show('ev-banner', false); show('countdown', false);
@@ -500,7 +501,7 @@ export function setupGroup(h: GroupHost) {
   }
 
   return {
-    render, name,
+    render, name, ensureName,
     /** la page Ensemble devient visible */
     onShow() { render(); requestAnimationFrame(drawLobby); if (!ev) void renderList(); },
     redraw: drawLobby,

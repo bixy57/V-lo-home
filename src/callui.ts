@@ -1,0 +1,120 @@
+// L'appel à l'écran : vignettes et boutons sur l'appareil, copie des images vers l'écran télé.
+import { Call, Link, callSupported } from './call';
+import type { Multiplayer } from './multiplayer';
+import type { TvLink, TvCall } from './tvlink';
+import { every, onWake } from './background';
+import { $, esc, ico, show, toast } from './ui';
+
+const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
+
+export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<string>; onEnd(): void }) {
+  const { mp, tv } = o;
+  const call = new Call({
+    id: mp.id,
+    members: () => mp.members,
+    announce: (c) => mp.update({ call: c }),
+    send: (m) => mp.sendCall(m),
+    onChange: () => render(),
+    onError: (t) => toast(esc(t)),
+  });
+  mp.onCall = (m) => call.signal(m);
+
+  // ---- Vignettes ----
+  const box = $('call-tiles');
+  const tiles = new Map<string, HTMLElement>();
+  function tile(id: string, name: string, track: MediaStreamTrack | undefined, cls: string, note: string) {
+    let t = tiles.get(id);
+    if (!t) {
+      t = document.createElement('div');
+      t.innerHTML = '<video muted playsinline autoplay></video><b></b><span></span>';
+      t.onclick = () => $('call').classList.toggle('large');
+      tiles.set(id, t);
+      box.append(t);
+    }
+    t.className = `call-tile ${cls}${track ? ' cam' : ''}`;
+    const v = t.querySelector('video')!;
+    v.muted = true; // le son passe par une balise audio à part
+    if ((v.srcObject as MediaStream | null)?.getVideoTracks()[0] !== track) {
+      v.srcObject = track ? new MediaStream([track]) : null;
+      if (track) void v.play().catch(() => {});
+    }
+    t.querySelector('b')!.textContent = initials(name);
+    t.querySelector('span')!.innerHTML = esc(name) + note;
+  }
+  let seen = new Set<string>();
+  function render() {
+    const inCall = !!call.me, view = call.view();
+    const others = mp.members.filter((m) => m.id !== mp.id && m.call);
+    show('call', inCall);
+    document.body.classList.toggle('in-call', inCall);
+    if (inCall) {
+      const keep = new Set(view.map((p) => p.sid));
+      for (const p of view) tile(p.sid, p.name, p.cam ? p.video : undefined, `${p.talking ? 'talk' : ''}${p.connected ? '' : ' off'}`, p.connected ? (p.mic ? '' : ico('micoff')) : p.blocked ? ' · liaison bloquée' : ' · connexion…');
+      if (call.cam) { keep.add('me'); tile('me', 'Toi', call.cam, 'self', ''); }
+      for (const [id, t] of tiles) if (!keep.has(id)) { t.remove(); tiles.delete(id); }
+      show('call-alone', !view.length);
+      $('call-mic').innerHTML = ico(call.me!.mic ? 'mic' : 'micoff');
+      $('call-mic').classList.toggle('cut', !call.me!.mic);
+      $('call-mic').setAttribute('aria-label', call.me!.mic ? 'Couper mon micro' : 'Rouvrir mon micro');
+      $('call-cam').innerHTML = ico(call.cam ? 'camera' : 'camoff');
+      $('call-cam').setAttribute('aria-label', call.cam ? 'Couper ma caméra' : 'Allumer ma caméra');
+    } else { for (const t of tiles.values()) t.remove(); tiles.clear(); }
+    // entrer dans l'appel : depuis le salon ou la route
+    const can = mp.joined && callSupported();
+    show('ride-call', can && !inCall);
+    $('ride-call').classList.toggle('ring', others.length > 0);
+    show('lob-call', can && !inCall);
+    const who = others.map((m) => m.name).join(', ');
+    $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Ouverture du micro…' : others.length ? 'Rejoindre l’appel' : 'Se parler en roulant'}`;
+    $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Voix, et caméra si tu veux. Mets des écouteurs pour éviter l’écho.';
+    const now = new Set(others.map((m) => m.call!.sid));
+    const fresh = others.find((m) => !seen.has(m.call!.sid));
+    if (fresh && can && !inCall && !call.joining) toast(`<b>${esc(fresh.name)}</b> est en appel. Touche ${ico('call')} pour lui parler.`);
+    seen = now;
+    toTv();
+  }
+  const enter = async () => { await o.name(); if (mp.joined) await call.join(); };
+  $('ride-call').onclick = $('lob-call-go').onclick = () => void enter();
+  $('call-mic').onclick = () => void call.toggleMic();
+  $('call-cam').onclick = () => void call.toggleCam();
+  const end = () => { if (!call.me && !call.joining) return; call.hangup(); o.onEnd(); };
+  $('call-end').onclick = end;
+
+  // ---- Écran télé : il reçoit les images par le téléphone, sans son (la voix reste dans les écouteurs) ----
+  const relays = new Map<string, { id: string; link: Link; track?: MediaStreamTrack }>();
+  let sent = '';
+  function toTv(force = false) {
+    if (!tv.live) { for (const r of relays.values()) r.link.close(); relays.clear(); sent = ''; return; }
+    const view = call.view();
+    for (const [sid, r] of relays) if (!view.some((p) => p.sid === sid && p.cam)) { r.link.close(); relays.delete(sid); }
+    for (const p of view) {
+      if (!p.cam) continue;
+      const had = relays.get(p.sid);
+      if (had) { if (had.track !== p.video) { had.track = p.video; had.link.refresh(); } continue; }
+      const id = crypto.randomUUID();
+      const r = { id, track: p.video, link: undefined as unknown as Link };
+      relays.set(p.sid, r);
+      r.link = new Link({ caller: true, kinds: ['video'], tracks: () => [r.track ?? null], send: (s) => tv.sendCall({ id, ...s }), onState: () => {}, maxBitrate: () => 700_000 });
+    }
+    const list: TvCall['list'] = view.map((p) => ({ id: relays.get(p.sid)?.id ?? p.sid, name: p.name, cam: p.cam, mic: p.mic, talk: p.talking, on: p.connected }));
+    const key = JSON.stringify(list);
+    if (key === sent && !(force && list.length)) return;
+    sent = key;
+    tv.sendCall({ list });
+  }
+  tv.onCall = (m) => { for (const r of relays.values()) if (r.id === m.id) r.link.signal(m); };
+
+  every(500, () => { call.tick(); for (const r of relays.values()) r.link.check(); });
+  every(3000, () => toTv(true));
+  onWake(() => void call.revive());
+  document.addEventListener('visibilitychange', () => void call.revive());
+  addEventListener('online', () => void call.revive());
+  addEventListener('pagehide', (e) => { if (!e.persisted) call.hangup(); });
+  render();
+
+  return {
+    get on() { return !!call.me; },
+    /** la liste du groupe a changé */
+    sync() { if (!mp.joined) end(); call.sync(); render(); },
+  };
+}

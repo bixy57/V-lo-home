@@ -3,6 +3,7 @@
 import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config';
 import type { Kit } from './avatar';
+import type { CallInfo, CallMsg } from './call';
 
 export interface RiderState {
   id: string;
@@ -24,6 +25,8 @@ export interface Member {
   host?: boolean;
   /** heure de départ connue (ms) : les retardataires l'apprennent ainsi */
   startAt?: number;
+  /** présent quand ce cycliste est dans l'appel */
+  call?: CallInfo;
 }
 export type GroupMsg = { type: 'start'; at: number } | { type: 'say'; name: string; text: string };
 export type NetStatus = 'off' | 'connecting' | 'on' | 'lost';
@@ -122,6 +125,7 @@ export class Multiplayer {
   room = '';
   me: Omit<Member, 'id'> = { name: 'Cycliste' };
   onMsg?: (m: GroupMsg) => void;
+  onCall?: (m: CallMsg) => void;
   /** quelqu'un arrive, part ou change sa fiche ; ma connexion change d'état */
   onGroup?: () => void;
   /** vrai quand je roule sur le parcours du groupe : sinon les autres n'influencent pas ma sortie */
@@ -145,6 +149,7 @@ export class Multiplayer {
         this.onChange();
       });
       ch.on('broadcast', { event: 'grp' }, ({ payload }) => this.onMsg?.(payload as GroupMsg));
+      ch.on('broadcast', { event: 'call' }, ({ payload }) => this.onCall?.(payload as CallMsg));
       ch.on('presence', { event: 'sync' }, () => this.sync());
     }, () => this.net?.track(this.me), () => { this.onChange(); this.onGroup?.(); });
     this.onChange();
@@ -170,6 +175,7 @@ export class Multiplayer {
     this.net?.send('pos', { id: this.id, name: this.me.name, d, power, speed, kit: this.me.kit });
   }
   tell(m: GroupMsg) { this.net?.send('grp', m); }
+  sendCall(m: CallMsg) { this.net?.send('call', m); }
 
   leave() {
     const n = this.net;

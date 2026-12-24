@@ -53,6 +53,7 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - Un invité ouvre le lien, donne son prénom et rejoint ; un retardataire arrive à hauteur du groupe
 - « Rester groupés » rapproche les cyclistes à l'écran sans toucher à la puissance ni à la résistance
 - « Faire une séance » : les mêmes blocs au même moment pour tout le monde, chacun à ses watts selon sa FTP ; un retardataire prend la séance en cours
+- Appel : voix entre les membres du groupe, caméra si on veut, dans un coin de l'écran (salon, route et page télé). La voix et l'image vont directement d'un appareil à l'autre ; certains réseaux, surtout en 4G, bloquent cette liaison (un relais « turn: » s'ajoute dans `src/config.ts`)
 - En cas de coupure réseau, la sortie continue et la connexion se rétablit seule
 
 ## Course

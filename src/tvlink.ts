@@ -3,6 +3,7 @@ import { SteadyChannel, NetStatus } from './multiplayer';
 import type { Kit } from './avatar';
 import type { Route, RoutePoint } from './route';
 import type { Marker } from './world3d';
+import type { Signal } from './call';
 
 export interface TvRider { id: string; name: string; d: number; speed?: number; lane?: number; kit?: Kit }
 /** Décor : envoyé au branchement puis à chaque changement. */
@@ -28,6 +29,10 @@ export interface TvTick {
   /** compte à rebours du départ (s) */
   cd?: number;
 }
+
+/** Appel du groupe : qui est là, puis la mise en relation de chaque image. */
+export interface TvCall { list: { id: string; name: string; cam: boolean; mic: boolean; talk: boolean; on: boolean }[] }
+export type TvCallMsg = TvCall | ({ id: string } & Signal);
 
 export const TV_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const cleanCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -57,6 +62,7 @@ export class TvLink {
   live = false;
   /** elle a déjà répondu : même muette un moment, on reste relié */
   paired = false;
+  onCall?: (m: { id: string } & Signal) => void;
   private lastSeen = 0;
   private setupKey = '';
   constructor(private getSetup: () => TvSetup, private onChange: (live: boolean, s: NetStatus) => void) {
@@ -74,6 +80,7 @@ export class TvLink {
         this.paired = true;
         if (!this.live) { this.live = true; this.onChange(true, this.status); }
       });
+      ch.on('broadcast', { event: 'call' }, ({ payload }) => this.onCall?.(payload as { id: string } & Signal));
     }, () => { this.setupKey = ''; this.net?.send('ping', {}); this.sendSetup(true); }, (s) => this.onChange(this.live, s));
   }
   sendSetup(force = false) {
@@ -85,6 +92,7 @@ export class TvLink {
     this.net.send('setup', s);
   }
   tick(t: TvTick) { this.net?.send('tick', t); }
+  sendCall(m: TvCallMsg) { this.net?.send('call', m); }
   close() {
     const n = this.net;
     this.net = undefined;
