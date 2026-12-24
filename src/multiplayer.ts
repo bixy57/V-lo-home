@@ -30,7 +30,15 @@ export type NetStatus = 'off' | 'connecting' | 'on' | 'lost';
 
 let shared: SupabaseClient | undefined;
 /** Une seule connexion temps réel pour le groupe et la télé. */
-export const realtime = () => (shared ??= createClient(SUPABASE_URL, SUPABASE_KEY));
+export const realtime = () => (shared ??= createClient(SUPABASE_URL, SUPABASE_KEY, { realtime: { worker: true } })); // battements de cœur dans un worker : ils continuent page cachée
+
+const steady = new Set<SteadyChannel>();
+/** Au réveil du téléphone, la connexion semble ouverte mais Android l'a coupée : on la refait. */
+export async function refreshNet() {
+  if (!shared || !steady.size) return;
+  await Promise.race([shared.realtime.disconnect(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
+  for (const c of steady) c.reopen();
+}
 
 /**
  * Canaux en cours de fermeture : tant que l'ancien n'est pas retiré, supabase-js rend ce même objet
@@ -66,8 +74,10 @@ export class SteadyChannel {
     private onOpen: (ch: RealtimeChannel) => void, private onStatus: (s: NetStatus) => void) {
     addEventListener('online', this.wake);
     document.addEventListener('visibilitychange', this.wake);
+    steady.add(this);
     void this.open();
   }
+  reopen() { this.tries = 0; void this.open(); }
   private set(s: NetStatus) { if (s !== this.status) { this.status = s; this.onStatus(s); } }
   private wake = () => {
     if (document.visibilityState === 'visible' && this.status === 'lost') { this.tries = 0; void this.open(); }
@@ -93,6 +103,7 @@ export class SteadyChannel {
   track(p: object) { if (this.status === 'on') void this.ch?.track(p); }
   presence<T>() { return (this.ch?.presenceState() ?? {}) as unknown as Record<string, T[]>; }
   close() {
+    steady.delete(this);
     this.gen++;
     clearTimeout(this.timer);
     removeEventListener('online', this.wake);

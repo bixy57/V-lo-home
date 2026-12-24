@@ -9,7 +9,9 @@ import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, parseGpx, positionAt } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
-import { Multiplayer, togetherFactor } from './multiplayer';
+import { Multiplayer, togetherFactor, refreshNet } from './multiplayer';
+import { every, onWake, isAndroid, KeepAlive, FloatingWindow } from './background';
+import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
@@ -254,7 +256,10 @@ function simCadence() {
   if ((live.powerW ?? 0) < 3 || kmh < 2) return 0;
   return Math.round(Math.min(118, 52 + kmh * 1.06));
 }
+/** dernières mesures reçues (ms) : une liaison coupée ne doit pas laisser les derniers watts affichés */
+let dataAt = 0, pmAt = 0;
 function onData(d: BikeData) {
+  dataAt = Date.now();
   if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
   if (isSim() && !gearUsed()) d.cadenceRpm = simCadence();
   if (d.powerW !== undefined && !isSim()) d.powerW = corrected(d.powerW);
@@ -265,17 +270,29 @@ function onData(d: BikeData) {
   render();
 }
 
+let linkLost = false;
 $('btn-trainer').onclick = async () => {
   if (!('bluetooth' in navigator)) {
     alert('Bluetooth web indisponible : ouvre l’appli dans Chrome (Android, Windows, Mac).');
     return;
   }
   try {
-    const t = new Trainer(onData, () => { setStatus(); diag('Home trainer : état changé'); });
+    const t = new Trainer(onData);
+    t.onLink = (on) => {
+      setStatus(); renderSim();
+      diag(on ? 'Home trainer : liaison active' : 'Home trainer : liaison coupée');
+      if (on) {
+        if (linkLost) toast('Home trainer rebranché');
+        linkLost = false;
+        lastSent = ''; applyResistance(); // il a pu oublier la consigne
+      } else if (t.reconnecting || running) { linkLost = true; toast('Home trainer déconnecté, je le rebranche…'); }
+    };
     await t.connect();
+    if (trainer instanceof Trainer) trainer.replacedBy(t); else trainer?.disconnect();
     diag(`Home trainer connecté : ${t.name}`);
     calibReminder();
     trainer = t;
+    lastSent = '';
     setStatus();
     applyResistance();
   } catch (e) {
@@ -299,11 +316,13 @@ $('btn-pm').onclick = async () => {
   if (powerMeter?.connected) { powerMeter.disconnect(); powerMeter = undefined; setStatus(); return; }
   try {
     const pm = new PowerMeter((m) => {
+      pmAt = Date.now();
       live.powerW = corrected(m.powerW);
       pushPower(live.powerW);
       if (m.cadenceRpm !== undefined) { pmCadence = true; live.cadenceRpm = m.cadenceRpm; }
       render();
     });
+    pm.onLink = () => setStatus();
     await pm.connect();
     powerMeter = pm;
     setStatus();
@@ -315,7 +334,9 @@ $('btn-pm').onclick = async () => {
 $('btn-hr').onclick = async () => {
   try {
     const h = new HeartRateStrap((bpm) => { live.heartRate = bpm; render(); });
+    h.onLink = () => setStatus();
     await h.connect();
+    hrStrap?.replacedBy(h);
     hrStrap = h;
     setStatus();
   } catch (e) {
@@ -957,6 +978,12 @@ $('btn-start').onclick = async () => {
   if (running) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   else wakeLock?.release();
 };
+$('btn-start').addEventListener('click', () => { if (running && keepOn()) keepAlive.start(rideTitle()); keepAlive.state(running); });
+
+// ---- Séance gardée en vie quand on change d'appli ----
+const rideTitle = () => (mode === 'route' && route ? route.name : currentWk()?.w.name ?? 'Séance en cours');
+const keepOn = () => localStorage.getItem('keepAlive') !== '0' && isAndroid;
+const keepAlive = new KeepAlive(() => { if (startedAt) $('btn-start').click(); }, diag);
 
 function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : 'Démarrer'; }
 startLabel();
@@ -964,6 +991,7 @@ startLabel();
 // ---- Remise à zéro (sans enregistrer) et départ/pause automatiques ----
 function resetRide() {
   running = false;
+  endKeep();
   wakeLock?.release();
   groupWk = null; endRaceMode();
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
@@ -974,6 +1002,101 @@ function resetRide() {
   render();
 }
 $('btn-reset').onclick = () => { if (!running && confirm('Effacer cette sortie sans l’enregistrer ?')) { group.endRide(); resetRide(); $('menu-sheet').classList.add('hidden'); } };
+const floating = new FloatingWindow(() => {
+  const p3 = power3(), pct = p3 === undefined ? -1 : (p3 / ftp) * 100;
+  const zone = [55, 75, 90, 105, 120].findIndex((v) => pct < v);
+  const k = tvLines();
+  return {
+    power: p3 === undefined ? '--' : String(p3), color: pct < 0 ? '#c0c7cc' : ['#c3cad1', '#4b9bff', '#3ad07a', '#f2d02c', '#ff8a2b', '#ff4d55'][zone < 0 ? 5 : zone],
+    time: fmtTime(elapsed), line: k.big ?? k.line ?? '', paused: !running && !!startedAt,
+    cells: [[live.cadenceRpm === undefined ? '--' : String(Math.round(live.cadenceRpm)), 'tr/min'], [live.heartRate === undefined ? '--' : String(live.heartRate), 'bpm'], [(virtSpeed * 3.6).toFixed(1).replace('.', ','), 'km/h']],
+  };
+}, () => renderKeep());
+function endKeep() { keepAlive.stop(); void floating.close(); void clearDraft().catch(() => {}); }
+function renderKeep() {
+  $('btn-keep').classList.toggle('hidden', !isAndroid);
+  $('btn-keep').querySelector('em')!.textContent = keepOn() ? 'Oui' : 'Non';
+  $('btn-float').classList.toggle('hidden', !FloatingWindow.available);
+  $('btn-float').querySelector('em')!.textContent = floating.open ? 'Ouverte' : 'Ouvrir';
+}
+$('btn-keep').onclick = () => {
+  localStorage.setItem('keepAlive', keepOn() ? '0' : '1');
+  if (keepOn() && startedAt) { keepAlive.start(rideTitle()); keepAlive.state(running); } else keepAlive.stop();
+  renderKeep();
+};
+$('btn-float').onclick = () => {
+  void floating.toggle().then(() => $('menu-sheet').classList.add('hidden')).catch((e: Error) => { diag(`✗ fenêtre flottante : ${e.message}`); toast('Fenêtre flottante refusée par ce navigateur.'); });
+};
+renderKeep();
+
+/** Rebranche tout ce que le téléphone a pu couper. */
+function reviveDevices() {
+  if (trainer instanceof Trainer) void trainer.check();
+  void powerMeter?.check();
+  void hrStrap?.check();
+}
+onWake((s) => {
+  diag(`Appli endormie par le téléphone pendant ${s} s`);
+  reviveDevices();
+  void refreshNet();
+  if (running) toast(`Le téléphone a endormi l’appli pendant ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}. Ta séance reprend où elle en était.${FloatingWindow.available ? '<br><small>Pour l’éviter : menu « … » › Fenêtre flottante, avant de changer d’appli.</small>' : ''}`);
+});
+// liaison en apparence ouverte mais muette : on vérifie que le home trainer répond, au plus toutes les 15 s
+let checkedAt = 0;
+every(2000, () => {
+  const now = Date.now();
+  if (!running || !(trainer instanceof Trainer) || !trainer.connected || now - dataAt < 10000 || now - checkedAt < 15000) return;
+  checkedAt = now;
+  void trainer.check();
+});
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); keepDraft(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 5000) reviveDevices();
+});
+
+// ---- Copie de secours de la séance ----
+function keepDraft() {
+  if (!startedAt || elapsed < 20) return;
+  const d: Draft = {
+    at: Date.now(), startedAt, mode, samples: samples.slice(), elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, stats: { ...st },
+    route: mode === 'route' ? route : undefined, workoutId: mode === 'workout' ? workout.id : undefined, planSessionKey,
+  };
+  void saveDraft(d).catch((e: Error) => diag(`✗ copie de secours : ${e.message}`));
+}
+every(10000, () => { if (running) keepDraft(); });
+addEventListener('pagehide', keepDraft);
+document.addEventListener('freeze', keepDraft);
+
+async function restoreDraft(d: Draft) {
+  if (d.route) {
+    $('minimap').classList.toggle('hidden', !!d.route.imaginary);
+    selectMode('route');
+    await useRoute(d.route);
+  } else {
+    const w = d.workoutId ? findWorkout(d.workoutId) : undefined;
+    if (w) { workout = w; $<HTMLSelectElement>('workout-select').value = w.id; }
+    selectMode(w ? 'workout' : d.mode === 'slope' ? 'slope' : 'erg');
+  }
+  ({ startedAt, samples, elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, planSessionKey } = d);
+  Object.assign(st, d.stats);
+  virtSpeed = 0;
+  for (const b of bots) b.d += routeD;
+  if (d.route) scenery.update(routeD); else scenery.freeRide(distance);
+  startLabel();
+  $<HTMLButtonElement>('btn-stop').disabled = false;
+  render();
+}
+setTimeout(() => void findDraft().then((d) => {
+  if (!d || startedAt) return;
+  const close = () => $('draft-sheet').classList.add('hidden');
+  $('draft-info').textContent = `${d.route?.name ?? 'Sortie libre'} · ${fmtTime(d.elapsed)} · ${(d.distance / 1000).toFixed(1).replace('.', ',')} km`;
+  $('draft-go').onclick = async () => { close(); await restoreDraft(d); showPage('ride'); if (!trainer?.connected) $('devices').classList.remove('hidden'); };
+  $('draft-save').onclick = async () => { close(); await restoreDraft(d); $('btn-stop').click(); };
+  $('draft-del').onclick = () => { if (confirm('Supprimer cette séance interrompue ?')) { close(); void clearDraft(); } };
+  $('draft-sheet').classList.remove('hidden');
+}).catch(() => {}), 800);
+
 let autoStart = localStorage.getItem('autoStart') === '1';
 let activeS = 0, idleS = 0;
 function renderAuto() {
@@ -982,7 +1105,7 @@ function renderAuto() {
   $<HTMLButtonElement>('btn-reset').disabled = running || !startedAt;
 }
 $('btn-auto').onclick = () => { autoStart = !autoStart; localStorage.setItem('autoStart', autoStart ? '1' : '0'); renderAuto(); };
-setInterval(() => {
+every(1000, () => {
   renderAuto();
   if (!autoStart || !trainer?.connected) return;
   const pedaling = (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
@@ -990,13 +1113,14 @@ setInterval(() => {
   idleS = pedaling ? 0 : idleS + 1;
   if (!running && activeS >= 2) $('btn-start').click(); // on repart dès 2 s de pédalage
   if (running && idleS >= 5) $('btn-start').click(); // pause après 5 s sans pédaler
-}, 1000);
+});
 renderAuto();
 
 let lastRide: Ride | undefined;
 $('sum-fit').onclick = () => { if (lastRide) import('./fit').then((m) => m.shareOrDownloadFit(lastRide!)).catch((e) => alert(`Export impossible : ${e.message}`)); };
 $('btn-stop').onclick = async () => {
   running = false;
+  keepAlive.stop(); void floating.close();
   wakeLock?.release();
   if (samples.length > 10) {
     const powers = samples.map((s) => s.power ?? 0);
@@ -1012,6 +1136,7 @@ $('btn-stop').onclick = async () => {
       kcal: Math.round(energyKj),
     };
     await saveRide(lastRide);
+    void clearDraft().catch(() => {}); // enregistrée pour de bon
     if (icuCfg.apiKey && localStorage.getItem('icuAuto') === '1') {
       const r = lastRide;
       import('./fit').then((m) => icuUpload(icuCfg, m.rideToFit(r), `${r.name}.fit`))
@@ -1019,7 +1144,7 @@ $('btn-stop').onclick = async () => {
         .catch((e: Error) => { toast(`Intervals.icu : envoi impossible (${e.message})`); diag(`✗ Intervals.icu : ${e.message}`); });
     }
     if (stravaLinked() && loadStrava().auto && elapsed >= 60) void sendStrava(lastRide);
-  } else lastRide = undefined;
+  } else { lastRide = undefined; void clearDraft().catch(() => {}); }
   renderStravaRide();
   $('sum-fit').classList.toggle('hidden', !lastRide);
   const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
@@ -1111,7 +1236,7 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
 }
 
 // la résistance est recalculée 4 fois par seconde (une commande n'est envoyée que si elle change de 0,1 %)
-setInterval(() => { if (running && (mode === 'route' || mode === 'slope')) applyResistance(); }, 250);
+every(250, () => { if (running && (mode === 'route' || mode === 'slope')) applyResistance(); });
 function simTick() {
   if (!running) return;
   tickAt = performance.now();
@@ -1214,7 +1339,22 @@ function simTick() {
   applyResistance();
   render();
 }
-setInterval(simTick, 1000);
+/** Une seconde de séance par vraie seconde : les petits retards sont rattrapés, un vrai sommeil du téléphone ne compte pas. */
+let clockAt = Date.now();
+function rideClock() {
+  const now = Date.now();
+  if (!running) { clockAt = now; return; }
+  const n = Math.floor((now - clockAt) / 1000);
+  if (n < 0 || n > 8) { clockAt = now; return; }
+  clockAt += n * 1000;
+  if (!isSim()) {
+    // plus de mesures depuis 4 s : on ne pédale plus, ou la liaison est coupée
+    const at = powerMeter?.connected ? pmAt : dataAt;
+    if (now - at > 4000 && (live.powerW || live.cadenceRpm)) { live.powerW = 0; live.cadenceRpm = 0; }
+  }
+  for (let i = 0; i < n && running; i++) simTick();
+}
+every(250, rideClock);
 
 // ---- Affichage ----
 function fmtTime(s: number) {
@@ -3343,7 +3483,7 @@ function renderTv() {
   const known = asked ? '' : localStorage.getItem('tvCode');
   if (known) { tv.connect(known); setTimeout(() => { if (!tv.live) tv.close(); }, 15000); }
   const other = scenery.others3d;
-  setInterval(() => {
+  every(1000, () => {
     if (!tv.on) return;
     tv.sendSetup();
     const p3 = power3();
@@ -3355,5 +3495,5 @@ function renderTv() {
       others: other().filter((o) => Math.abs(o.d - (mode === 'route' ? routeD : distance)) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })),
       cd: race?.state === 'grid' ? raceCd : group.countdown(),
     });
-  }, 1000);
+  });
 }
