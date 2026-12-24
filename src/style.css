@@ -275,10 +275,12 @@ body.hud-compact .stats .x, body.hud-compact .power em, body.hud-compact .power-
 .live.ev { border-radius: var(--r); }
 .pu-btn { background: var(--plate); flex-direction: column; gap: 0; padding: 4px 12px; box-shadow: inset 0 0 0 2px var(--sign); } .pu-btn span { font-size: 1.4rem; line-height: 1.1; } .pu-btn.active { box-shadow: inset 0 0 0 2px var(--ok); }
 .dock { background: var(--plate); border-radius: 16px; padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.seg { display: grid; grid-template-columns: .8fr .9fr 1fr 1.15fr 1.1fr; gap: 2px; }
+.seg { display: grid; grid-template-columns: repeat(6, auto); gap: 2px; }
 .seg .tab { background: none; padding: 0; font-weight: 500; font-size: .98rem; color: var(--muted); border-radius: 8px; min-height: 42px; }
 .seg .tab.active { background: var(--text); color: #15181b; font-weight: 600; }
 body.running .seg, body.running #btn-stop, body.running .sim-cta { display: none; }
+.free-note { margin: 0; text-align: center; color: var(--muted); }
+body.running .free-note { display: none; }
 .setter { display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; text-align: center; }
 .setter button { height: 56px; background: rgba(255,255,255,.14); font-size: 1.4rem; }
 .setter b { display: block; font: 700 2.5rem/.95 var(--num); }
