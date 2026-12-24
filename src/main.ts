@@ -11,6 +11,7 @@ import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor, refreshNet } from './multiplayer';
 import { every, onWake, isAndroid, KeepAlive, FloatingWindow } from './background';
+import { newVersion } from './update';
 import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
@@ -978,12 +979,21 @@ $('btn-start').onclick = async () => {
   if (running) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   else wakeLock?.release();
 };
-$('btn-start').addEventListener('click', () => { if (running && keepOn()) keepAlive.start(rideTitle()); keepAlive.state(running); });
+$('btn-start').addEventListener('click', () => { syncKeep(); keepAlive.state(running); });
 
 // ---- Séance gardée en vie quand on change d'appli ----
 const rideTitle = () => (mode === 'route' && route ? route.name : currentWk()?.w.name ?? 'Séance en cours');
 const keepOn = () => localStorage.getItem('keepAlive') !== '0' && isAndroid;
 const keepAlive = new KeepAlive(() => { if (startedAt) $('btn-start').click(); }, diag);
+/** Utile dès que la télé ou le home trainer est branché, pas seulement une fois parti. */
+function syncKeep() {
+  // rien ne roule et l'appli est quittée depuis une demi-heure : on laisse le téléphone se reposer
+  const left = !running && document.hidden && hiddenAt > 0 && Date.now() - hiddenAt > 30 * 60000;
+  const need = keepOn() && !left && (!!startedAt || tv.paired || (trainer instanceof Trainer && trainer.connected));
+  if (need) keepAlive.start(startedAt ? rideTitle() : 'Prêt à rouler'); else if (keepAlive.on) keepAlive.stop();
+}
+document.addEventListener('click', () => setTimeout(syncKeep, 0));
+every(2000, syncKeep);
 
 function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : 'Démarrer'; }
 startLabel();
@@ -1012,7 +1022,7 @@ const floating = new FloatingWindow(() => {
     cells: [[live.cadenceRpm === undefined ? '--' : String(Math.round(live.cadenceRpm)), 'tr/min'], [live.heartRate === undefined ? '--' : String(live.heartRate), 'bpm'], [(virtSpeed * 3.6).toFixed(1).replace('.', ','), 'km/h']],
   };
 }, () => renderKeep());
-function endKeep() { keepAlive.stop(); void floating.close(); void clearDraft().catch(() => {}); }
+function endKeep() { void floating.close(); void clearDraft().catch(() => {}); }
 function renderKeep() {
   $('btn-keep').classList.toggle('hidden', !isAndroid);
   $('btn-keep').querySelector('em')!.textContent = keepOn() ? 'Oui' : 'Non';
@@ -1021,7 +1031,7 @@ function renderKeep() {
 }
 $('btn-keep').onclick = () => {
   localStorage.setItem('keepAlive', keepOn() ? '0' : '1');
-  if (keepOn() && startedAt) { keepAlive.start(rideTitle()); keepAlive.state(running); } else keepAlive.stop();
+  syncKeep();
   renderKeep();
 };
 $('btn-float').onclick = () => {
@@ -1052,7 +1062,10 @@ every(2000, () => {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); keepDraft(); return; }
-  if (hiddenAt && Date.now() - hiddenAt > 5000) reviveDevices();
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  if (away > 5000) reviveDevices();
+  // rien en cours : on en profite pour prendre la dernière version
+  if (away > 10 * 60000 && !startedAt && !trainer?.connected && !mp.joined && currentPage === 'home') void newVersion().then((n) => { if (n && !startedAt) location.reload(); });
 });
 
 // ---- Copie de secours de la séance ----
@@ -1120,7 +1133,7 @@ let lastRide: Ride | undefined;
 $('sum-fit').onclick = () => { if (lastRide) import('./fit').then((m) => m.shareOrDownloadFit(lastRide!)).catch((e) => alert(`Export impossible : ${e.message}`)); };
 $('btn-stop').onclick = async () => {
   running = false;
-  keepAlive.stop(); void floating.close();
+  void floating.close();
   wakeLock?.release();
   if (samples.length > 10) {
     const powers = samples.map((s) => s.power ?? 0);
@@ -3481,10 +3494,10 @@ function renderTv() {
   const asked = cleanCode(new URLSearchParams(location.search).get('tv') ?? '');
   if (asked.length === 5) { history.replaceState(null, '', location.pathname); input.value = asked; openTv(); $('tv-form').dispatchEvent(new Event('submit', { cancelable: true })); }
   const known = asked ? '' : localStorage.getItem('tvCode');
-  if (known) { tv.connect(known); setTimeout(() => { if (!tv.live) tv.close(); }, 15000); }
+  if (known) { tv.connect(known); setTimeout(() => { if (!tv.live) tv.close(); }, 20 * 60000); } // la télé peut être allumée après le téléphone
   const other = scenery.others3d;
   every(1000, () => {
-    if (!tv.on) return;
+    if (!tv.live) return; // la télé se signale toutes les 8 s : inutile de diffuser dans le vide
     tv.sendSetup();
     const p3 = power3();
     tv.tick({

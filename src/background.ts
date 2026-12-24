@@ -51,8 +51,10 @@ export class KeepAlive {
   private wanted = false;
   constructor(private onPlayPause: () => void, private log: (m: string) => void) {}
   get playing() { return !!this.audio && !this.audio.paused; }
-  /** À appeler sur un geste (bouton Démarrer). */
+  get on() { return this.wanted; }
+  /** Sans geste récent, le navigateur peut refuser le son : `on` redevient faux et on réessaie au prochain toucher. */
   start(title: string) {
+    if (this.wanted) { this.title(title); return; } // déjà lancé : si une autre appli a pris le son, on le lui laisse
     this.wanted = true;
     if (!this.audio) {
       this.audio = new Audio(faintTone());
@@ -60,15 +62,21 @@ export class KeepAlive {
       // une autre appli prend le son (musique, vidéo) : on ne le lui reprend pas
       this.audio.onpause = () => { if (this.wanted) this.log('Son de fond coupé par une autre appli'); };
     }
-    if (this.audio.paused) this.audio.play().then(() => this.log('Arrière-plan : son de fond actif'), (e: Error) => this.log(`Arrière-plan : son refusé (${e.message})`));
+    this.audio.play().then(() => this.log('Arrière-plan : son de fond actif'), () => { this.wanted = false; });
+    this.title(title);
+  }
+  private shown = '';
+  private title(title: string) {
     const ms = navigator.mediaSession;
-    if (!ms) return;
+    if (!ms || title === this.shown) return;
+    this.shown = title;
     try { ms.metadata = new MediaMetadata({ title, artist: 'Vélo Maison' }); } catch { /* facultatif */ }
     for (const a of ['play', 'pause'] as const) try { ms.setActionHandler(a, () => this.onPlayPause()); } catch { /* facultatif */ }
   }
   state(running: boolean) { if (this.wanted && navigator.mediaSession) navigator.mediaSession.playbackState = running ? 'playing' : 'paused'; }
   stop() {
     this.wanted = false;
+    this.shown = '';
     this.audio?.pause();
     if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; }
   }
