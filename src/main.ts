@@ -14,6 +14,7 @@ import { every, onWake, isAndroid, KeepAlive, FloatingWindow } from './backgroun
 import { newVersion } from './update';
 import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
+import { setupCall } from './callui';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
@@ -3457,6 +3458,13 @@ const tv = new TvLink(() => ({
   ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);
+const call = setupCall({
+  mp, tv,
+  name: () => group.ensureName(),
+  // le micro a pu interrompre le son de fond qui garde l'appli éveillée : on le relance (raccrocher est un geste)
+  onEnd() { if (keepAlive.on && !keepAlive.playing) { keepAlive.stop(); syncKeep(); keepAlive.state(running); } },
+});
+{ const before = mp.onGroup; mp.onGroup = () => { before?.(); call.sync(); }; }
 let tvError = 0;
 function renderTv() {
   $('tv-off').classList.toggle('hidden', tv.live);

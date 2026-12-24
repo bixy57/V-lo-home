@@ -1,6 +1,7 @@
 // Page pour la télé : affiche un code, attend le téléphone, puis dessine la route et les compteurs reçus.
 import { SteadyChannel } from './multiplayer';
-import { TvSetup, TvTick, TV_ALPHABET, cleanCode, unpackRoute } from './tvlink';
+import { TvSetup, TvTick, TvCall, TvCallMsg, TV_ALPHABET, cleanCode, unpackRoute } from './tvlink';
+import { Link, Signal, callSupported } from './call';
 import { Route, virtualLoop } from './route';
 import { drawQr } from './group';
 import { newVersion } from './update';
@@ -94,14 +95,52 @@ function applyTick(k: TvTick) {
   el('note').innerHTML = !k.run && k.t > 0 ? '<span>En pause</span>' : '';
 }
 
+// ---- Appel du groupe : images des autres, relayées par le téléphone (la voix reste sur le téléphone) ----
+const faces = new Map<string, { box: HTMLElement; link?: Link; at: number }>();
+function face(id: string) {
+  let f = faces.get(id);
+  if (!f) {
+    const box = document.createElement('div');
+    box.innerHTML = '<video muted playsinline autoplay></video><b></b><span></span>';
+    box.querySelector('video')!.muted = true;
+    f = { box, at: Date.now() };
+    faces.set(id, f);
+  }
+  return f;
+}
+function dropFace(id: string) { const f = faces.get(id); f?.link?.close(); f?.box.remove(); faces.delete(id); }
+let callAt = 0;
+function applyCall(list: TvCall['list']) {
+  callAt = Date.now();
+  // une image peut arriver juste avant la liste : on ne retire que ce qui a été affiché ou a plus de 5 s
+  for (const [id, f] of [...faces]) if (!list.some((p) => p.id === id) && (f.box.parentNode || Date.now() - f.at > 5000)) dropFace(id);
+  for (const p of list.slice(0, 6)) {
+    const { box } = face(p.id);
+    if (!box.parentNode) el('call').appendChild(box);
+    box.className = `${p.talk ? 'talk ' : ''}${p.cam ? 'cam' : ''}`;
+    box.querySelector('b')!.textContent = p.name.trim().slice(0, 1).toUpperCase();
+    box.querySelector('span')!.textContent = p.name + (!p.on ? ' · connexion…' : p.mic ? '' : ' · micro coupé');
+  }
+}
+function callSignal(m: { id: string } & Signal) {
+  if (!callSupported()) return;
+  callAt = Date.now();
+  const f = face(m.id);
+  f.link ??= new Link({ caller: false, kinds: ['video'], send: (s) => net.send('call', { id: m.id, ...s }), onState: () => {},
+    onTrack: (t) => { const v = f.box.querySelector('video')!; v.srcObject = new MediaStream([t]); void v.play().catch(() => {}); } });
+  f.link.signal(m);
+}
+
 const net: SteadyChannel = new SteadyChannel(`velo-tv:${code}`, 'tv', (ch) => {
   ch.on('broadcast', { event: 'setup' }, ({ payload }) => { void applySetup(payload as TvSetup); net.send('tv', {}); });
   ch.on('broadcast', { event: 'ping' }, () => net.send('tv', { hello: true }));
   ch.on('broadcast', { event: 'tick' }, ({ payload }) => { if (setup) applyTick(payload as TvTick); else net.send('tv', { hello: true }); });
+  ch.on('broadcast', { event: 'call' }, ({ payload }) => { const m = payload as TvCallMsg; if ('list' in m) applyCall(m.list); else callSignal(m); });
 }, () => net.send('tv', { hello: true }), (s) => { el('w-net').textContent = s === 'on' ? 'Prêt, en attente du téléphone' : s === 'lost' ? 'Pas de réseau, je réessaie…' : 'Connexion…'; });
 
 setInterval(() => { if (net.status === 'on') net.send('tv', {}); }, 8000);
 setInterval(() => {
+  if (faces.size && Date.now() - callAt > 15000) for (const id of [...faces.keys()]) dropFace(id);
   if (!lastTick) return;
   const age = Date.now() - lastTick;
   if (age > 4000 && world) world.speedMs = 0;

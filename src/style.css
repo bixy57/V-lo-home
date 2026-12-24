@@ -463,3 +463,26 @@ body.tv-eco .power-row .main b { font-size: 7.4rem; } body.tv-eco .power-row b {
 .seg2.three { grid-template-columns: repeat(3, 1fr); } .seg2.three button { padding: 10px 4px; }
 .re-title { font-size: 2.6rem; }
 #sim-effort { margin-bottom: 8px; } #sim-effort b { font-size: 1.9rem; }
+
+/* Appel du groupe : vignettes au-dessus de la route, jamais sur la puissance ni sur les commandes */
+.call { position: fixed; z-index: 40; right: 10px; bottom: calc(150px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; color: #f4f2ec; pointer-events: none; }
+.call > * { pointer-events: auto; }
+.call-tiles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 262px; }
+.call-tile { position: relative; width: 104px; height: 78px; border-radius: 10px; overflow: hidden; background: #2a2f34; box-shadow: 0 0 0 1px rgba(255,255,255,.25); cursor: pointer; display: grid; place-items: center; }
+.call-tile b { font: 700 1.9rem/1 var(--num); padding-bottom: 16px; }
+.call-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .call-tile.cam video { opacity: 1; } .call-tile.self video { scale: -1 1; }
+.call-tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 6px; font-size: .82rem; background: rgba(18,21,24,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .call-tile span .i { width: 13px; height: 13px; margin-left: 5px; vertical-align: -2px; }
+.call-tile.talk { box-shadow: 0 0 0 3px #4fcf86; } .call-tile.off { opacity: .75; }
+.call.large .call-tile { width: 196px; height: 147px; }
+.call-bar { display: flex; gap: 6px; } .call-bar .round { background: rgba(18,21,24,.85); color: #f4f2ec; box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); } .call-bar .cut { background: #ffb340; color: #1a1000; } .call-bar .end { background: #d8322a; color: #fff; } .call-bar .end .i { rotate: 135deg; }
+.call-alone { margin: 0; background: rgba(18,21,24,.85); border-radius: 99px; padding: 5px 12px; font-size: .9rem; }
+.lob-call { margin-bottom: 12px; } .lob-call .hint { margin: 6px 0 0; }
+.ride-top .round.ring { background: var(--ok); color: #06170d; }
+body.riding .call { bottom: calc(232px + env(safe-area-inset-bottom)); }
+@media (orientation: landscape) and (min-width: 640px) {
+  body.riding .call { right: auto; left: 1.2vw; bottom: calc(1.8vh + 52px); align-items: flex-start; } body.riding .call-tiles { justify-content: flex-start; max-width: 48vw; }
+}
+/* téléphone couché : une seule ligne, sous le profil */
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 640px) { body.riding .call { flex-direction: row-reverse; align-items: flex-end; } body.riding .call:not(.large) .call-tile { width: 88px; height: 62px; } body.riding .call-tile.self { display: none; } }
+@media (min-width: 1000px) and (min-height: 700px) { .call:not(.large) .call-tile { width: 176px; height: 132px; } .call-tiles { max-width: 400px; } .call.large .call-tile { width: 280px; height: 210px; } body.riding .call.large .call-tiles { max-width: 60vw; } }
+body.in-call #page-group { padding-bottom: 260px; }
