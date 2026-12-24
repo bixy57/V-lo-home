@@ -102,8 +102,9 @@ setInterval(() => {
   if (!lastTick) return;
   const age = Date.now() - lastTick;
   if (age > 4000 && world) world.speedMs = 0;
-  if (age > 6000) el('note').innerHTML = '<span>Téléphone injoignable, je réessaie…</span>';
-  if (age > 60000) { lastTick = 0; setup = undefined; world?.stop(); el('hud').hidden = true; el('wait').hidden = false; }
+  if (age > 6000) el('note').innerHTML = '<span>Téléphone injoignable. La séance reprend dès que tu rouvres Vélo Maison.</span>';
+  if (age > 20 * 60000) { // bien plus long qu'un tour dans une autre appli
+    lastTick = 0; setup = undefined; world?.stop(); el('hud').hidden = true; el('wait').hidden = false; }
 }, 1000);
 
 // écran allumé et plein écran dès qu'on touche une touche de la télécommande

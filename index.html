@@ -584,6 +584,8 @@
           </div>
         </div>
         <div class="menu">
+          <button id="btn-float" class="hidden"><svg class="i"><use href="#i-expand"/></svg><span>Fenêtre flottante</span><em></em></button>
+          <button id="btn-keep" class="hidden"><svg class="i"><use href="#i-auto"/></svg><span>Rester actif en arrière-plan</span><em></em></button>
           <button id="hud-more"><svg class="i"><use href="#i-gauge"/></svg><span>Tous les compteurs</span><em></em></button>
           <button id="cam-btn"><svg class="i"><use href="#i-camera"/></svg><span>Vue</span><em></em></button>
           <button id="sv-btn"><svg class="i"><use href="#i-map"/></svg><span>Street View</span><em></em></button>
@@ -725,6 +727,17 @@
         <button id="sum-strava" class="big ghost hidden">Envoyer sur Strava</button>
         <button id="sum-fit" class="big ghost hidden">Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="draft-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Séance interrompue</h2>
+        <p id="draft-info"></p>
+        <p class="hint">Le téléphone avait fermé la page. Rien n’est perdu.</p>
+        <button id="draft-go" class="big">Reprendre</button>
+        <button id="draft-save" class="big ghost">Terminer et enregistrer</button>
+        <button id="draft-del" class="ghost wide">Supprimer</button>
       </div>
     </div>
 

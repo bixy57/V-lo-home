@@ -17,6 +17,11 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Mini-carte OpenStreetMap, profil d'altitude, et Street View si tu fournis une clé Google Maps
 - Cycliste animé vu de dos par-dessus Street View (pédale à ta cadence), avec les autres joueurs devant toi
 
+### Changer d'appli pendant une séance (Android)
+Android endort Chrome peu après qu'on l'a quitté. L'appli joue un son de fond inaudible pour l'éviter (menu « … » > Rester actif
+en arrière-plan) et propose une fenêtre flottante. Si le téléphone coupe quand même, tout se rebranche au retour, et une séance
+interrompue est proposée à la réouverture (copie toutes les 10 s, base IndexedDB `velo-maison-en-cours`).
+
 ### Obtenir une clé Google Maps (pour Street View)
 1. Va sur https://console.cloud.google.com/ et crée un projet.
 2. Active « Maps JavaScript API » (APIs & Services > Library).

@@ -1,6 +1,8 @@
 // Pilotage d'un home trainer via Bluetooth FTMS (Fitness Machine Service).
 // Spécification : Bluetooth SIG, Fitness Machine Service 1.0.
 
+import { every } from './background';
+
 const FTMS_SERVICE = 0x1826;
 const INDOOR_BIKE_DATA = 0x2ad2;
 const CONTROL_POINT = 0x2ad9;
@@ -50,55 +52,129 @@ export function parseHeartRate(v: DataView): number {
   return flags & 0x01 ? v.getUint16(1, true) : v.getUint8(1);
 }
 
-export class Trainer {
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Une opération Bluetooth peut ne jamais répondre après une coupure : on n'attend pas indéfiniment. */
+const within = <T>(p: Promise<T>, ms: number) => new Promise<T>((res, rej) => {
+  const t = setTimeout(() => rej(new Error('pas de réponse')), ms);
+  p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
+});
+
+/** Appareil Bluetooth qui se rebranche tout seul quand la liaison tombe (portée, téléphone endormi…). */
+abstract class SteadyDevice {
+  protected device?: BluetoothDevice;
+  private wanted = false;
+  private ready = false;
+  private retrying = false;
+  /** appelé à chaque coupure ou reconnexion */
+  onLink?: (on: boolean) => void;
+  name = '';
+  protected abstract filter: BluetoothServiceUUID;
+  protected abstract label: string;
+  /** branche les mesures ; rappelé à chaque reconnexion (les écouteurs sont des champs, donc jamais en double) */
+  protected abstract open(server: BluetoothRemoteGATTServer): Promise<void>;
+  /** petite lecture pour vérifier que l'appareil répond vraiment */
+  protected abstract probe(): Promise<unknown>;
+
+  get connected() { return this.ready && !!this.device?.gatt?.connected; }
+  get reconnecting() { return this.retrying; }
+
+  async connect() {
+    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [this.filter] }] });
+    this.name = this.device.name ?? this.label;
+    this.device.addEventListener('gattserverdisconnected', this.lost);
+    await this.open(await this.device.gatt!.connect());
+    this.ready = this.wanted = true;
+  }
+
+  private lost = () => {
+    const was = this.ready;
+    this.ready = false;
+    if (!this.wanted) { this.onLink?.(false); return; }
+    if (was) this.onLink?.(false);
+    void this.retry();
+  };
+
+  private async retry() {
+    if (this.retrying) return;
+    this.retrying = true;
+    for (let n = 0; this.wanted && !this.connected && n < 80; n++) {
+      try {
+        const gatt = this.device!.gatt!;
+        await within(this.open(await within(gatt.connect(), 12000)), 12000);
+        if (!this.wanted) { gatt.disconnect(); break; }
+        this.ready = true;
+      } catch {
+        this.device?.gatt?.disconnect(); // annule une tentative restée en suspens
+        await pause(Math.min(8000, 700 * 1.5 ** n));
+      }
+    }
+    this.retrying = false;
+    if (this.wanted) this.onLink?.(this.connected);
+  }
+
+  /** Au réveil du téléphone : la liaison peut sembler ouverte et être morte. */
+  async check() {
+    if (!this.wanted || this.retrying) return;
+    if (this.connected) {
+      try { await within(this.probe(), 3000); this.onLink?.(true); return; } catch { /* morte : on rebranche */ }
+      this.device?.gatt?.disconnect();
+    }
+    this.lost();
+  }
+
+  disconnect() { this.wanted = false; this.device?.gatt?.disconnect(); }
+  /** Remplacé par un autre appareil (ou par une nouvelle connexion au même). */
+  replacedBy(next: SteadyDevice) {
+    if (next === this) return;
+    this.wanted = false;
+    this.device?.removeEventListener('gattserverdisconnected', this.lost);
+    if (next.device !== this.device) this.device?.gatt?.disconnect();
+  }
+}
+
+export class Trainer extends SteadyDevice {
+  protected filter = FTMS_SERVICE;
+  protected label = 'Home trainer';
+  private feature?: BluetoothRemoteGATTCharacteristic;
   private cp?: BluetoothRemoteGATTCharacteristic;
-  private device?: BluetoothDevice;
   private queue: Promise<unknown> = Promise.resolve();
   private calib?: (e: CalibrationEvent) => void;
-  name = '';
   /** null = inconnu (caractéristique illisible) */
   spinDownSupported: boolean | null = null;
 
-  constructor(private onData: DataListener, private onDisconnect: () => void) {}
+  constructor(private onData: DataListener) { super(); }
 
-  get connected() { return !!this.device?.gatt?.connected; }
+  private gotData = (e: Event) => this.onData(parseIndoorBikeData((e.target as BluetoothRemoteGATTCharacteristic).value!));
+  private gotStatus = (e: Event) => this.onStatus((e.target as BluetoothRemoteGATTCharacteristic).value!);
+  private gotResponse = (e: Event) => this.onResponse((e.target as BluetoothRemoteGATTCharacteristic).value!);
 
-  async connect() {
-    this.device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [FTMS_SERVICE] }],
-    });
-    this.name = this.device.name ?? 'Home trainer';
-    this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
-    const server = await this.device.gatt!.connect();
+  protected async open(server: BluetoothRemoteGATTServer) {
+    this.queue = Promise.resolve(); // une commande restée sans réponse ne doit pas bloquer les suivantes
     const svc = await server.getPrimaryService(FTMS_SERVICE);
-
     const data = await svc.getCharacteristic(INDOOR_BIKE_DATA);
-    data.addEventListener('characteristicvaluechanged', (e) => {
-      const c = e.target as BluetoothRemoteGATTCharacteristic;
-      this.onData(parseIndoorBikeData(c.value!));
-    });
+    data.addEventListener('characteristicvaluechanged', this.gotData);
     await data.startNotifications();
 
     try {
-      const f = await (await svc.getCharacteristic(FEATURE)).readValue();
+      this.feature = await svc.getCharacteristic(FEATURE);
+      const f = await this.feature.readValue();
       // 2e mot de 32 bits = fonctions de consigne ; bit 11 = étalonnage (spin down)
       this.spinDownSupported = f.byteLength >= 8 ? !!(f.getUint32(4, true) & (1 << 11)) : null;
-    } catch { this.spinDownSupported = null; }
+    } catch { this.feature = undefined; this.spinDownSupported = null; }
 
     try {
       const st = await svc.getCharacteristic(MACHINE_STATUS);
-      st.addEventListener('characteristicvaluechanged', (e) => this.onStatus((e.target as BluetoothRemoteGATTCharacteristic).value!));
+      st.addEventListener('characteristicvaluechanged', this.gotStatus);
       await st.startNotifications();
     } catch { /* statut facultatif */ }
 
     this.cp = await svc.getCharacteristic(CONTROL_POINT);
-    this.cp.addEventListener('characteristicvaluechanged', (e) => this.onResponse((e.target as BluetoothRemoteGATTCharacteristic).value!));
+    this.cp.addEventListener('characteristicvaluechanged', this.gotResponse);
     await this.cp.startNotifications();
     await this.write([0x00]); // Request Control
     await this.write([0x07]); // Start / Resume
   }
-
-  disconnect() { this.device?.gatt?.disconnect(); }
+  protected probe() { return this.feature ? this.feature.readValue() : this.write([0x00]); }
 
   /** Étalonnage FTMS (« spin down ») : la machine indique les étapes via Fitness Machine Status. */
   async calibrate(onEvent: (e: CalibrationEvent) => void) {
@@ -163,20 +239,18 @@ export class Trainer {
   }
 }
 
-export class HeartRateStrap {
-  private device?: BluetoothDevice;
-  name = '';
-  constructor(private onHr: (bpm: number) => void) {}
-  get connected() { return !!this.device?.gatt?.connected; }
-  async connect() {
-    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [HR_SERVICE] }] });
-    this.name = this.device.name ?? 'Cardio';
-    const server = await this.device.gatt!.connect();
-    const c = await (await server.getPrimaryService(HR_SERVICE)).getCharacteristic(HR_MEASUREMENT);
-    c.addEventListener('characteristicvaluechanged', (e) =>
-      this.onHr(parseHeartRate((e.target as BluetoothRemoteGATTCharacteristic).value!)));
+export class HeartRateStrap extends SteadyDevice {
+  protected filter = HR_SERVICE;
+  protected label = 'Cardio';
+  private meter?: BluetoothRemoteGATTCharacteristic;
+  constructor(private onHr: (bpm: number) => void) { super(); }
+  private got = (e: Event) => this.onHr(parseHeartRate((e.target as BluetoothRemoteGATTCharacteristic).value!));
+  protected async open(server: BluetoothRemoteGATTServer) {
+    const c = (this.meter = await (await server.getPrimaryService(HR_SERVICE)).getCharacteristic(HR_MEASUREMENT));
+    c.addEventListener('characteristicvaluechanged', this.got);
     await c.startNotifications();
   }
+  protected probe() { return this.meter!.startNotifications(); }
 }
 
 const CPS_SERVICE = 0x1818;
@@ -200,36 +274,35 @@ export function parseCyclingPower(v: DataView) {
  * Sert aussi pour le D900 qui expose souvent ce service en plus du FTMS, ou pour des pédales/manivelle :
  * quand il est connecté, sa puissance et sa cadence remplacent celles du home trainer.
  */
-export class PowerMeter {
-  private device?: BluetoothDevice;
-  name = '';
+export class PowerMeter extends SteadyDevice {
+  protected filter = CPS_SERVICE;
+  protected label = 'Capteur de puissance';
+  private meter?: BluetoothRemoteGATTCharacteristic;
   private last?: { revs: number; time: number };
   private cadence = 0;
   private lastCrankAt = 0;
-  constructor(private onData: (d: { powerW: number; cadenceRpm?: number }) => void) {}
-  get connected() { return !!this.device?.gatt?.connected; }
-  async connect() {
-    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [CPS_SERVICE] }] });
-    this.name = this.device.name ?? 'Capteur de puissance';
-    const server = await this.device.gatt!.connect();
-    const c = await (await server.getPrimaryService(CPS_SERVICE)).getCharacteristic(CPS_MEASUREMENT);
-    c.addEventListener('characteristicvaluechanged', (e) => {
-      const m = parseCyclingPower((e.target as BluetoothRemoteGATTCharacteristic).value!);
-      const now = performance.now();
-      if (m.crank) {
-        if (this.last) {
-          const dr = (m.crank.revs - this.last.revs + 65536) % 65536;
-          const dt = ((m.crank.time - this.last.time + 65536) % 65536) / 1024;
-          if (dr > 0 && dt > 0) { this.cadence = Math.min(200, (dr / dt) * 60); this.lastCrankAt = now; }
-        }
-        this.last = m.crank;
-        if (now - this.lastCrankAt > 3000) this.cadence = 0; // plus de tour de pédalier depuis 3 s
+  constructor(private onData: (d: { powerW: number; cadenceRpm?: number }) => void) { super(); }
+  private got = (e: Event) => {
+    const m = parseCyclingPower((e.target as BluetoothRemoteGATTCharacteristic).value!);
+    const now = performance.now();
+    if (m.crank) {
+      if (this.last) {
+        const dr = (m.crank.revs - this.last.revs + 65536) % 65536;
+        const dt = ((m.crank.time - this.last.time + 65536) % 65536) / 1024;
+        if (dr > 0 && dt > 0) { this.cadence = Math.min(200, (dr / dt) * 60); this.lastCrankAt = now; }
       }
-      this.onData({ powerW: Math.max(0, m.power), cadenceRpm: m.crank ? Math.round(this.cadence) : undefined });
-    });
+      this.last = m.crank;
+      if (now - this.lastCrankAt > 3000) this.cadence = 0; // plus de tour de pédalier depuis 3 s
+    }
+    this.onData({ powerW: Math.max(0, m.power), cadenceRpm: m.crank ? Math.round(this.cadence) : undefined });
+  };
+  protected async open(server: BluetoothRemoteGATTServer) {
+    this.last = undefined;
+    const c = (this.meter = await (await server.getPrimaryService(CPS_SERVICE)).getCharacteristic(CPS_MEASUREMENT));
+    c.addEventListener('characteristicvaluechanged', this.got);
     await c.startNotifications();
   }
-  disconnect() { this.device?.gatt?.disconnect(); }
+  protected probe() { return this.meter!.startNotifications(); }
 }
 
 /** Faux home trainer pour tester l'interface sans matériel. */
@@ -249,7 +322,7 @@ export class SimulatedTrainer {
   private ergTarget?: number;
   private grade = 0;
   private hr = 85;
-  private timer?: number;
+  private stop?: () => void;
   private dist = 0;
   constructor(private onData: DataListener, private ftp: () => number = () => 200) {}
   save() {
@@ -267,7 +340,7 @@ export class SimulatedTrainer {
   }
   async connect() {
     this.connected = true;
-    this.timer = window.setInterval(() => {
+    this.stop = every(1000, () => {
       const want = this.wanted();
       const power = Math.max(0, want + (want > 0 ? (Math.random() - 0.5) * Math.min(16, want * 0.08) : 0));
       const cadence = this.simMode === 'manual' ? this.manualCadence
@@ -277,9 +350,9 @@ export class SimulatedTrainer {
       const hrTarget = Math.min(188, 92 + 88 * (power / Math.max(100, this.ftp())));
       this.hr += (hrTarget - this.hr) * 0.06;
       this.onData({ powerW: Math.round(power), cadenceRpm: Math.round(cadence), speedKmh: speed, distanceM: Math.round(this.dist), heartRate: Math.round(this.hr) });
-    }, 1000);
+    });
   }
-  disconnect() { clearInterval(this.timer); this.connected = false; }
+  disconnect() { this.stop?.(); this.connected = false; }
   async setTargetPower(w: number) { this.ergTarget = w; }
   spinDownSupported = true;
   async calibrate(onEvent: (e: CalibrationEvent) => void) {
