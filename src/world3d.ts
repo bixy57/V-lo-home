@@ -5,7 +5,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Route } from './route';
 import type { Kit } from './avatar';
 import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBale, fence, cow, wind } from './flora';
-import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
+import { kitFor, frameFor } from './kits';
+import { createRider, Rider3D } from './rider3d';
 import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
@@ -687,7 +688,7 @@ export class World3D {
     for (const c of real?.chunks ?? []) this.addReal(c);
     if (this.soft) this.simplify();
 
-    if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame }); this.scene.add(this.me.group); }
+    if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame, fine: true }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
   }
@@ -911,7 +912,7 @@ export class World3D {
   setKit(k: Kit) {
     this.kit = k;
     if (this.me) { this.scene.remove(this.me.group); this.me.dispose(); }
-    this.me = createRider(k, { frame: k.frame });
+    this.me = createRider(k, { frame: k.frame, fine: true });
     this.scene.add(this.me.group);
   }
 
@@ -1541,7 +1542,7 @@ export class RiderStage {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), new THREE.ShadowMaterial({ opacity: 0.22 }));
     ground.rotation.x = -Math.PI / 2; ground.position.z = 60; ground.receiveShadow = true;
     this.scene.add(ground);
-    this.me = createRider(kit, { frame: kit.frame });
+    this.me = createRider(kit, { frame: kit.frame, fine: true });
     this.scene.add(this.me.group);
     // à peu près la hauteur et l'inclinaison de la caméra Street View (≈ 2,3 m, légèrement vers le bas)
     this.camera.position.set(-0.5, 2.3, -4.8);
@@ -1551,7 +1552,7 @@ export class RiderStage {
 
   setKit(k: Kit) {
     this.scene.remove(this.me.group); this.me.dispose();
-    this.me = createRider(k, { frame: k.frame }); this.scene.add(this.me.group);
+    this.me = createRider(k, { frame: k.frame, fine: true }); this.scene.add(this.me.group);
     this.me.group.position.x = -0.9;
   }
 

@@ -1,7 +1,8 @@
 // Vie autour de la route : cyclistes d'en face, oiseaux, montgolfières, éoliennes. Peu d'objets, tous recyclés.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { createRider, kitFor, frameFor, Rider3D } from './rider3d';
+import { kitFor, frameFor } from './kits';
+import { createRider, Rider3D } from './rider3d';
 
 interface RoadPoint { x: number; y: number; z: number; dirX: number; dirZ: number; slope: number }
 export interface LifeView {
