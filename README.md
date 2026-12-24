@@ -45,7 +45,7 @@ interrompue est proposée à la réouverture (copie toutes les 10 s, base Indexe
 - La carte ne donne ni les façades ni les couleurs : leur style est inventé, selon la région et la taille du bâtiment
 - Les rues des parcours livrés sont dans `public/real` ; pour les autres (GPX, « Depuis chez moi »), elles viennent d'OpenStreetMap par Overpass pendant que tu roules, puis restent en cache
 - Menu « … » > Décor des parcours : « Vraies rues » ou « Paysage inventé »
-- Données © contributeurs OpenStreetMap (ODbL) et Overture Maps ; relief Mapzen, EU-DEM
+- Données © contributeurs OpenStreetMap (ODbL) et Overture Maps ; IGN (BD TOPO, RGE ALTI, BD ORTHO, Licence Ouverte) pour « Démo Michael » ; relief Mapzen, EU-DEM
 
 ## Bibliothèque et plans
 - Parcours tout prêts en Lorraine et dans les Vosges (Ballon d'Alsace, Schlucht, Donon, Planche des Belles Filles, Nancy–Toul, Metz–Pont-à-Mousson, Côtes de Meuse…), uniquement sur routes revêtues : Cuvry et les Vosges sont livrés avec l'appli, les autres sont calculés à la demande par BRouter puis gardés en cache

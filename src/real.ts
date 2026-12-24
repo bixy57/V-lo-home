@@ -10,8 +10,9 @@ export interface RealData {
   lat: number; lon: number;
   /** partie du parcours couverte (m) ; absent : tout */
   from?: number; to?: number;
-  /** bâtiments : genre, hauteur (dm), toit, couleur du toit, couleur des murs, contour */
-  b: [string | 0, number, string | 0, string | 0, string | 0, Ring][];
+  /** bâtiments : genre, hauteur (dm), toit, couleur du toit, couleur des murs, contour ;
+   *  puis, si l'IGN les donne : hauteur du toit au-dessus des murs (dm, -1 inconnue ; la hauteur est alors celle des murs), étages (0 inconnu), style (voir STYLE) */
+  b: [string | 0, number, string | 0, string | 0, string | 0, Ring, number?, number?, number?][];
   /** voies : 2 grande route, 1 rue, 0 desserte, 3 chemin, 4 piste ou trottoir, 5 rail */
   w: [number, string | 0, Ring][];
   /** surfaces : genre (voir AREA), contour puis trous */
@@ -22,8 +23,11 @@ export interface RealData {
   t: [string, number, number][];
   /** cols : nom, altitude (m, 0 si inconnue) */
   c?: [string, number, number, number][];
+  /** monuments modélisés à part (landmarks.ts) : nom, position, hauteurs et contours (dm) */
+  m?: [string, number, number, number[], ...Ring[]][];
 }
-export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vineyard: 5, orchard: 6, water: 7, grass: 8, paved: 9, cemetery: 10, scrub: 11 } as const;
+export const STYLE = { modern: 1, arcade: 2, stone: 3 } as const;
+export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vineyard: 5, orchard: 6, water: 7, grass: 8, paved: 9, cemetery: 10, scrub: 11, square: 12, city: 13 } as const;
 
 export const KZ = 110540;
 export const kxAt = (lat: number) => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -81,6 +85,7 @@ async function tile(key: string) {
 let index: Promise<Record<string, { lat: number; lon: number; len: number; via: [number, number][] }>> | undefined;
 /** Parcours livré avec ses rues : reconnu à son départ, sa longueur et ses points de passage (dans un sens ou l'autre). */
 async function shipped(route: Route): Promise<RealData | undefined> {
+  if (route.real) { const f = await fetch(`./real/${route.real}.json`); if (f.ok) return f.json(); }
   index ??= fetch('./real/index.json').then((r) => (r.ok ? r.json() : {})).catch(() => { index = undefined; return {}; });
   const all = await index, p = route.points[0], k = kxAt(p.lat);
   for (const [id, r] of Object.entries(all)) {

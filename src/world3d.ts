@@ -11,6 +11,8 @@ import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
+import { Landmarks } from './landmarks';
+import type { HouseLook } from './house';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
 import type { LiveSky } from './weather';
@@ -263,8 +265,10 @@ export class World3D {
   private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
   private town?: Town;
+  private tour?: { x: number; z: number; y: number; r: number; up: number; aim: number; a0: number; a1: number; t: number; out: number };
+  private marks?: Landmarks;
   /** maison du cycliste, lue sur son appareil : jamais envoyée ni enregistrée ailleurs */
-  private home?: { lat: number; lon: number };
+  private home?: { lat: number; lon: number; look?: HouseLook };
   private origin = { lat: 0, lon: 0, y0: 0 };
   private posts?: THREE.InstancedMesh;
   /** sol tel qu'il est dessiné : écarts latéraux des profils, hauteurs par rapport à la route, surface à recolorer */
@@ -319,13 +323,14 @@ export class World3D {
   }
 
   /** loop : parcours virtuel bouclé (la distance repart à zéro). */
-  build(route: Route, loop = false, real?: { dem?: Dem; chunks: RealData[]; home?: { lat: number; lon: number } }) {
+  build(route: Route, loop = false, real?: { dem?: Dem; chunks: RealData[]; home?: { lat: number; lon: number; look?: HouseLook } }) {
     this.loop = loop;
     this.home = real?.home;
     this.length = route.lengthM;
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
-    this.town?.dispose(); this.town = undefined;
+    this.town?.dispose(); this.town = undefined; this.tour = undefined;
+    this.marks?.dispose(); this.marks = undefined;
     this.others.forEach((o) => { this.scene.remove(o.group); o.dispose(); });
     this.others.clear();
     this.life?.reset();
@@ -851,10 +856,14 @@ export class World3D {
   addReal(data: RealData) {
     const town = (this.town ??= this.newTown());
     town.add(data);
+    if (data.m?.length) {
+      if (!this.marks) { this.marks = new Landmarks({ lat: this.origin.lat, lon: this.origin.lon, y: (x, z) => this.groundY(x, z), route: (x, z) => Math.abs(this.nearest(x, z)?.o ?? 999) }, this.soft || this.quality === 'light'); this.marks.setNight(this.ambience.time); this.scene.add(this.marks.group); }
+      this.marks.add(data);
+    }
     const S = this.samples, { off, eo, h, pos, col } = this.relief, n = off.length, c = new THREE.Color();
     const tone: Record<number, string> = {
       [AREA.built]: '#dfe6cf', [AREA.industry]: '#cfcabd', [AREA.forest]: '#8f8f62', [AREA.meadow]: '#ecf5cf', [AREA.vineyard]: '#d9c9a0', [AREA.orchard]: '#e4efc8',
-      [AREA.water]: '#8d9a8a', [AREA.grass]: '#ffffff', [AREA.paved]: '#c4c1b8', [AREA.cemetery]: '#d9d5ca', [AREA.scrub]: '#cdd1a2',
+      [AREA.water]: '#8d9a8a', [AREA.grass]: '#ffffff', [AREA.paved]: '#c4c1b8', [AREA.cemetery]: '#d9d5ca', [AREA.scrub]: '#cdd1a2', [AREA.square]: '#d8cfbe', [AREA.city]: '#cfc6b6',
     };
     const from = Math.max(0, Math.floor((data.from ?? 0) / STEP)), to = Math.min(S.length - 1, data.to === undefined ? S.length - 1 : Math.ceil(data.to / STEP));
     for (let i = from; i <= to; i++) for (let j = 0; j < n; j++) {
@@ -864,7 +873,7 @@ export class World3D {
       // les champs changent de culture de l'un à l'autre
       if (a === AREA.field) { const r = rand(Math.floor(x / 140) * 7 + Math.floor(z / 140) * 13); c.set(r < 0.35 ? '#ffd985' : r < 0.6 ? '#d3a27a' : '#c3dd8c'); } else c.set(tone[a] ?? '#f1f4e2');
       const f = 0.94 + rand(k) * 0.1; col.setXYZ(k, c.r * f, c.g * f, c.b * f);
-      if (a === AREA.water && ao > 6) { h[k] -= 1.3; pos.setY(k, pos.getY(k) - 1.3); }
+      if (a === AREA.water && ao > 6) { const y = pos.getY(k), w = town.waterAt(x, z), down = Math.max(1.3, w === undefined ? 0 : y - w + 1.6); h[k] -= down; pos.setY(k, y - down); }
     }
     col.needsUpdate = pos.needsUpdate = true;
     // décor inventé : retiré là où l'on connaît le vrai
@@ -889,6 +898,14 @@ export class World3D {
     t.setDetail([0.35, 0.65, 1][this.tier]);
     t.setNight(this.ambience.time);
     return t;
+  }
+
+  /** Survol d'un monument : la caméra tourne autour, puis revient derrière le cycliste. */
+  flyover(l?: { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number }) {
+    if (!l) { if (this.tour) this.tour.out = Math.max(this.tour.out, 0.001); return; }
+    if (!this.samples.length || this.loop) return;
+    const kx = 111320 * Math.cos((this.origin.lat * Math.PI) / 180), x = (l.lon - this.origin.lon) * kx, z = -(l.lat - this.origin.lat) * 110540;
+    this.tour = { ...l, x, z, y: this.groundY(x, z), a0: THREE.MathUtils.degToRad(l.a0), a1: THREE.MathUtils.degToRad(l.a1), t: 0, out: 0 };
   }
 
   /** Découpe un décor répété en carrés de 500 m, masqués quand ils sont loin ou hors champ. */
@@ -963,7 +980,7 @@ export class World3D {
   /** Herbe et cailloux : ni sur un trottoir, ni dans une rue, ni sous une maison. */
   private grows(x: number, z: number, d: number, o: number) {
     const t = this.town!, i = Math.round(this.wrap(d) / STEP);
-    return Math.abs(o) > t.walk(Math.min(this.samples.length - 1, i), o > 0) && !t.blocked(x, z);
+    return Math.abs(o) > t.walk(Math.min(this.samples.length - 1, i), o > 0) && !t.blocked(x, z) && t.area(x, z) !== AREA.city;
   }
 
   // filets d'air sur les bords, à partir d'environ 30 km/h
@@ -1306,7 +1323,7 @@ export class World3D {
     this.sun.color.copy(K.sunColor);
     this.sun.intensity = K.sunI;
     this.renderer.toneMappingExposure = K.exposure;
-    if (before.time !== K.time) this.town?.setNight(K.time);
+    if (before.time !== K.time) { this.town?.setNight(K.time); this.marks?.setNight(K.time); }
     if (this.cloudMat) { this.cloudMat.opacity = K.cloudOpacity; this.cloudMat.color.copy(K.cloudColor); }
     // sol : la blancheur suit l'altitude, donc un col peut être blanc au-dessus d'une vallée verte
     const [y0, c0, y1, c1] = K.cover;
@@ -1343,6 +1360,7 @@ export class World3D {
 
     // rues : en roulant, on ne prend que quelques millisecondes par image pour en construire de nouvelles
     this.town?.step(p.x, p.z, [380, 560, 760][this.tier], dt, vis < 0.5 ? 14 : 3.5);
+    this.marks?.step(p.x, p.z, dt, TIERS[this.tier].far);
 
     this.updateBeam();
     if (this.patch?.visible) { this.patch.position.copy(this.me.group.position); this.patch.position.y += 0.02; this.patch.quaternion.copy(this.me.group.quaternion); }
@@ -1424,6 +1442,19 @@ export class World3D {
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
+    if (this.tour) {
+      const T = this.tour, LAST = 11; T.t += Math.min(dt, 0.1);
+      if (T.t > LAST && !T.out) T.out = 0.001;
+      if (T.out) T.out += Math.min(dt, 0.1) / 1.6;
+      if (T.out >= 1) this.tour = undefined;
+      else {
+        const u = Math.min(1, T.t / LAST), a = T.a0 + (T.a1 - T.a0) * (calmMotion.matches ? 0.5 : u * u * (3 - 2 * u)), e = T.out * T.out * (3 - 2 * T.out), wide = this.camera.aspect < 1 ? 1.5 : 1;
+        const from = new THREE.Vector3(T.x + Math.cos(a) * T.r * wide, T.y + T.up * wide, T.z + Math.sin(a) * T.r * wide);
+        from.y = Math.max(from.y, this.groundY(from.x, from.z) + 4);
+        camAbs.lerpVectors(from, camAbs, e); lookAbs.lerpVectors(new THREE.Vector3(T.x, T.y + T.aim, T.z), lookAbs, e);
+        this.camera.position.copy(camAbs); this.camera.lookAt(lookAbs);
+      }
+    }
     this.dome.position.copy(camAbs); // sinon le ciel reste au départ et disparaît sur les longs parcours
     this.updateStreaks(rush, vis, dt);
     this.precip?.update(dt, camAbs, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))), calmMotion.matches ? 0.4 : [0.45, 0.7, 1][this.tier]);

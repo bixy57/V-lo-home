@@ -7,7 +7,7 @@ import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanP
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
 import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
-import { Route, parseGpx, positionAt, gradeAt, virtualLoop } from './route';
+import { Route, haversine, parseGpx, positionAt, gradeAt, virtualLoop } from './route';
 import { stepSpeed } from './physics';
 import { Scenery } from './scenery';
 import { Multiplayer, togetherFactor, refreshNet } from './multiplayer';
@@ -28,6 +28,8 @@ import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
+import { haltsOf, fromHome, NEAR_HOME, type Halt } from './demo';
+import { LOOK0, loadLook, saveLook, lookFromHash, type HouseLook } from './house';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
@@ -574,6 +576,7 @@ const powerUps = new PowerUps();
 let bots: Bot[] = [];
 const hare = loadHare();
 /** Course contre des coureurs virtuels en cours (grille, route, arrivée). */
+let halts: Halt[] = []; // monuments du parcours, en mode démo
 let race: { level: number; n: number; state: 'grid' | 'run' | 'end'; done: Map<string, number>; name: string } | null = null;
 const botsSel = $<HTMLSelectElement>('bots');
 const botCount = () => Number(botsSel.value) || 0;
@@ -979,8 +982,8 @@ $('btn-start').onclick = async () => {
     samples = [];
     elapsed = 0;
     distance = 0;
-    routeD = 0;
-    joinD = 0;
+    if (!halts.length || groupWk || mp.joined) routeD = 0; // en démo, on part du monument choisi
+    joinD = routeD;
     virtSpeed = 0;
     energyKj = 0;
     virtEle = 200; laps = [0]; lapStep = -1;
@@ -1449,6 +1452,7 @@ function render() {
   $('m-wkg').textContent = p3 !== undefined ? (p3 / profile.weightKg).toFixed(1).replace('.', ',') : '--';
   $('ride-title').textContent = mode === 'route' && route ? race?.name ?? route.name : mode === 'workout' ? workout.name : mode === 'ftp' ? 'Test FTP' : 'Sortie libre';
   drawPowerChart();
+  renderDemo();
   $('m-dist').textContent = (distance / 1000).toFixed(2).replace('.', ',');
   $('m-avgspd').textContent = elapsed ? ((distance / elapsed) * 3.6).toFixed(1).replace('.', ',') : '0,0';
   $('m-climb').textContent = String(Math.round(st.climb));
@@ -1803,10 +1807,79 @@ themeSel.onchange = () => { localStorage.setItem('theme', themeSel.value); apply
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 applyTheme();
 
+// ---- Mode démo : d'un monument à l'autre ----
+function jumpTo(d: number) { joinD += d - routeD; routeD = d; if (route) scenery.update(d); }
+function demoOn() { return halts.length > 0 && mode === 'route' && !race && !mp.joined; }
+/** Monument en cours : le dernier passé, ou celui juste devant. */
+function haltAt(d: number) { return halts.reduce((k, h, i) => (h.d <= d + 60 ? i : k), 0); }
+function renderDemo() {
+  $('demo-bar').classList.toggle('hidden', !demoOn());
+  $('rt-demo').classList.toggle('hidden', !halts.length);
+  $('rt-home').classList.toggle('hidden', !nearHome());
+  if (!demoOn()) return;
+  const sel = $<HTMLSelectElement>('demo-list'), i = haltAt(routeD);
+  if (sel.dataset.of !== route!.name + halts.length) {
+    sel.dataset.of = route!.name + halts.length;
+    sel.replaceChildren(...halts.map((h, k) => new Option(h.name, String(k))));
+  }
+  if (document.activeElement !== sel) sel.value = String(i);
+  $<HTMLButtonElement>('demo-prev').disabled = i === 0;
+  $<HTMLButtonElement>('demo-next').disabled = i === halts.length - 1;
+  $<HTMLButtonElement>('demo-look').disabled = !halts[i].look;
+}
+function see3d() {
+  if (scenery.view === '3d') return;
+  scenery.setView('3d'); viewSelect.value = '3d';
+  toast('Vue 3D choisie pour montrer les monuments (à changer dans Options).');
+}
+function goHalt(i: number) {
+  const h = halts[i]; if (!h) return;
+  see3d();
+  jumpTo(Math.max(0, h.d - 15));
+  st.lastEle = NaN; // sauter n'est pas monter
+  setupSegments(); // ni battre un record
+  scenery.flyover(h.look);
+  $<HTMLSelectElement>('demo-list').value = String(i);
+  applyResistance(); render();
+}
+$('demo-prev').onclick = () => goHalt(haltAt(routeD) - 1);
+$('demo-next').onclick = () => goHalt(haltAt(routeD) + 1);
+$('demo-look').onclick = () => { see3d(); scenery.flyover(halts[haltAt(routeD)]?.look); };
+$('demo-list').onchange = (e) => { const s = e.target as HTMLSelectElement; s.blur(); goHalt(Number(s.value)); };
+$('rt-demo').onclick = async () => {
+  if (!scenery.daylight) { scenery.daylight = true; void scenery.paintSky(); toast('Démo en plein jour. Pour l’heure réelle : Options › Heure.'); }
+  selectMode('route'); showPage('ride'); see3d();
+  if (!trainer?.connected) await startSimulation();
+  if (!running) $('btn-start').click();
+  scenery.flyover(halts[haltAt(routeD)]?.look);
+  renderDemo();
+};
+
+/** Départ de chez moi possible : adresse enregistrée sur l'appareil, assez près d'un parcours de démo. */
+function nearHome() {
+  const h = loadHome(), b = route?.base ?? route;
+  return !!h && !!b && haltsOf(b).length > 0 && haversine(h, b.points[0]) < NEAR_HOME;
+}
+const homeFirst = () => localStorage.getItem('demoFromHome') !== '0';
+$<HTMLInputElement>('rt-home-on').checked = homeFirst();
+$<HTMLInputElement>('rt-home-on').onchange = async (e) => {
+  const box = e.target as HTMLInputElement;
+  if (startedAt) { box.checked = !box.checked; toast('Termine d’abord ta sortie.'); return; }
+  localStorage.setItem('demoFromHome', box.checked ? '1' : '0');
+  if (route) await useRoute(await withHome(route.base ?? route));
+};
+/** Le parcours, prolongé depuis chez moi si c'est demandé et possible. */
+async function withHome(r: Route): Promise<Route> {
+  const h = loadHome();
+  if (!h || !homeFirst() || !haltsOf(r).length || haversine(h, r.points[0]) > NEAR_HOME) return r;
+  try { return await fromHome(r, h); }
+  catch { toast('Trajet depuis chez toi non calculé : le parcours part du village.'); return r; }
+}
+
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
   $('route-info').textContent = 'Chargement du parcours…';
   try {
-    await useRoute(parseGpx(await getGpx(), fallbackName));
+    await useRoute(await withHome(parseGpx(await getGpx(), fallbackName)));
   } catch (err) {
     $('route-info').textContent = `Erreur : ${(err as Error).message}`;
     toast(`Parcours non chargé : ${/fetch|network/i.test((err as Error).message) ? 'le serveur de tracés ne répond pas. Réessaie, ou prends un parcours imaginaire.' : (err as Error).message}`);
@@ -1825,6 +1898,8 @@ async function useRoute(r: Route) {
     routeD = 0;
     virtSpeed = 0;
     resetBots();
+    halts = haltsOf(r);
+    if (!halts.length) scenery.daylight = false;
     void loadGhost(r);
     setupSegments();
     $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
@@ -1971,7 +2046,7 @@ const mp = new Multiplayer(() => renderRiders());
 const playerName = () => group.name();
 const group = setupGroup({
   mp,
-  route: () => route,
+  route: () => route?.base ?? route, // le trajet depuis chez moi ne se partage pas
   useRoute,
   async loadLibrary(id) {
     const r = LIBRARY.find((x) => x.id === id)!;
@@ -1989,7 +2064,7 @@ const group = setupGroup({
     $('btn-start').click();
     routeD = joinD = fromM;
   },
-  jumpTo(d) { joinD += d - routeD; routeD = d; if (route) scenery.update(d); },
+  jumpTo,
   running: () => running,
   riding: () => !!startedAt,
   distance: () => routeD,
@@ -3049,6 +3124,7 @@ function renderHome() {
   const h = loadHome();
   $('home-set').classList.toggle('hidden', !!h);
   $('home-on').classList.toggle('hidden', !h);
+  $('rt-home').classList.toggle('hidden', !nearHome());
   if (!h) return;
   $('home-label').textContent = h.label;
   const box = $('home-km');
@@ -3089,6 +3165,30 @@ $('home-go').onclick = async () => {
   finally { $('home-go').textContent = 'Calculer la boucle'; }
 };
 renderHome();
+
+// ---- Ma maison : son apparence reste sur l'appareil, comme l'adresse ----
+{
+  const ids = ['type', 'side', 'tree', 'walls', 'roof', 'porch', 'garage'] as const;
+  const field = (k: string) => $<HTMLInputElement>(`hs-${k}`);
+  const sent = lookFromHash(location.hash);
+  if (sent) {
+    saveLook(sent);
+    history.replaceState(null, '', location.pathname + location.search);
+    setTimeout(() => toast(loadHome() ? 'Ta maison est enregistrée sur cet appareil.' : 'Ta maison est enregistrée. Indique ton adresse dans Parcours › Boucles depuis chez moi.'), 800);
+  }
+  const fill = () => {
+    const l = loadLook(), v = l ?? LOOK0;
+    field('on').checked = !!l; $('hs-set').classList.toggle('hidden', !l);
+    for (const k of ids) field(k).value = v[k];
+  };
+  const keep = () => {
+    saveLook(field('on').checked ? (Object.fromEntries(ids.map((k) => [k, field(k).value])) as unknown as HouseLook) : undefined);
+    $('hs-set').classList.toggle('hidden', !field('on').checked);
+    if (route) scenery.redraw();
+  };
+  for (const k of ['on', ...ids]) field(k).onchange = keep;
+  fill();
+}
 
 // ===================== Accueil « Aujourd'hui » =====================
 const todayIdx = () => (new Date().getDay() + 6) % 7; // 0 = lundi
@@ -3440,8 +3540,8 @@ $('plan-icu').onclick = async () => {
   $('ride-menu').addEventListener('click', paint);
   $('decor-btn').onclick = () => { scenery.setDecor(!scenery.decor); paint(); };
   $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
-  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); skyTick(); paint(); };
-  $('met-btn').onclick = () => { const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); skyNow = undefined; void scenery.applyAmbience(a); skyTick(); paint(); };
+  $('amb-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); skyTick(); paint(); };
+  $('met-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); skyNow = undefined; void scenery.applyAmbience(a); skyTick(); paint(); };
   paint();
   skyTick();
   every(1000, skyTick);
@@ -3463,7 +3563,7 @@ meteo.onChange = (ok, detail) => {
 /** Suit la météo et le soleil du lieu où l'on roule : relevé, physique, ciel. */
 function skyTick() {
   const a = scenery.ambience;
-  if (currentPage === 'ride' || running) meteo.follow(mode === 'route' ? route : undefined, a.weather === 'live');
+  if (currentPage === 'ride' || running) meteo.follow(mode === 'route' ? route?.base ?? route : undefined, a.weather === 'live');
   const w = a.weather === 'live' ? weatherHere() : undefined, cover = meteo.cover();
   const shown = !!here !== !!w;
   here = w;
@@ -3558,7 +3658,7 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
 };
 const tv = new TvLink(() => ({
   name: playerName(), ftp, kit: scenery.overlay.kit, ambience: { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
-  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
+  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, decor: route.real, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);
 const call = setupCall({
