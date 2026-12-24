@@ -9,6 +9,8 @@ import type { World3D, RiderStage } from './world3d';
 import { RealStream, realOn } from './real';
 import type { LiveSky } from './weather';
 import { loadHome } from './library';
+import { loadLook } from './house';
+import type { Look } from './demo';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
 
@@ -122,6 +124,15 @@ export class Scenery {
     this.loadReal(); this.worldRoute = undefined; void this.applyView();
   }
   get decor() { return realOn(); }
+  /** Mon départ et l'apparence de ma maison : lus sur l'appareil, pour le dessin seulement. */
+  private home() { const h = loadHome(); return h ? { ...h, look: loadLook() } : undefined; }
+  /** Redessine le parcours (maison modifiée). */
+  redraw() { this.worldRoute = undefined; void this.applyView(); }
+  /** Survol d'un monument, puis retour derrière le cycliste ; sans argument, arrête le survol. */
+  flyover(l?: Look) { this.pendingLook = this.world && this.worldRoute === this.route ? undefined : l; if (!this.pendingLook) this.world?.flyover(l); }
+  private pendingLook?: Look;
+  /** Démo lancée le soir : plein jour et beau temps, sans toucher au choix enregistré. */
+  daylight = false;
 
   /** Ambiance : heure ('auto' = heure réelle) et météo, gardées sur le téléphone. */
   get ambience(): { time: string; weather: string } {
@@ -140,9 +151,9 @@ export class Scenery {
   /** Peint le ciel du moment ; appelé aussi en roulant pour suivre la météo et le soleil. */
   async paintSky() {
     if (!this.world) return;
-    const a = this.ambience, m = await import('./world3d');
+    const a = this.daylight ? { time: 'day', weather: 'clear' } : this.ambience, m = await import('./world3d');
     const t = (a.time === 'auto' ? m.realTimeOfDay() : a.time) as import('./world3d').TimeOfDay;
-    this.world?.setAmbience(t, (a.weather === 'live' ? 'clear' : a.weather) as import('./world3d').Weather, this.live?.());
+    this.world?.setAmbience(t, (a.weather === 'live' ? 'clear' : a.weather) as import('./world3d').Weather, this.daylight ? undefined : this.live?.());
   }
   private markers: import('./world3d').Marker[] = [];
   setMarkers(ms: import('./world3d').Marker[]) {
@@ -280,7 +291,7 @@ export class Scenery {
         return this.showView();
       }
       if (this.building) return;
-      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks, home: loadHome() ?? undefined }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
+      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks, home: this.home() }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); if (this.pendingLook && target === this.route) { this.world.flyover(this.pendingLook); this.pendingLook = undefined; } }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? this.mates : this.otherDs;
       this.world.race = this.race;

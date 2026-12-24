@@ -13,6 +13,8 @@ export interface TvSetup {
   /** distance, latitude, longitude, altitude ; absent = boucle libre */
   pts?: [number, number, number, number][];
   routeName?: string;
+  /** nom du décor livré avec l'appli (public/real) */
+  decor?: string;
   climbM?: number;
   /** parcours imaginaire, ou paysage inventé demandé : pas de vraies rues */
   real?: boolean;
@@ -57,7 +59,7 @@ export function packRoute(r: Route): [number, number, number, number][] {
 export function unpackRoute(s: TvSetup): Route | undefined {
   if (!s.pts?.length) return undefined;
   const points: RoutePoint[] = s.pts.map(([d, lat, lon, ele]) => ({ d, lat, lon, ele }));
-  return { name: s.routeName ?? '', points, lengthM: points[points.length - 1].d, climbM: s.climbM ?? 0 };
+  return { name: s.routeName ?? '', real: s.decor, points, lengthM: points[points.length - 1].d, climbM: s.climbM ?? 0 };
 }
 
 export class TvLink {
@@ -91,7 +93,7 @@ export class TvLink {
   sendSetup(force = false) {
     if (!this.net) return;
     const s = this.getSetup();
-    const key = JSON.stringify([s.routeName, s.pts?.length, s.real, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
+    const key = JSON.stringify([s.routeName, s.decor, s.pts?.length, s.real, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
     if (!force && key === this.setupKey) return;
     this.setupKey = key;
     this.net.send('setup', s);

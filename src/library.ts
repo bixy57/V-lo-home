@@ -22,7 +22,7 @@ export interface LibraryRoute {
 }
 
 const DEPT: Record<string, string> = {
-  'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
+  'demo-michael': 'Moselle (57)', 'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
   planche: 'Haute-Saône (70)', 'nancy-toul': 'Meurthe-et-Moselle (54)', 'metz-pam': 'Moselle (57)', 'cotes-meuse': 'Meuse (55)',
   'b-malzeville': 'Meurthe-et-Moselle (54)', 'b-sion': 'Meurthe-et-Moselle (54)', 'b-cotes-toul': 'Meurthe-et-Moselle (54)', 'b-luneville': 'Meurthe-et-Moselle (54)',
   'b-madine': 'Meuse (55)', 'b-gorze': 'Moselle (57)', 'b-trois-frontieres': 'Moselle (57)', 'b-bitche': 'Moselle (57)',
@@ -34,6 +34,15 @@ const DEPT: Record<string, string> = {
 export const deptNum = (r: LibraryRoute) => Number(/\((\d+)\)/.exec(r.dept ?? '')?.[1] ?? 0);
 
 const ONE_WAY: LibraryRoute[] = [
+  {
+    id: 'demo-michael',
+    name: 'Démo Michael',
+    region: 'Moselle',
+    terrain: 'vallonné',
+    lengthKm: 49,
+    description: 'De Cuvry à Pont-à-Mousson par la cathédrale de Metz, un tour dans le Waves, l’aqueduc de Jouy et la côte d’Arry. Avec un bouton pour sauter d’un monument à l’autre.',
+    via: [[49.0439, 6.1594], [49.1201, 6.1744], [49.083, 6.1043], [48.9917, 6.0648], [48.9029, 6.0545]],
+  },
   {
     id: 'ballon-alsace',
     name: "Ballon d'Alsace par Saint-Maurice",
@@ -240,7 +249,7 @@ function virtualGpx(r: LibraryRoute) {
 }
 
 /** Tracés livrés avec l'appli. */
-const SHIPPED = new Set(['t-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+const SHIPPED = new Set(['demo-michael', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
   'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
 const CACHE = 'route-cache2:';
@@ -287,20 +296,23 @@ export async function fetchLibraryGpx(r: LibraryRoute): Promise<string> {
   if (SHIPPED.has(r.id)) {
     const res = await fetch(`./routes/${r.id}.gpx`);
     if (!res.ok) throw new Error(`Parcours introuvable (${res.status})`);
-    return named(await res.text());
+    return named(await res.text()).replace('<gpx', `<gpx data-real="${r.id}"`);
   }
   const cached = localStorage.getItem(CACHE + r.id);
   if (cached) return named(cached);
-  const via = r.loop ? [...r.via, r.via[0]] : r.via;
+  const gpx = await roadGpx(r.loop ? [...r.via, r.via[0]] : r.via);
+  try { localStorage.setItem(CACHE + r.id, gpx); } catch { /* cache plein : tant pis */ }
+  return named(gpx);
+}
+/** Itinéraire sur route revêtue entre des points [lat, lon], calculé par BRouter. */
+export async function roadGpx(via: [number, number][]): Promise<string> {
   const lonlats = via.map(([lat, lon]) => `${lon},${lat}`).join('|');
   const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=${await roadProfile()}&alternativeidx=0&format=gpx`;
   const res = await fetch(url);
   if (!res.ok) { profile = undefined; throw new Error(`Calcul du parcours impossible (${res.status})`); }
   const raw = await res.text();
   if (!raw.includes('<trkpt')) throw new Error('Parcours introuvable');
-  const gpx = trimSpurs(raw);
-  try { localStorage.setItem(CACHE + r.id, gpx); } catch { /* cache plein : tant pis */ }
-  return named(gpx);
+  return trimSpurs(raw);
 }
 
 // ---------- Mon point de départ (gardé seulement sur le téléphone) ----------

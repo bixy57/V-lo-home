@@ -15,6 +15,10 @@ export interface Route {
   climbM: number;
   /** boucle inventée : ses coordonnées ne correspondent à aucune vraie route */
   imaginary?: boolean;
+  /** rues livrées à utiliser (public/real), même si le parcours a été prolongé depuis chez soi */
+  real?: string;
+  /** parcours public d'origine, quand celui-ci part de chez moi : seul lui peut être partagé */
+  base?: Route;
 }
 
 const R = 6371000;
@@ -75,7 +79,8 @@ export function parseGpx(xml: string, fallbackName = 'Parcours'): Route {
 
   const name = doc.getElementsByTagName('name')[0]?.textContent?.trim() || fallbackName;
   const imaginary = doc.documentElement.hasAttribute('data-imaginary');
-  return { name, points: pts, lengthM: pts[pts.length - 1].d, climbM: Math.round(climb), imaginary };
+  const real = doc.documentElement.getAttribute('data-real') ?? undefined;
+  return { real, name, points: pts, lengthM: pts[pts.length - 1].d, climbM: Math.round(climb), imaginary };
 }
 
 /** Position, altitude, cap et pente à la distance d. */

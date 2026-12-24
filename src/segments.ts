@@ -11,9 +11,11 @@ export interface Segment {
 }
 
 /** Clé stable d'un parcours (nom + longueur arrondie), pour les records et classements. */
-export const routeKey = (r: Route) => `${r.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}-${Math.round(r.lengthM / 100)}`;
+export const routeKey = (r: Route) => `${r.name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}-${Math.round((r.base ?? r).lengthM / 100)}`;
 
 export function detectSegments(route: Route): Segment[] {
+  // parti de chez moi : les segments restent ceux du parcours d'origine, décalés d'autant
+  if (route.base) { const off = route.lengthM - route.base.lengthM; return detectSegments(route.base).map((s) => ({ ...s, startM: s.startM + off, endM: s.endM + off })); }
   const step = 50;
   const n = Math.floor(route.lengthM / step);
   const ele = Array.from({ length: n + 1 }, (_, i) => positionAt(route, i * step).ele);

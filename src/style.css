@@ -269,6 +269,11 @@ body.hud-compact .stats .x, body.hud-compact .power em, body.hud-compact .power-
 .countdown.word { font-size: min(26vw, 40vh); }
 
 .ride-bottom { position: relative; z-index: 3; margin-top: auto; padding: 0 10px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
+#rt-demo { margin-top: 8px; }
+.demo-bar { display: grid; grid-template-columns: 48px minmax(0,1fr) 48px 48px; gap: 6px; padding: 6px; border-radius: 14px; background: var(--plate); width: 100%; max-width: 460px; justify-self: center; }
+.demo-bar button, .demo-bar select { min-height: 48px; padding: 0 10px; margin: 0; } .demo-bar button { display: grid; place-items: center; background: rgba(255,255,255,.16); color: var(--text); } .demo-bar button:disabled { opacity: .35; }
+.demo-bar select { width: 100%; font-size: 1.05rem; font-weight: 600; text-overflow: ellipsis; } .i.flip { transform: scaleX(-1); }
+.house-set { display: grid; gap: 10px; } .house-set label { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .house-set input[type=color] { width: 64px; height: 44px; padding: 3px; }
 .live-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 6px; }
 .live { background: var(--plate); border-radius: 99px; padding: 6px 14px; font-size: .95rem; text-align: center; }
 .live.warn { background: var(--warn); color: #1a1000; font-weight: 600; } .live.draft { background: var(--accent2); color: #07131d; font-weight: 500; }
