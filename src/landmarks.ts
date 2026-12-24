@@ -374,6 +374,68 @@ function cuvry(s: Site) { // église Saint-Martin : enduit clair, tuiles, cloche
   s.wall([-3, 10.9], [-0.2, 10.9], -0.6, 4, C.romanDoor, W, 1, [0, 1]);
 }
 
+// ---------- Restaurants de la zone commerciale, avant et après le Waves ----------
+/** forme du toit, hauteur, murs, soubassement, toit, bandeau, enseigne (texte, fond, lettres), couleur des terrasses */
+interface Diner { shape: 'flat' | 'hip' | 'round' | 'pyramid'; h: number; wall: string; base: string; roof: string; trim: string; sign: [string, string, string]; tent?: string }
+const DINERS: Diner[] = [
+  { shape: 'hip', h: 4, wall: '#efe6d2', base: '#8a5a44', roof: '#8a5f4d', trim: '#2f5f9e', sign: ['CROCODILE', '#1f6b3a', '#ffffff'] },
+  { shape: 'flat', h: 5.6, wall: '#a5543f', base: '#7b3c2e', roof: '#4c5053', trim: '#f2f0ea', sign: ['3 BRASSEURS', '#7a1f1a', '#f3dfa8'], tent: '#ef5a34' },
+  { shape: 'round', h: 3.6, wall: '#efe4cc', base: '#7a5a42', roof: '#4d555a', trim: '#3b3230', sign: ['PARRILLADA', '#1f1c1a', '#f0b23c'], tent: '#f7f7f4' },
+  { shape: 'flat', h: 4.6, wall: '#f3efe6', base: '#7a4a34', roof: '#4e4f52', trim: '#ffffff', sign: ['BUFFALO GRILL', '#b3221e', '#ffffff'], tent: '#c8322c' },
+  { shape: 'flat', h: 6, wall: '#59636b', base: '#3b4248', roof: '#5a5f63', trim: '#cfd4d6', sign: ['FOOD PLACE', '#2c3338', '#ffffff'] },
+  { shape: 'flat', h: 5, wall: '#efe9dc', base: '#8c8378', roof: '#b9bdbf', trim: '#d9dcdc', sign: ['POMODORO', '#b8281f', '#ffffff'], tent: '#f7f7f4' },
+  { shape: 'flat', h: 6, wall: '#6a6f74', base: '#4a4f54', roof: '#8d9297', trim: '#e6e8e8', sign: ['V and B', '#e0a21c', '#1c1c1c'] },
+  { shape: 'pyramid', h: 3.8, wall: '#efe3c8', base: '#8a4a35', roof: '#454c52', trim: '#7a2a22', sign: ['DEL ARTE', '#8e1f22', '#ffffff'] },
+  { shape: 'flat', h: 5, wall: '#efeae2', base: '#3a3633', roof: '#55595c', trim: '#c4202a', sign: ['KFC', '#c4202a', '#ffffff'] },
+  { shape: 'flat', h: 5, wall: '#b06a4a', base: '#3a2d27', roof: '#bdb3a4', trim: '#2a2f3a', sign: ['AU BUREAU', '#1d2436', '#e9c56a'], tent: '#3f59a8' },
+  { shape: 'flat', h: 5, wall: '#f1efe8', base: '#2f6f88', roof: '#2f9ab8', trim: '#e9eef0', sign: ['LÉON', '#1d6f8d', '#ffffff'], tent: '#3aa0c0' },
+];
+/** Toutes les enseignes sur une seule image : une seule passe de dessin. */
+function signs() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024; const x = c.getContext('2d')!; x.textAlign = 'center'; x.textBaseline = 'middle';
+  DINERS.forEach(({ sign: [t, bg, fg] }, i) => { const u = (i % 2) * 512, v = Math.floor(i / 2) * 128; x.fillStyle = bg; x.fillRect(u, v, 512, 128); x.fillStyle = fg; x.font = "700 92px 'Barlow Condensed', sans-serif"; x.fillText(t, u + 256, v + 70, 470); });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function restos(s: Site, g: Ground, rings: Pt[][], count: number[]) {
+  const S = new Buf(), mid = (r: Pt[]): Pt => { const xs = r.map((q) => q[0]), zs = r.map((q) => q[1]); return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2]; };
+  let k = 0;
+  DINERS.forEach((D, i) => {
+    const r = rings[k], more = rings.slice(k + 1, k + Math.round(count[i])); k += Math.round(count[i]); if (!r) return;
+    let a = 0; r.forEach((q, j) => { const e = r[(j + 1) % r.length]; a += q[0] * e[1] - e[0] * q[1]; }); const cw = a > 0 ? 1 : -1, c = mid(r);
+    // posé sur le point le plus haut de son contour, avec un soubassement : rien ne flotte dans la pente
+    const y0 = Math.max(...r.map((q) => { const p = s.p(...q, 0); return g.y(p[0], p[2]); })) - s.y + 0.05, H = y0 + D.h, sides = r.map((q, j) => { const e = r[(j + 1) % r.length], l = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1; return { q, e, l, n: [((e[1] - q[1]) * cw) / l, (-(e[0] - q[0]) * cw) / l] as Pt }; });
+    for (const { q, e, l, n } of sides) {
+      s.wall(q, e, y0 - 3, y0 + 0.5, C.blank, D.base, 1, n);
+      s.wall(q, e, y0 + 0.5, H - 0.9, l > 4 ? (i === 4 || i === 6 ? C.shop : C.oneWin) : C.blank, i === 4 || i === 6 ? '#ffffff' : D.wall, Math.max(1, Math.round(l / (i === 4 || i === 6 ? 6 : 4))), n); s.wall(q, e, H - 0.9, H, C.blank, D.shape === 'flat' ? D.trim : D.wall, 1, n);
+    }
+    if (D.shape === 'flat') {
+      s.poly(r, H - 0.35, D.roof); // acrotère : le toit est un peu plus bas que son bord
+      for (const { q, e, n } of sides) { const o = 0.35, w = (p: Pt, d: number): Pt => [p[0] - n[0] * d, p[1] - n[1] * d]; s.plain.color(D.trim).quad(s.p(...q, H), s.p(...e, H), s.p(...w(e, o), H), s.p(...w(q, o), H), [0, 1, 0]); s.plain.color(D.trim, 0.85).quad(s.p(...w(q, o), H - 0.35), s.p(...w(e, o), H - 0.35), s.p(...w(e, o), H), s.p(...w(q, o), H), s.dir(-n[0], -n[1])); }
+    } else {
+      // toit en pente : il déborde des murs et monte vers un faîte (croupe) ou une pointe
+      const out = r.map((q): Pt => { const l = Math.hypot(q[0] - c[0], q[1] - c[1]) || 1; return [q[0] + ((q[0] - c[0]) / l) * 0.9, q[1] + ((q[1] - c[1]) / l) * 0.9]; });
+      const L = sides.reduce((m, q) => (q.l > m.l ? q : m)), W = Math.min(...sides.map((q) => q.l)), ax: Pt = [(L.e[0] - L.q[0]) / L.l, (L.e[1] - L.q[1]) / L.l], half = D.shape === 'hip' ? (L.l - W) / 2 : 0, top = H + (D.shape === 'hip' ? 4 : D.shape === 'round' ? 5 : 4.5);
+      const ridge = (q: Pt): Pt => { const t = Math.max(-half, Math.min(half, ((q[0] - c[0]) * ax[0] + (q[1] - c[1]) * ax[1]) * 3)); return [c[0] + ax[0] * t, c[1] + ax[1] * t]; };
+      out.forEach((q, j) => { const e = out[(j + 1) % out.length], n = sides[j].n, p1 = ridge(q), p2 = ridge(e), N = s.dir(n[0] * 0.6, n[1] * 0.6, 0.9); s.plain.color(D.roof, 0.93 + 0.07 * (j % 2)); s.plain.quad(s.p(...q, H - 0.15), s.p(...e, H - 0.15), s.p(...p2, top), s.p(...p1, top), N); s.plain.color(D.trim).quad(s.p(...q, H - 0.4), s.p(...e, H - 0.4), s.p(...e, H - 0.12), s.p(...q, H - 0.12), s.dir(n[0], n[1])); });
+    }
+    // enseigne sur les deux plus longs côtés
+    const u0 = (i % 2) / 2, v1 = 1 - Math.floor(i / 2) / 8, put = (m: Pt, n: Pt, w: number, y: number, h: number, o = 0.12) => { const t: Pt = [n[1], -n[0]], P = (e: number, q: number) => s.p(m[0] + t[0] * e + n[0] * o, m[1] + t[1] * e + n[1] * o, q); S.color('#fff').quad(P(-w, y), P(w, y), P(w, y + h), P(-w, y + h), s.dir(n[0], n[1]), [u0 + 0.004, v1 - 0.121, u0 + 0.496, v1 - 0.121, u0 + 0.496, v1 - 0.004, u0 + 0.004, v1 - 0.004]); };
+    const long = [...sides].sort((p, q) => q.l - p.l), first = long[0], list = D.shape === 'round' ? long.slice(0, 1) : [first, long.find((q) => q.n[0] * first.n[0] + q.n[1] * first.n[1] < -0.8), long.find((q) => Math.abs(q.n[0] * first.n[0] + q.n[1] * first.n[1]) < 0.3)];
+    for (const q of list) if (q) put([(q.q[0] + q.e[0]) / 2, (q.q[1] + q.e[1]) / 2], q.n, Math.min(4.4, q.l * 0.4), H - (D.shape === 'flat' ? 1.5 : 0.6), Math.min(2.2, q.l * 0.2), D.shape === 'flat' ? 0.12 : 1.05);
+    // totem au bord du parking, du côté de la route
+    let best: Pt | undefined, bd = 1e9;
+    for (let q = 0; q < 24; q++) { const t = (q / 24) * 6.2832; for (const R0 of [16, 22, 30]) { const p: Pt = [c[0] + Math.cos(t) * R0, c[1] + Math.sin(t) * R0], w = s.p(...p, 0), d = g.route(w[0], w[2]); if (d > 7 && d < bd && !rings.some((o) => { const m = mid(o); return Math.hypot(m[0] - p[0], m[1] - p[1]) < 11 && o !== r; }) && r.every((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) > 4)) { bd = d; best = p; } } }
+    if (best && bd < 60) { const w = s.p(...best, 0), y = g.y(w[0], w[2]) - s.y, l = Math.hypot(best[0] - c[0], best[1] - c[1]), n: Pt = [(best[1] - c[1]) / l, -(best[0] - c[0]) / l]; for (const e of [-1, 1]) s.bar(best[0] + n[1] * e * 1.4, best[1] - n[0] * e * 1.4, y - 0.5, 0.1, 6.4, 0.1, '#5a6066'); for (const e of [-1, 1]) put([best[0], best[1]], [n[0] * e, n[1] * e], 2.1, y + 4.6, 1.2); }
+    // terrasses : toiles tendues sur quatre poteaux ; pour le grill rouge et blanc, le premier contour est son faîtage
+    more.forEach((t, j) => {
+      const m = mid(t), ridge = i === 3 && j === 0, w = s.p(...m, 0), y = ridge ? H - 0.35 : g.y(w[0], w[2]) - s.y, lo = ridge ? y : y + 2.6, up = ridge ? H + 2.6 : lo + 1.5;
+      if (ridge) { const p = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], e0 = p(t[1], t[2]), e1 = p(t[3], t[0]); s.plain.color('#c8322c'); for (const [a1, b1, x1, x2] of [[t[0], t[1], e0, e1], [t[2], t[3], e1, e0]] as Pt[][]) s.plain.quad(s.p(...a1, lo), s.p(...b1, lo), s.p(...x1, up), s.p(...x2, up), s.dir((a1[0] + b1[0]) / 2 - m[0], (a1[1] + b1[1]) / 2 - m[1], 6)); s.tri(s.p(...t[1], lo), s.p(...t[2], lo), s.p(...e0, up), s.dir(e0[0] - m[0], e0[1] - m[1]), '#f3efe6'); s.tri(s.p(...t[3], lo), s.p(...t[0], lo), s.p(...e1, up), s.dir(e1[0] - m[0], e1[1] - m[1]), '#f3efe6'); return; }
+      t.forEach((q, z) => { const e = t[(z + 1) % t.length]; s.tri(s.p(...q, lo), s.p(...e, lo), s.p(...m, up), s.dir((q[0] + e[0]) / 2 - m[0], (q[1] + e[1]) / 2 - m[1], 3), D.tent ?? '#fff'); s.bar(q[0], q[1], y - 0.4, 0.05, 3, 0.05, '#e4e4e0'); });
+    });
+  });
+  s.signs.push({ t: signs(), b: S });
+}
+
 interface Item { id: string; x: number; z: number; rings: Pt[][]; hs: number[]; group?: THREE.Group }
 
 export class Landmarks {
@@ -418,6 +480,7 @@ export class Landmarks {
     else if (i.id === 'duroc') duroc((s = new Site(i.x, i.z, at(11, 88))), g, i.rings[0]);
     else if (i.id === 'ehpad') ehpad((s = new Site(i.x, i.z, at(-20, 5))), i.rings);
     else if (i.id === 'opera') opera((s = new Site(i.x, i.z, at(12, 20))), g);
+    else if (i.id === 'restos') restos((s = new Site(i.x, i.z, at(0, 0))), g, i.rings, i.hs);
     else if (i.id === 'arry') arry((s = new Site(i.x, i.z, at(-14, 8), 0.99, -0.1)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
     else return;

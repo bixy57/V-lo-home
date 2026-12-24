@@ -58,6 +58,12 @@ def loc(q,la,lo,s=.5):
 def geo(pts,la,lo): # contour relevé en mètres (x est, z sud) -> degrés
   k=111320*math.cos(math.radians(la));return Polygon([(lo+x/k,la-z/110540) for x,z in pts])
 SQUARE=geo([((x-500)*.3,(y-500)*.3) for x,y in[(290,760),(430,680),(500,655),(700,575),(735,610),(640,870),(530,1010),(480,1000),(330,770)]],48.9034,6.0548)
+# restaurants avant et après le Waves : emprise cartographiée, corrigée ou complétée (terrasses, stores) sur la photo aérienne, en mètres autour du bâtiment
+R=lambda *q:[((x-250)*.14,(y-250)*.14) for x,y in q]
+RESTOS=[(49.07894,6.104172,R((145,262),(220,352),(420,180),(350,108)),[]),(49.079237,6.104934,None,[R((253,108),(282,120),(270,160),(240,148)),R((290,85),(318,97),(305,138),(276,125))]),
+  (49.079528,6.105451,None,[R((320,205),(365,183),(395,235),(350,258))]),(49.079242,6.102709,None,[R((165,325),(320,205),(345,245),(190,365)),R((285,160),(320,130),(372,190),(335,222))]),
+  (49.078167,6.103357,None,[]),(49.078271,6.106813,None,[R((103,290),(140,270),(195,340),(155,378))]),(49.076999,6.105981,None,[]),(49.079782,6.101201,None,[]),(49.078482,6.101725,None,[]),
+  (49.076478,6.101254,None,[R((290,365),(345,320),(368,350),(315,395))]),(49.076319,6.101088,None,[])]
 GONE=[] # emprises retirées des bâtiments ordinaires
 def extra(P,enc):
   import emit
@@ -79,6 +85,12 @@ def extra(P,enc):
   put('aqueduc',49.0653,6.08,[])
   la,lo=48.9034,6.0548;put('duroc',la,lo,[loc(SQUARE,la,lo,.1)])
   la,lo=49.0418,6.1540;e=next(G[i] for i in T.query(Point(6.1537,49.04215).buffer(.0004)) if G[i].area*8.06e9>2300);put('ehpad',la,lo,[loc(q,la,lo,.3) for q in getattr(e,'geoms',[e])],[4.2])
+  la,lo=49.0785,6.1035;q=[];n=[]
+  for a,b,own,more in RESTOS: # un contour de bâtiment, puis ses terrasses ; n : nombre de contours de chacun
+    g=min((B[i][1] for i in tr.query(Point(b,a).buffer(.0006))),key=lambda g:g.distance(Point(b,a))+g.centroid.distance(Point(b,a)));GONE.extend([g]+[geo(m,a,b) for m in more+([own] if own else [])])
+    q+=[loc(geo(own,a,b) if own else g,la,lo,.3)]+[loc(geo(m,a,b),la,lo,.1) for m in more];n.append(1+len(more))
+  GONE.append(Point(6.10437,49.07868).buffer(.00006)) # petit pylône de façade, sans étage
+  put('restos',la,lo,q,n)
   return o
 def gone(q):return any(q.intersection(g).area>.4*q.area for g in GONE)
 

@@ -14,6 +14,7 @@ const STOPS: Record<string, Stop[]> = {
     { name: 'Cathédrale de Metz', lat: 49.12009, lon: 6.17435, look: { lat: 49.12022, lon: 6.17565, r: 150, up: 62, aim: 32, a0: 175, a1: 40 } },
     { name: 'Opéra-Théâtre', lat: 49.12112, lon: 6.17317, look: { lat: 49.12165, lon: 6.1727, r: 100, up: 34, aim: 6, a0: 25, a1: 110 } },
     { name: 'Temple Neuf', lat: 49.12096, lon: 6.17184, look: { lat: 49.12066, lon: 6.17195, r: 100, up: 34, aim: 17, a0: 120, a1: 0 } },
+    { name: 'Restos avant le Waves', lat: 49.07874, lon: 6.10395, look: { lat: 49.07918, lon: 6.10395, r: 112, up: 36, aim: 0, a0: 125, a1: 35 } },
     { name: 'Waves', lat: 49.08079, lon: 6.10077, look: { lat: 49.0820, lon: 6.1035, r: 330, up: 120, aim: 0, a0: 150, a1: 40 } },
     { name: 'Dans la boucle du Waves', lat: 49.08296, lon: 6.10432 },
     { name: 'Aqueduc de Jouy', lat: 49.06633, lon: 6.08065, look: { lat: 49.0653, lon: 6.0800, r: 85, up: 24, aim: 10, a0: -100, a1: -20 } },
