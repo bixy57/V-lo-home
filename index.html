@@ -152,25 +152,27 @@
         </div>
 
         <div class="hud">
+          <div class="meters">
           <div class="plate power">
             <div class="zones" id="zones"><span></span><span></span><span></span><span></span><span></span><span></span></div>
             <div class="power-row">
               <div class="side"><b id="m-hr">--</b><small>bpm</small><em id="mm-hr">moy – · max –</em></div>
-              <div class="main"><b id="m-power">--</b><small>watts · <span id="m-wkg">--</span> W/kg</small><em id="mm-power">moy – · max –</em></div>
+              <div class="main"><b id="m-power">--</b><small>watts<span class="wkg"> · <span id="m-wkg">--</span> W/kg</span></small><em id="mm-power">moy – · max –</em></div>
               <div class="side"><b id="m-cadence">--</b><small>tr/min</small><em id="mm-cad">moy – · max –</em></div>
             </div>
             <canvas id="power-chart" class="power-chart"></canvas>
           </div>
           <div class="plate stats" id="hud-stats">
-            <div><b id="m-speed">--</b><small>km/h</small></div>
+            <div class="speed"><b id="m-speed">--</b><small>km/h</small></div>
             <div><b id="m-dist">0,00</b><small>km</small></div>
             <div><b id="m-time">0:00</b><small>temps</small></div>
-            <div class="grade"><b><span id="hud-grade">0,0</span>%</b><small>pente</small></div>
+            <div class="grade"><b><span id="hud-grade">0,0</span><i>%</i></b><small>pente</small></div>
             <div class="x"><b id="m-avgspd">0,0</b><small>km/h moy.</small></div>
             <div class="x"><b id="m-climb">0</b><small>m D+</small></div>
             <div class="x"><b id="m-np">--</b><small>W norm.</small></div>
             <div class="x"><b id="m-tss">0</b><small>TSS</small></div>
             <div class="x"><b id="m-kcal">0</b><small>kcal</small></div>
+          </div>
           </div>
           <div class="under">
             <div id="grade-bar" class="hidden"><span id="hud-grade-bar"></span></div>
@@ -274,6 +276,7 @@
             <section class="controls">
               <button id="btn-start" class="big">Démarrer</button>
               <button id="btn-stop" class="big ghost" disabled>Terminer</button>
+              <button id="hud-peek" aria-label="Tous les compteurs" aria-expanded="false"><svg class="i"><use href="#i-gauge"/></svg></button>
             </section>
           </div>
         </div>
