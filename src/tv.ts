@@ -3,6 +3,7 @@ import { SteadyChannel } from './multiplayer';
 import { TvSetup, TvTick, TV_ALPHABET, cleanCode, unpackRoute } from './tvlink';
 import { Route, virtualLoop } from './route';
 import { drawQr } from './group';
+import { newVersion } from './update';
 import { drawElevation, esc } from './ui';
 import type { World3D, TimeOfDay, Weather } from './world3d';
 
@@ -24,6 +25,7 @@ let world: World3D | undefined;
 let worldKey = '';
 let ftp = 200;
 let lastTick = 0;
+let riding = false;
 
 
 async function applySetup(s: TvSetup) {
@@ -61,6 +63,7 @@ function drawProfile(d: number, others: TvTick['others']) {
 
 function applyTick(k: TvTick) {
   lastTick = Date.now();
+  riding = k.run;
   el('wait').hidden = true; el('hud').hidden = false;
   if (world) {
     world.d = k.d; world.speedMs = k.v / 3.6; world.cadence = k.run ? k.c ?? 0 : 0;
@@ -106,6 +109,13 @@ setInterval(() => {
   if (age > 20 * 60000) { // bien plus long qu'un tour dans une autre appli
     lastTick = 0; setup = undefined; world?.stop(); el('hud').hidden = true; el('wait').hidden = false; }
 }, 1000);
+
+// la télé reste souvent ouverte des jours : elle prend la nouvelle version toute seule, jamais pendant qu'on roule
+// (elle garde son code, le téléphone la retrouve sans rien refaire)
+setInterval(() => {
+  if (riding && Date.now() - lastTick < 20 * 60000) return;
+  void newVersion().then((n) => { if (n && !riding) location.reload(); });
+}, 3 * 60000);
 
 // écran allumé et plein écran dès qu'on touche une touche de la télécommande
 const awake = () => { void navigator.wakeLock?.request('screen').catch(() => {}); };
