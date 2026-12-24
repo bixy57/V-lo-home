@@ -339,7 +339,7 @@
         <h2 class="title">Rouler ensemble</h2>
         <div class="grp-start">
           <button id="grp-now" class="grp-big main"><svg class="i"><use href="#i-bike"/></svg><b>Rouler maintenant</b><span>Crée un groupe et envoie le lien. Tu donnes le départ quand tout le monde est là.</span></button>
-          <button id="grp-plan" class="grp-big"><svg class="i"><use href="#i-calendar"/></svg><b>Prévoir une sortie</b><span>Choisis le jour et l'heure. Le départ est automatique.</span></button>
+          <button id="grp-plan" class="grp-big"><svg class="i"><use href="#i-calendar"/></svg><b>Prévoir une sortie</b><span>Saisis la date et l'heure. Le départ est automatique.</span></button>
         </div>
         <form id="grp-join" class="grp-code">
           <label for="ev-code">On t'a donné un code ?</label>
@@ -658,13 +658,14 @@
 
     <div id="inv-sheet" class="sheet hidden">
       <div class="sheet-body inv">
-        <h2 id="inv-h" class="sheet-title">Prévoir une sortie</h2>
+        <h2 id="inv-h" class="sheet-title">Créer un groupe</h2>
         <h4 class="g-sub">Parcours</h4>
         <select id="inv-route"></select>
+        <h4 class="g-sub">Départ</h4>
+        <div class="seg2" id="inv-mode"><button data-m="now" class="on"><b>Maintenant</b><span>Tu donnes le départ</span></button><button data-m="later"><b>Date et heure</b><span>Départ automatique</span></button></div>
         <div id="inv-when-box">
-          <h4 class="g-sub">Départ</h4>
+          <div class="inv-custom"><label class="col">Date <input id="inv-date" type="date" required /></label><label class="col">Heure <input id="inv-time" type="time" required /></label></div>
           <div id="inv-when" class="chips wrap"></div>
-          <div id="inv-custom" class="inv-custom hidden"><input id="inv-date" type="date" /><input id="inv-time" type="time" step="300" /></div>
           <p id="inv-when-txt" class="inv-when-txt"></p>
         </div>
         <h4 class="g-sub">Ambiance</h4>

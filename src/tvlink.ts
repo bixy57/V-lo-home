@@ -55,6 +55,8 @@ export class TvLink {
   code = '';
   /** la télé répond */
   live = false;
+  /** elle a déjà répondu : même muette un moment, on reste relié */
+  paired = false;
   private lastSeen = 0;
   private setupKey = '';
   constructor(private getSetup: () => TvSetup, private onChange: (live: boolean, s: NetStatus) => void) {
@@ -69,6 +71,7 @@ export class TvLink {
       ch.on('broadcast', { event: 'tv' }, ({ payload }) => {
         this.lastSeen = Date.now();
         if ((payload as { hello?: boolean }).hello) this.sendSetup(true);
+        this.paired = true;
         if (!this.live) { this.live = true; this.onChange(true, this.status); }
       });
     }, () => { this.setupKey = ''; this.net?.send('ping', {}); this.sendSetup(true); }, (s) => this.onChange(this.live, s));
@@ -85,7 +88,7 @@ export class TvLink {
   close() {
     const n = this.net;
     this.net = undefined;
-    this.live = false;
+    this.live = this.paired = false;
     this.code = '';
     n?.close();
   }
