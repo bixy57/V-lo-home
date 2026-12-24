@@ -24,6 +24,7 @@ export interface TownGround {
   /** même endroit lors d'un passage précédent, ou -1 */
   twin: Int32Array;
   lat: number; lon: number;
+  home?: { lat: number; lon: number };
   floraMat: THREE.Material;
 }
 
@@ -192,11 +193,12 @@ class Buf {
 
 // ---------- Contenu d'un carré ----------
 
-interface Bld { k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; seed: number }
+interface Bld { k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number }
 interface Piece { k: number; ax: number; az: number; bx: number; bz: number; nax: number; naz: number; nbx: number; nbz: number; w: number; s: number }
 interface Area { k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
 interface Line { k: string; pts: number[] }
 interface Spot { k: string; x: number; z: number; n: Near; name?: string }
+interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' }
 interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; job?: Generator<void>; dirty?: boolean }
 
 const inside = (r: number[], x: number, z: number) => {
@@ -302,6 +304,12 @@ export class Town {
   /** débouchés de rues (trottoir coupé), par côté et tous les 2 m */
   private gaps: [Uint8Array, Uint8Array];
   private towns: { name: string; x: number; z: number }[] = [];
+  /** noms de rues : celui de la rue suivie en chaque point, plaques à poser aux carrefours et au début de chaque rue */
+  private own: (string | undefined)[];
+  private corners = new Map<number, { d: number; sg: number; name: string }[]>();
+  private starts = new Map<number, string>();
+  private cols: { i: number; name: string; ele: number }[] = [];
+  private home?: { d: number; i: number; sg: number; b?: Bld };
   private signals: { mesh: THREE.Mesh; d: number; x: number; z: number; cell: Cell; phase: number; heads: { p: THREE.Vector3[]; m: THREE.Mesh }[] }[] = [];
   private t = 0;
   private sortT = 0;
@@ -320,6 +328,7 @@ export class Town {
     this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;
+    this.own = new Array<string | undefined>(g.n);
     this.gaps = [new Uint8Array(m), new Uint8Array(m)];
     this.sx = kxAt(g.lat);
   }
@@ -380,7 +389,7 @@ export class Town {
     }
 
     const water: Area[] = [];
-    for (const [k, , ring] of D.w) this.way(k, dec(ring), once, touched);
+    for (const [k, name, ring] of D.w) this.way(k, name, dec(ring), once, touched);
     for (const [k, ...rs] of D.a) {
       const rings = rs.map(dec).filter((r) => r.length >= 6);
       if (!rings.length || !once(2, rings[0][0] + rings[0][2], rings[0][1] + areaOf(rings[0]) * 0.01)) continue;
@@ -435,7 +444,15 @@ export class Town {
     }
     for (const [name, x, y] of D.t) { const [px, pz] = pt(x, y); if (!this.towns.some((t) => t.name === name)) this.towns.push({ name, x: px, z: pz }); }
 
-    this.zones();
+    for (const [name, ele, x, y] of D.c ?? []) {
+      const [px, pz] = pt(x, y);
+      let i = 0, bd = 1e9;
+      for (let q = 0; q < g.n; q++) { const s = g.sample(q), d = Math.hypot(s.x - px, s.z - pz); if (d < bd - 1) { bd = d; i = q; } }
+      if (bd > 140 || this.cols.some((c) => c.name === name)) continue;
+      i = Math.max(2, Math.min(g.n - 3, i));
+      this.cols.push({ i: g.twin[i] >= 0 ? g.twin[i] : i, name, ele });
+    }
+    this.zones(); this.streets(); this.findHome();
     for (let i = from; i <= to; i++) { const s = g.sample(i), c = this.cell(key(s.x, s.z)); if (!c.road.includes(i)) c.road.push(i); touched.add(c); }
     for (const c of touched) { c.occ = undefined; if (c.group) c.dirty = true; }
     this.sortT = 0;
@@ -445,7 +462,7 @@ export class Town {
   }
 
   /** Découpe une voie en morceaux de 6 m ; celle du parcours est déjà dessinée, on la saute. */
-  private way(k: number, p: number[], once: (t: number, x: number, z: number) => boolean, touched: Set<Cell>) {
+  private way(k: number, name: string | 0, p: number[], once: (t: number, x: number, z: number) => boolean, touched: Set<Cell>) {
     if (p.length < 4) return;
     const w = [3.4, 5.4, 6.6, 2.6, 1.8, 3][k] ?? 4, q: number[] = [p[0], p[1]];
     for (let i = 2; i < p.length; i += 2) { const ax = p[i - 2], az = p[i - 1], len = Math.hypot(p[i] - ax, p[i + 1] - az), m = Math.max(1, Math.round(len / 6)); for (let j = 1; j <= m; j++) q.push(ax + ((p[i] - ax) * j) / m, az + ((p[i + 1] - az) * j) / m); }
@@ -459,7 +476,9 @@ export class Town {
       const r = this.g.near(mx, mz);
       if (!r) continue;
       const ao = Math.abs(r.o), par = Math.abs(((bx - ax) * r.dirX + (bz - az) * r.dirZ) / len);
+      if (name && k <= 2 && ao < 4 && par > 0.8) this.own[r.i] = name;
       if ((ao < 7 && par > 0.8 && k !== 5) || (ao < 2.4 && k !== 5) || (k === 4 && ao < 9)) continue; // la route du parcours, ou son propre trottoir
+      if (name && k <= 2 && ao < 8 && par < 0.8) this.corner(r, name, w);
       if (ao < 8 && k !== 4) for (const e of [[ax, az], [bx, bz], [mx, mz]]) {
         const u = this.g.near(e[0], e[1]);
         if (!u || Math.abs(u.o) < 1.2) continue;
@@ -469,6 +488,42 @@ export class Town {
       const c = this.cell(key(mx, mz));
       c.w.push({ k, ax, az, bx, bz, nax: nx[i], naz: nz[i], nbx: nx[i + 1], nbz: nz[i + 1], w, s }); touched.add(c);
     }
+  }
+
+  /** Rue qui débouche sur le parcours : sa plaque ira au coin, juste après le carrefour. */
+  private corner(r: Near, name: string, w: number) {
+    let { i, d } = r, sg = Math.sign(r.o) || 1;
+    const t = this.g.twin[i];
+    if (t >= 0) { const a = this.g.sample(i), b = this.g.sample(t); if (a.dirX * b.dirX + a.dirZ * b.dirZ < 0) sg = -sg; i = t; d = b.d; }
+    for (let q = -6; q <= 6; q++) if (this.corners.get(i + q)?.some((e) => e.name === name || (e.sg === sg && Math.abs(e.d - d) < 25))) return;
+    const l = this.corners.get(i) ?? []; l.push({ d: d + w / 2 + 2.2, sg, name }); this.corners.set(i, l);
+  }
+  /** Plaque au début de chaque rue suivie, puis rappel tous les 500 m. */
+  private streets() {
+    this.starts.clear();
+    let last = '', since = 0;
+    for (let i = 0; i < this.g.n; i++) {
+      if (!this.urban[i]) { last = ''; continue; }
+      const name = this.own[i];
+      if (!name || (name === last && (i - since) * this.g.step < 500)) continue;
+      let k = 0; for (let q = 1; q <= 9; q++) if (this.own[i + q] === name) k++;
+      if (k < 4) continue; // simple carrefour
+      if (this.g.twin[i] < 0) this.starts.set(i, name);
+      last = name; since = i;
+    }
+  }
+  private findHome() {
+    const h = this.g.home;
+    if (!h) return;
+    const x = (h.lon - this.g.lon) * this.sx, z = -(h.lat - this.g.lat) * KZ, n = this.g.near(x, z);
+    if (!n || Math.abs(n.o) > 150 || !this.covered[n.i]) return;
+    let b: Bld | undefined, bd = 30;
+    for (const e of this.around(x, z)) { if (e.area < 35 || e.k === 'd' || e.k === 'c' || e.role) continue; const d = inside(e.pts, x, z) ? 0 : Math.hypot(e.cx - x, e.cz - z) - Math.sqrt(e.area) / 2; if (d < bd) { bd = d; b = e; } }
+    if (this.home?.b) this.home.b.home = false;
+    if (b) b.home = true;
+    // au départ, le panneau est un peu devant : on le voit avant le premier coup de pédale
+    const d = Math.max(12, Math.min((this.g.n - 3) * this.g.step, (b?.n ?? n).d));
+    this.home = { d, i: Math.round(d / this.g.step), sg: Math.sign((b?.n ?? n).o) || 1, b };
   }
 
   /** Traversées d'agglomération : là où les maisons se suivent. */
@@ -574,7 +629,8 @@ export class Town {
   private *build(c: Cell): Generator<void> {
     const G = new THREE.Group(), g = this.g, M = this.mats;
     const walls = new Buf(), roof = new Buf(), pave = new Buf(), asph = new Buf(), over = new Buf(), mark = new Buf(), prop = new Buf(), glow = new Buf(), pool = new Buf(), water = new Buf();
-    const labels: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' }[] = [];
+    const labels: Label[] = [];
+    const at = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number): V3 => [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o];
     const trees: { k: number; x: number; z: number; s: number; o: number }[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
     const heads: { d: number; x: number; z: number; p: THREE.Vector3[]; rot: number }[] = [];
     const gy = (x: number, z: number, n?: Near) => g.y(x, z, n);
@@ -604,6 +660,27 @@ export class Town {
       if (++k % 40 === 0) yield;
     }
     yield;
+
+    // -- repères : cols, maison, panneaux de village au retour --
+    for (const e of this.cols) if (c.road.includes(e.i)) {
+      const d0 = g.sample(e.i).d, bus = [...this.cells.values()].some((q) => q.s.some((o) => o.k === 'bus_stop' && Math.abs(o.n.d - d0) < 12)); // pas caché par un abribus
+      const s = g.at(Math.max(8, d0 - (bus ? 16 : 0))), p = at(s, HALF + 2.6, 0), w = Math.min(3.8, Math.max(2.4, 0.7 + e.name.length * 0.16)), y = Math.max(p[1], gy(p[0], p[2])) + 1.5;
+      for (const k of [-1, 1]) prop.color('#6e5034').box(p[0] - s.dirZ * k * (w / 2 + 0.09), y - 2, p[2] + s.dirX * k * (w / 2 + 0.09), 0.09, e.ele ? 3.35 : 2.75, 0.09, -s.dirZ, s.dirX);
+      if (e.ele) this.panel(labels, prop, [p[0], y + 0.26, p[2]], s, w, 0.52, `altitude ${e.ele.toLocaleString('fr-FR')} m`, '#f3ead6', '#4a3018', true);
+      this.panel(labels, prop, [p[0], y + (e.ele ? 0.86 : 0.33), p[2]], s, w, 0.66, e.name, '#5d3d22', '#fff7e6', true);
+    }
+    if (this.home && c.road.includes(this.home.i)) {
+      const H = this.home, s = g.at(H.d), side = this.walk(H.i, H.sg > 0) || HALF + 1.9;
+      for (const sg of [1, -1]) { // deux fanions jaunes de part et d'autre de la route
+        const p = at(s, sg * (HALF + 0.9), 0); prop.color('#e9e9e6').pole(p[0], p[1] - 0.2, p[2], 0.05, 4.4);
+        const f = (a: number, h: number): V3 => [p[0] - s.dirZ * sg * a, p[1] + h, p[2] + s.dirX * sg * a];
+        prop.color('#ffc914').quad(f(0.05, 2.3), f(0.75, 2.5), f(0.75, 4.1), f(0.05, 4.1), [-s.dirX, 0, -s.dirZ]);
+      }
+      const p = at(s, H.sg * (Math.max(side, HALF + 1.9) - 0.1), 0);
+      for (const k of [-1, 1]) prop.color('#6e5034').pole(p[0] - s.dirZ * k * 0.7, p[1] - 0.3, p[2] + s.dirX * k * 0.7, 0.05, 2.2);
+      this.panel(labels, prop, [p[0], p[1] + 1.65, p[2]], s, 1.9, 0.5, 'CHEZ MOI', '#ffc914', '#17191b', true);
+    }
+    for (const i of c.road) { const t = g.twin[i]; if (t < 0 || !this.urban[i]) continue; const a = g.sample(i), b = g.sample(t); if (a.dirX * b.dirX + a.dirZ * b.dirZ < 0) this.townSign(i, at, prop, labels); }
 
     // -- route du parcours en agglomération : trottoirs, bordures, enrobé sans lignes de rive --
     for (const i of c.road) {
@@ -648,6 +725,9 @@ export class Town {
       // potelets
       for (const right of [false, true]) if (this.walk(i, right) > 0 && rnd(i * 3 + (right ? 1 : 0)) < 0.13 && !this.gaps[right ? 1 : 0][Math.floor(a.d / 2)]) { const p = e(a, (right ? 1 : -1) * (HALF + 0.4), CURB); prop.color('#39424a').pole(p[0], p[1], p[2], 0.06, 0.85); prop.color('#e9e9e6').pole(p[0], p[1] + 0.72, p[2], 0.064, 0.09); }
       this.townSign(i, e, prop, labels);
+      const own = this.starts.get(i);
+      if (own) this.street(labels, prop, a.d + (i > 1 && !this.urban[i - 2] ? 16 : 1), 1, own); // un peu après le panneau du village
+      for (const q of this.corners.get(i) ?? []) if (q.name !== this.own[i] && q.name !== own) this.street(labels, prop, q.d, q.sg, q.name);
       if (i % 12 === 0) yield;
     }
     yield;
@@ -655,7 +735,7 @@ export class Town {
     // -- bâtiments --
     k = 0;
     for (const b of c.b) {
-      this.house(b, walls, roof, prop, labels, bushes, trees, alsace);
+      this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace);
       // voiture devant la maison
       if (b.area > 60 && b.area < 400 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
         const sg = Math.sign(b.n.o) || 1, p = g.at(b.n.d + (rnd(b.seed + 41) - 0.5) * 9), o = sg * (b.min - 3.2), x = p.x - p.dirZ * o, z = p.z + p.dirX * o;
@@ -801,8 +881,24 @@ export class Town {
     this.group.add(G);
   }
 
+  /** Panneau face au cycliste, avec son dos ; lisible des deux côtés si besoin. */
+  private panel(labels: Label[], prop: Buf, c: V3, s: { dirX: number; dirZ: number }, w: number, h: number, text: string, bg: string, fg: string, both: boolean, kind?: Label['kind']) {
+    prop.color(both ? bg : '#9aa2a8').box(c[0], c[1] - h / 2, c[2], w / 2, h, 0.02, -s.dirZ, s.dirX);
+    for (const k of both ? [-1, 1] : [-1]) labels.push({ text, bg, fg, at: [c[0] + s.dirX * k * 0.035, c[1], c[2] + s.dirZ * k * 0.035], ux: s.dirZ * k, uz: -s.dirX * k, w, h, kind });
+  }
+  /** Plaque de rue bleue sur son poteau, au bord du trottoir. */
+  private street(labels: Label[], prop: Buf, d: number, sg: number, name: string) {
+    const g = this.g, gp = this.gaps[sg > 0 ? 1 : 0], from = d;
+    while (gp[Math.floor(d / 2)] && d < from + 8) d += 2;
+    const i = Math.min(g.n - 1, Math.round(d / g.step)), side = this.walk(i, sg > 0);
+    if (!side || gp[Math.floor(d / 2)]) return;
+    const w = Math.min(2.2, 0.4 + name.length * 0.08), s = g.at(d), o = sg * Math.max(HALF + 0.45, Math.min(side - 0.2, HALF + 0.45 + w / 2)), x = s.x - s.dirZ * o, z = s.z + s.dirX * o;
+    prop.color('#5a646c').pole(x, s.y, z, 0.035, CURB + 2.75);
+    this.panel(labels, prop, [x, s.y + CURB + 2.5, z], s, w, 0.38, name, '#1c3f94', '#ffffff', true, 'street');
+  }
+
   /** Panneaux d'entrée et de sortie, avec le vrai nom de la commune. */
-  private townSign(i: number, e: (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number) => V3, prop: Buf, labels: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' }[]) {
+  private townSign(i: number, e: (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number) => V3, prop: Buf, labels: Label[]) {
     const u = this.urban, n = this.g.n, start = i > 0 && !u[i - 1], end = i + 1 < n && !u[i + 1];
     if (!start && !end) return;
     let a = i, b = i;
@@ -815,11 +911,11 @@ export class Town {
     if (!name) return;
     const p = e(s, HALF + 1.5, 0), w = Math.min(2.4, 0.7 + name.length * 0.13);
     for (const k of [-1, 1]) prop.color('#9aa2a8').pole(p[0] - s.dirZ * k * w * 0.35, p[1] - 0.3, p[2] + s.dirX * k * w * 0.35, 0.035, 2.4);
-    labels.push({ text: name, bg: '#fbfbf8', fg: '#17191b', at: [p[0] - s.dirX * 0.06, p[1] + 1.75, p[2] - s.dirZ * 0.06], ux: -s.dirZ, uz: s.dirX, w, h: 0.6, kind: start ? 'town' : 'end' });
+    this.panel(labels, prop, [p[0] - s.dirX * 0.06, p[1] + 1.75, p[2] - s.dirZ * 0.06], s, w, 0.6, name, '#fbfbf8', '#17191b', false, start ? 'town' : 'end');
   }
 
   /** Station-service : auvent, pompes et totem. */
-  private pumps(x: number, z: number, n: Near, name: string, prop: Buf, glow: Buf, labels: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number }[]) {
+  private pumps(x: number, z: number, n: Near, name: string, prop: Buf, glow: Buf, labels: Label[]) {
     const y = this.g.y(x, z, n) + 0.05, ux = n.dirX, uz = n.dirZ, sg = Math.sign(n.o) || 1;
     prop.color('#8b8e91').box(x, y - 0.5, z, 8, 0.56, 5, ux, uz);
     prop.color('#eceeef').box(x, y + 4.4, z, 7, 0.75, 3.8, ux, uz); prop.color('#c8232c').box(x, y + 4.62, z, 7.04, 0.28, 3.84, ux, uz);
@@ -829,7 +925,7 @@ export class Town {
     labels.push({ text: (name || 'STATION-SERVICE').toUpperCase(), bg: '#c8232c', fg: '#fff', at: [x + tx * 3.88, y + 4.76, z + tz * 3.88], ux: tz, uz: -tx, w: 5, h: 0.62 });
   }
 
-  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, labels: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number }[], bushes: { x: number; z: number; s: number }[], trees: { k: number; x: number; z: number; s: number; o: number }[], alsace: boolean) {
+  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: { k: number; x: number; z: number; s: number; o: number }[], alsace: boolean) {
     const g = this.g, p = b.pts, n = p.length / 2, s = b.seed, town = this.urban[b.n.i] === 1, high = g.alt(b.n.i) > 520;
     let lo = 1e9, hi = -1e9;
     for (let i = 0; i < n; i++) { const y = g.y(p[i * 2], p[i * 2 + 1]); lo = Math.min(lo, y); hi = Math.max(hi, y); }
@@ -857,7 +953,7 @@ export class Town {
     if (k === 's') { row = b.area > 420 ? [ROW.glass, ROW.metal] : [ROW.shop, ROW.houseU]; if (b.area > 420) { floors = 1; fh = 4.6; wall = '#dfe3e5'; } else if (!b.h) floors = 2; }
     if (k === 'd') { row = [ROW.blank, ROW.blank]; fh = 2.4; floors = 1; }
     if (k === 'f') { row = [ROW.blank, ROW.stoneU]; fh = 3.8; wall = '#efe9dd'; }
-    if (k === 'c') { row = [ROW.stoneU, ROW.blank]; fh = Math.min(11, 5 + R.w * 0.7); floors = 1; wall = high || alsace ? '#d9a99a' : '#e3d1a8'; tile = SLATE[0]; }
+    if (k === 'c') { row = [ROW.blank, ROW.blank]; fh = Math.min(11, 4 + R.w * 0.65); floors = 1; wall = high ? '#f3eee2' : alsace ? '#e3b7a6' : '#f1e6cd'; tile = SLATE[0]; }
     if (k === 'r') { // simple auvent
       const y = hi + 3.6; prop.color('#c9ced1'); prop.poly(p, () => y); for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz) || 1; prop.color(b.role === 'essence' ? '#c8232c' : '#8b949a').quad([p[i * 2], y - 0.5, p[i * 2 + 1]], [p[j * 2], y - 0.5, p[j * 2 + 1]], [p[j * 2], y + 0.1, p[j * 2 + 1]], [p[i * 2], y + 0.1, p[i * 2 + 1]], [dz / l, 0, -dx / l]); if (l > 2) prop.color('#777f85').pole(p[i * 2] + (b.cx - p[i * 2]) * 0.08, lo, p[i * 2 + 1] + (b.cz - p[i * 2 + 1]) * 0.08, 0.1, y - lo); }
       return;
@@ -885,8 +981,10 @@ export class Town {
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
 
+    if (k === 'c') this.steeple(b, R, y0, base, fh, wall, tile, high, walls, roof, prop, glow);
+
     // -- toit --
-    const flat = b.roof === 'flat' || (!b.roof && (k === 'a' ? r(9) < 0.55 || floors > 5 : (k === 'i' || k === 's') && b.area > 420 ? r(9) < 0.6 : k === 'd' ? r(9) < 0.45 : false));
+    const flat = k !== 'c' && ( b.roof === 'flat' || (!b.roof && (k === 'a' ? r(9) < 0.55 || floors > 5 : (k === 'i' || k === 's') && b.area > 420 ? r(9) < 0.6 : k === 'd' ? r(9) < 0.45 : false)));
     if (flat) {
       prop.color('#8c8f90').poly(p, () => top - 0.05);
       for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz) || 1; prop.color(wall, 0.92).quad([p[i * 2], top - 0.05, p[i * 2 + 1]], [p[j * 2], top - 0.05, p[j * 2 + 1]], [p[j * 2], top + 0.4, p[j * 2 + 1]], [p[i * 2], top + 0.4, p[i * 2 + 1]], [dz / l, 0, -dx / l]); }
@@ -908,24 +1006,13 @@ export class Town {
         const v = 1 - 0.5 / ROWS; walls.color(timber ? '#efe4cf' : wall).tri(P(d * l, -w, top), P(d * l, w, top), P(d * l, 0, top + rise), [ux * d, 0, uz * d], 0.03, v);
       }
       if ((k === 'h' || k === 'p') && b.min < 60) { const a = (r(11) - 0.5) * l * 1.2, q = P(a, w * 0.25, top + rise * 0.55); roof.color('#a8705a').box(q[0], q[1], q[2], 0.35, rise * 0.45 + 0.9, 0.3, ux, uz); }
-      if (k === 'c') { // clocher côté ouest
-        const d = ux > 0 ? -1 : 1, q = Math.min(2.7, w * 0.75), t = P(d * (l - q * 0.6), 0, base), h = fh + rise + 5 + r(3) * 4, v0 = 1 - 0.98 / ROWS, v1 = 1 - 0.02 / ROWS;
-        for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nq: V3 = [ux * a - uz * c, 0, uz * a + ux * c], e = (m: number, y: number): V3 => [t[0] + nq[0] * q - nq[2] * m * q, y, t[2] + nq[2] * q + nq[0] * m * q];
-          walls.color(wall).quad(e(-1, base), e(1, base), e(1, y0 + h), e(-1, y0 + h), nq, [0, v0, 0.1, v0, 0.1, v1, 0, v1]);
-          prop.color('#4a3f36').quad([e(-0.35, 0)[0] + nq[0] * 0.03, y0 + h - 3, e(-0.35, 0)[2] + nq[2] * 0.03], [e(0.35, 0)[0] + nq[0] * 0.03, y0 + h - 3, e(0.35, 0)[2] + nq[2] * 0.03], [e(0.35, 0)[0] + nq[0] * 0.03, y0 + h - 0.8, e(0.35, 0)[2] + nq[2] * 0.03], [e(-0.35, 0)[0] + nq[0] * 0.03, y0 + h - 0.8, e(-0.35, 0)[2] + nq[2] * 0.03], nq);
-          const sp: V3 = [nq[0] * 0.95, 0.3, nq[2] * 0.95], o = 1.1;
-          tc().tri([t[0] + nq[0] * q * o - nq[2] * q * o, y0 + h, t[2] + nq[2] * q * o + nq[0] * q * o], [t[0] + nq[0] * q * o + nq[2] * q * o, y0 + h, t[2] + nq[2] * q * o - nq[0] * q * o], [t[0], y0 + h + q * 4.2, t[2]], sp);
-        }
-        prop.color('#c9a94a').pole(t[0], y0 + h + q * 4.2 - 0.3, t[2], 0.05, 1.5);
-      }
     } else {
       // contour quelconque : pans inclinés tout autour, faîte aplati (invisible depuis la rue)
-      let t = Math.min(R.w * 0.8, 4), q: number[] | undefined;
+      let t = Math.min(R.w * 0.8, k === 'c' ? 7 : 4), q: number[] | undefined;
       while (t > 0.4 && !(q = inset(p, t))) t *= 0.6;
       const ov = inset(p, -0.35) ?? p;
       if (!q) { tc().poly(p, () => top); return; }
-      const rise = t * (alsace ? 0.95 : 0.7);
+      const rise = t * (k === 'c' ? 1.05 : alsace ? 0.95 : 0.7);
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz) || 1, m = Math.hypot(t, rise);
         tc(0.94 + 0.06 * (i % 2)).quad([ov[i * 2], top - 0.25, ov[i * 2 + 1]], [ov[j * 2], top - 0.25, ov[j * 2 + 1]], [q[j * 2], top + rise, q[j * 2 + 1]], [q[i * 2], top + rise, q[i * 2 + 1]], [((dz / l) * rise) / m, t / m, ((-dx / l) * rise) / m], [0, 0, l / 2.6, 0, l / 2.6, m / 2.6, 0, m / 2.6]);
@@ -939,12 +1026,76 @@ export class Town {
     }
   }
 
+  /** Église : hautes fenêtres en arc, contreforts, clocher avec portail, rosace, horloge et flèche (à bulbe dans la montagne). */
+  private steeple(b: Bld, R: ReturnType<typeof rect>, y0: number, base: number, fh: number, wall: string, tile: string, high: boolean, walls: Buf, roof: Buf, prop: Buf, glow: Buf) {
+    const p = b.pts, n = p.length / 2, small = b.area < 95, r = (q: number) => rnd(b.seed + q);
+    /** baie en plein cintre posée sur un mur de normale nn, centrée en c */
+    const arch = (B: Buf, c: V3, nn: V3, half: number, h: number, out: number) => {
+      const P = (a: number, y: number): V3 => [c[0] - nn[2] * a + nn[0] * out, c[1] + y, c[2] + nn[0] * a + nn[2] * out];
+      B.quad(P(-half, 0), P(half, 0), P(half, h), P(-half, h), nn);
+      for (let i = 0; i < 6; i++) { const u = (i / 6) * Math.PI, v = ((i + 1) / 6) * Math.PI; B.tri(P(0, h), P(Math.cos(u) * half, h + Math.sin(u) * half), P(Math.cos(v) * half, h + Math.sin(v) * half), nn); }
+    };
+    const disc = (B: Buf, c: V3, nn: V3, rad: number, out: number) => {
+      const P = (a: number): V3 => [c[0] - nn[2] * Math.cos(a) * rad + nn[0] * out, c[1] + Math.sin(a) * rad, c[2] + nn[0] * Math.cos(a) * rad + nn[2] * out], o: V3 = [c[0] + nn[0] * out, c[1], c[2] + nn[2] * out];
+      for (let i = 0; i < 14; i++) B.tri(o, P((i / 14) * 6.2832), P(((i + 1) / 14) * 6.2832), nn);
+    };
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz);
+      if (l < 3) continue;
+      const nn: V3 = [dz / l, 0, -dx / l], m = Math.max(1, Math.floor(l / 4.6)), hw = small ? 0.4 : 0.62;
+      for (let q = 0; q < m; q++) {
+        const t = (q + 0.5) / m, c: V3 = [p[i * 2] + dx * t, y0 + fh * 0.3, p[i * 2 + 1] + dz * t];
+        prop.color('#e9dcc2'); arch(prop, [c[0], c[1] - 0.18, c[2]], nn, hw + 0.2, fh * 0.36 + 0.18, 0.03);
+        prop.color('#6d7f9c'); arch(prop, c, nn, hw, fh * 0.36, 0.06);
+        if (q && !small) { const e = q / m; prop.color(wall, 0.9).box(p[i * 2] + dx * e + nn[0] * 0.3, base, p[i * 2 + 1] + dz * e + nn[2] * 0.3, 0.32, y0 - base + fh * 0.78, 0.45, dx / l, dz / l); }
+      }
+    }
+    // clocher à l'ouest, au bout de la nef et dans l'emprise réelle
+    const { ux, uz, l } = R, d = ux > 0 ? -1 : 1, q = small ? 0.85 : Math.min(3.1, Math.max(1.7, R.w * 0.42));
+    let e = l - q, sd = d;
+    find: for (e = l - q; e > 0; e -= 1) for (const f of [d, -d]) if (inside(p, R.cx + ux * f * e, R.cz + uz * f * e)) { sd = f; break find; }
+    const x = R.cx + ux * sd * (e + 0.12), z = R.cz + uz * sd * (e + 0.12), rise = Math.min(11, R.w * 1.15);
+    const spire = small ? 1.8 : high ? 0 : q * (3 + r(5) * 1.6), want = small ? fh + rise + 1.6 : fh + Math.max(rise, 5) + 5 + r(3) * 4;
+    const h = !small && b.h > 16 ? Math.max(fh + 5, Math.min(45, b.h - (spire || q * 3))) : want, v = 1 - 0.5 / ROWS, top = y0 + h;
+    for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nq: V3 = [ux * a - uz * c, 0, uz * a + ux * c], E = (m: number, y: number, o = 1): V3 => [x + nq[0] * q * o - nq[2] * m * q * o, y, z + nq[2] * q * o + nq[0] * m * q * o], on = (y: number): V3 => E(0, y);
+      walls.color(wall, 0.97).quad(E(-1, base), E(1, base), E(1, top), E(-1, top), nq, [0, v, 0, v, 0, v, 0, v]);
+      if (small) { prop.color('#3f362f'); arch(prop, on(top - 1.3), nq, 0.4, 0.6, 0.03); }
+      else {
+        for (const s of [-0.42, 0.42]) { const c0 = E(s, top - 3.2); prop.color('#e9dcc2'); arch(prop, [c0[0], c0[1] - 0.12, c0[2]], nq, q * 0.25 + 0.12, 1.92, 0.03); prop.color('#40372f'); arch(prop, c0, nq, q * 0.25, 1.8, 0.05); }
+        const cy = top - 4.9, cr = Math.min(1.15, q * 0.42); // horloge : cadran éclairé la nuit
+        prop.color('#4b4640'); disc(prop, on(cy), nq, cr + 0.12, 0.04); glow.color('#ffffff'); disc(glow, on(cy), nq, cr, 0.07);
+        prop.color('#22252a'); const hand = (an: number, len: number, w: number) => { const f = (t: number, s: number): V3 => { const X = Math.sin(an) * t + Math.cos(an) * s, Y = Math.cos(an) * t - Math.sin(an) * s, o = on(cy + Y); return [o[0] - nq[2] * X + nq[0] * 0.1, o[1], o[2] + nq[0] * X + nq[2] * 0.1]; }; prop.quad(f(-0.1, -w), f(-0.1, w), f(len, w), f(len, -w), nq); };
+        hand(-0.95, cr * 0.55, 0.06); hand(1.05, cr * 0.82, 0.04);
+        if (a === sd) { // portail et rosace
+          const hw = Math.min(1.15, q * 0.5), o = on(y0);
+          prop.color('#e9dcc2'); arch(prop, o, nq, hw + 0.35, 2.5, 0.05); prop.color('#5b3a26'); arch(prop, o, nq, hw, 2.4, 0.08);
+          prop.color('#e9dcc2'); disc(prop, on(y0 + 5.6), nq, hw + 0.15, 0.04); prop.color('#7486b0'); disc(prop, on(y0 + 5.6), nq, hw - 0.1, 0.07);
+        }
+      }
+      // toit du clocher
+      const ring = high && !small ? [[1.12, 0], [0.86, 0.5], [0.98, 1.1], [0.92, 1.8], [0.5, 2.6], [0.3, 3], [0.34, 3.4], [0.05, 5.2]].map(([o, y]) => [o, top + y * q * 0.62]) : [[1.12, top], [0.72, top + spire * 0.2], [0.02, top + spire]];
+      for (let i = 0; i + 1 < ring.length; i++) {
+        const [o0, ya] = ring[i], [o1, yb] = ring[i + 1], run = (o0 - o1) * q, hh = yb - ya, m = Math.hypot(run, hh) || 1;
+        roof.color(tile, 0.9 + 0.1 * Math.abs(a)).quad(E(-1, ya, o0), E(1, ya, o0), E(1, yb, o1), E(-1, yb, o1), [(nq[0] * hh) / m, run / m, (nq[2] * hh) / m], [0, 0, (2 * q) / 2.6, 0, (2 * q) / 2.6, m / 2.6, 0, m / 2.6]);
+      }
+    }
+    prop.color('#d8c8a8').box(x, top - 0.3, z, q + 0.14, 0.32, q + 0.14, ux, uz);
+    // croix, et coq sur les vrais clochers
+    const tip = high && !small ? top + 5.2 * q * 0.62 : top + spire;
+    prop.color('#c9a94a').pole(x, tip - 0.2, z, 0.06, 1.7); prop.box(x, tip + 0.75, z, 0.42, 0.1, 0.05, -uz, ux);
+    if (!small) { prop.box(x, tip + 1.5, z, 0.3, 0.22, 0.04, ux, uz); prop.box(x + ux * 0.28, tip + 1.62, z + uz * 0.28, 0.1, 0.32, 0.04, ux, uz); }
+  }
+
   /** Ce qui fait reconnaître un bâtiment depuis la rue. */
-  private frontage(b: Bld, k: string, shop: boolean, ax: number, az: number, bx: number, bz: number, l: number, n: V3, y: number, prop: Buf, labels: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number }[]) {
+  private frontage(b: Bld, k: string, shop: boolean, ax: number, az: number, bx: number, bz: number, l: number, n: V3, y: number, prop: Buf, labels: Label[]) {
     const ux = (bx - ax) / l, uz = (bz - az) / l, mx = (ax + bx) / 2, mz = (az + bz) / 2, r = (q: number) => rnd(b.seed + q);
     const at = (a: number, out: number, up: number): V3 => [mx + ux * a + n[0] * out, y + up, mz + uz * a + n[2] * out];
     if (k === 'd' && l > 2.4 && b.min < 60) { const w = Math.min(1.2, l * 0.4); prop.color(['#e9e7e1', '#8a6a4c', '#cfd3d4'][Math.floor(r(2) * 3)]).quad(at(-w, 0.03, 0), at(w, 0.03, 0), at(w, 0.03, 2), at(-w, 0.03, 2), n); }
     if (k === 'f' || b.role === 'pompiers') { const c = Math.max(1, Math.min(4, Math.floor(l / 4.2))); for (let i = 0; i < c; i++) { const o = (i - (c - 1) / 2) * 4; prop.color('#c8232c').quad(at(o - 1.6, 0.04, 0), at(o + 1.6, 0.04, 0), at(o + 1.6, 0.04, 3.2), at(o - 1.6, 0.04, 3.2), n); prop.color('#e9eef1').quad(at(o - 1.4, 0.06, 1.7), at(o + 1.4, 0.06, 1.7), at(o + 1.4, 0.06, 2.2), at(o - 1.4, 0.06, 2.2), n); } }
+    if (b.home) { // auvent jaune au-dessus de l'entrée
+      const w = Math.min(1.5, l * 0.4); prop.color('#ffc914').quad(at(-w, 0.05, 2.95), at(w, 0.05, 2.95), at(w, 1.2, 2.55), at(-w, 1.2, 2.55), [n[0] * 0.4, 0.9, n[2] * 0.4]);
+    }
     if (!b.role || b.min > 95) return;
     const S = SIGN[b.role], generic = GENERIC[b.role] ?? '', text = (S.text ?? (b.name || generic)).toUpperCase();
     const w = Math.min(l * 0.86, Math.max(2.2, 0.8 + text.length * 0.3)), top = b.role === 'pompiers' ? 3.75 : k === 'p' || k === 'e' || k === 'g' ? 3.4 : 2.98;
@@ -964,16 +1115,17 @@ export class Town {
   }
 
   /** Enseignes et panneaux d'un carré : une seule image, donc un seul dessin. */
-  private plates(L: { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' }[], G: THREE.Group) {
+  private plates(L: Label[], G: THREE.Group) {
     if (!L.length) return;
-    L = L.slice(0, 32);
+    L = L.slice(0, 64);
     const cols = 2, rows = Math.max(1, Math.ceil(L.length / cols)), H = 2 ** Math.ceil(Math.log2(rows)) * 64, c = document.createElement('canvas');
     c.width = 1024; c.height = H;
     const x = c.getContext('2d')!, B = new Buf();
     L.forEach((l, i) => {
       const px = (i % cols) * 512, py = Math.floor(i / cols) * 64;
       x.fillStyle = l.bg; x.fillRect(px, py, 512, 64);
-      if (l.kind) { x.strokeStyle = '#d2222d'; x.lineWidth = 9; x.strokeRect(px + 6, py + 6, 500, 52); }
+      if (l.kind === 'street') { x.strokeStyle = l.fg; x.lineWidth = 3; x.strokeRect(px + 7, py + 7, 498, 50); }
+      else if (l.kind) { x.strokeStyle = '#d2222d'; x.lineWidth = 9; x.strokeRect(px + 6, py + 6, 500, 52); }
       x.fillStyle = l.fg; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = "700 42px 'Barlow Condensed', sans-serif";
       // la case est étirée à la forme du panneau : on compense pour que les lettres gardent leurs proportions
       const ratio = (l.w / l.h) / 8; x.save(); x.translate(px + 256, py + 35); x.scale(1 / ratio, 1); x.fillText(l.text, 0, 0, 470 * ratio); x.restore();

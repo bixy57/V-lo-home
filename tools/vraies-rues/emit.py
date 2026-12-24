@@ -57,12 +57,12 @@ def go(f):
     return o
   polys=lambda g:[p for p in(getattr(g,'geoms',[g])) if p.geom_type=='Polygon' and p.area>1] if not g.is_empty else[]
   lines=lambda g:[p for p in(getattr(g,'geoms',[g])) if p.geom_type=='LineString' and p.length>2] if not g.is_empty else[]
-  o=dict(v=1,lat=lat,lon=lon,len=round(line.length),b=[],w=[],a=[],l=[],n=[],p=[],t=[])
+  o=dict(v=1,lat=lat,lon=lon,len=round(line.length),b=[],w=[],a=[],l=[],n=[],p=[],t=[],c=[])
   for r,g in pick('building'):
     if r['is_underground']:continue
     for q in polys(make_valid(g)):
       d=q.distance(line)
-      if d>165 or(d>100 and q.area<70) or q.area<9:continue
+      if d>(420 if kind(r)=='c' else 165) or(d>100 and q.area<70) or q.area<9:continue
       q=q.simplify(.25)
       e=[kind(r),round((r['height'] or (r['num_floors'] or 0)*3)*10),r['roof_shape'] or 0,r['roof_color'] or 0,r['facade_color'] or 0,enc(q.exterior.coords[:-1])]
       o['b'].append(e)
@@ -74,6 +74,8 @@ def go(f):
     for q in lines(g.intersection(buf if k<3 else line.simplify(3).buffer(80))):
       if k==4 and q.length<12:continue
       o['w'].append([k,(r['names'] or{}).get('primary') or 0,enc(q.simplify(.4).coords)])
+  for r,g in pick('land'):
+    if r['class']=='saddle' and r['names'] and dict(r['source_tags'] or[]).get('mountain_pass')=='yes' and g.distance(line)<140:o['c'].append([r['names']['primary'],r['elevation'] or 0,round(g.x*10),round(g.y*10)])
   for t,M in(('land_use',LU),('land',LA)):
     for r,g in pick(t):
       if r['class'] in M and'olygon' in g.geom_type:

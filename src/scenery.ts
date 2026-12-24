@@ -8,6 +8,7 @@ import { StreetReel, Shot } from './streetview';
 import type { World3D, RiderStage } from './world3d';
 import { RealStream, realOn } from './real';
 import type { LiveSky } from './weather';
+import { loadHome } from './library';
 
 export type View = 'auto' | '3d' | 'streetview' | '2d';
 
@@ -261,7 +262,7 @@ export class Scenery {
         return this.applyView();
       }
       if (this.building) return;
-      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
+      if (this.worldRoute !== target) { this.world.build(target, target === this.freeRoute, s && { dem: s.dem, chunks: s.chunks, home: loadHome() ?? undefined }); this.worldRoute = target;  void this.applyAmbience(); this.world.setMarkers(target === this.freeRoute ? [] : this.markers); }
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? this.mates : this.otherDs;
       this.world.race = this.race;

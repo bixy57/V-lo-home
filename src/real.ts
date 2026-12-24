@@ -20,6 +20,8 @@ export interface RealData {
   n: [string, number, number][];
   p: [PlaceKind, string, number, number][];
   t: [string, number, number][];
+  /** cols : nom, altitude (m, 0 si inconnue) */
+  c?: [string, number, number, number][];
 }
 export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vineyard: 5, orchard: 6, water: 7, grass: 8, paved: 9, cemetery: 10, scrub: 11 } as const;
 
@@ -113,6 +115,7 @@ relation["natural"~"^(wood|water)$"]${near(300)};relation["landuse"="forest"]${n
 way["leisure"~"^(park|pitch|garden)$"]${near(150)};way["amenity"="parking"]${near(110)};
 nwr["amenity"~"^(townhall|fire_station|police|fuel|pharmacy|school|bank|cafe|bar|restaurant|fast_food)$"]${near(60)};nwr["shop"]${near(45)};nwr["tourism"="hotel"]${near(45)};nwr["railway"="station"]${near(120)};
 node["place"~"^(village|town|city)$"]${near(1500)};
+node["mountain_pass"="yes"]["name"]${near(130)};way["building"~"^(church|cathedral)$"]${near(400)};
 );out geom;`;
 }
 
@@ -156,7 +159,7 @@ function placeKind(t: Record<string, string>): PlaceKind | undefined {
 
 /** Réponse d'Overpass → format de l'appli. */
 export function fromOverpass(els: El[], lat: number, lon: number): RealData {
-  const k = kxAt(lat), out: RealData = { lat, lon, b: [], w: [], a: [], l: [], n: [], p: [], t: [] };
+  const k = kxAt(lat), out: RealData = { lat, lon, b: [], w: [], a: [], l: [], n: [], p: [], t: [], c: [] };
   type P = { lat: number; lon: number };
   const xy = (p: P): [number, number] => [Math.round((p.lon - lon) * k * 10), Math.round((p.lat - lat) * KZ * 10)];
   const enc = (g: P[]) => { const o: number[] = []; let a = 0, b = 0; for (const p of g) { const [x, y] = xy(p); o.push(x - a, y - b); a = x; b = y; } return o; };
@@ -194,6 +197,7 @@ export function fromOverpass(els: El[], lat: number, lon: number): RealData {
     }
     if (e.type === 'node') {
       const at = xy(e as P);
+      if (t.mountain_pass === 'yes' && t.name) { out.c!.push([t.name, Math.round(parseFloat(t.ele)) || 0, ...at]); continue; }
       if (t.place && t.name) out.t.push([t.name, ...at]);
       if (t.natural === 'tree') out.n.push(['tree', ...at]);
       if (t.amenity === 'bench') out.n.push(['bench', ...at]);

@@ -6,12 +6,12 @@ import { World3D } from '/src/world3d.ts';
 import { RealStream } from '/src/real.ts';
 import '/src/style.css';
 let w;
-window.apercu = async (id, time, chunks) => {
+window.apercu = async (id, time, chunks, home) => {
   const route = parseGpx(await (await fetch(id.includes('/') ? id : `/routes/${id}.gpx`)).text());
   w = window.w = new World3D(document.getElementById('c'));
   const s = window.s = new RealStream(route);
   const t0 = performance.now(); await s.ready; const t1 = performance.now();
-  w.build(route, false, { dem: s.dem, chunks: chunks ?? s.chunks }); w.setAmbience(time, 'clear'); w.setQuality('high'); w.setPr?.(1);
+  w.build(route, false, { dem: s.dem, chunks: chunks ?? s.chunks, home }); w.setAmbience(time, 'clear'); w.setQuality('high'); w.setPr?.(1);
   return { charge: Math.round(t1 - t0), construit: Math.round(performance.now() - t1), relief: !!s.dem, morceaux: s.chunks.length, km: route.lengthM / 1000 };
 };
 window.vue = (d, cam) => {
@@ -38,6 +38,8 @@ window.degage = (pas) => {
     const v = t.map(P), x0 = Math.min(...v.map((p) => p[0])), x1 = Math.max(...v.map((p) => p[0])), z0 = Math.min(...v.map((p) => p[2])), z1 = Math.max(...v.map((p) => p[2]));
     for (let a = Math.floor(x0 / C); a <= x1 / C; a++) for (let b = Math.floor(z0 / C); b <= z1 / C; b++) { const k = `${a},${b}`; if (road.has(k)) (G.get(k) ?? G.set(k, []).get(k)).push(v); }
   }
+  // raccords de terrain au départ et à l'arrivée
+  w.worldGroup.traverse((m) => { if (!m.userData.fan) return; const p = m.geometry.getAttribute('position'), ix = m.geometry.index; for (let q = 0; q < ix.count; q += 3) { const v = [0, 1, 2].map((e) => { const i = ix.getX(q + e); return [p.getX(i), p.getY(i), p.getZ(i)]; }), xs = v.map((e) => e[0]), zs = v.map((e) => e[2]); for (let a = Math.floor(Math.min(...xs) / C); a <= Math.max(...xs) / C; a++) for (let b = Math.floor(Math.min(...zs) / C); b <= Math.max(...zs) / C; b++) { const k = `${a},${b}`; if (road.has(k)) (G.get(k) ?? G.set(k, []).get(k)).push(v); } } });
   for (let d = 0; d < w.length; d += pas) { const p = w.at(d); let up = 0;
     for (const o of [-2.5, 0, 1.2, 2.5]) { const x = p.x - p.dirZ * o, z = p.z + p.dirX * o;
       for (const [a, b, c] of G.get(`${Math.floor(x / C)},${Math.floor(z / C)}`) ?? []) { const D = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]); if (Math.abs(D) < 1e-6) continue; const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / D, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / D; if (u < 0 || v < 0 || u + v > 1) continue; up = Math.max(up, u * a[1] + v * b[1] + (1 - u - v) * c[1] - p.y - 0.02); } }
@@ -45,3 +47,4 @@ window.degage = (pas) => {
   return { points: Math.floor(w.length / pas), recouverts: bad.length, pires: bad.sort((a, b) => b[1] - a[1]).slice(0, 8) };
 };
 </script>
+<script type="module">window.reperes = () => { const T = w.town, o = { rues: [...T.starts].map(([i, n]) => [i * 8, n]), coins: [...T.corners.values()].flat().map((e) => [Math.round(e.d), e.sg, e.name]), cols: T.cols.map((c) => [c.i * 8, c.name, c.ele]), eglises: [], maison: T.home && [Math.round(T.home.d), !!T.home.b] }; for (const c of T.cells.values()) for (const b of c.b) if (b.k === 'c') o.eglises.push([Math.round(b.n.d), Math.round(b.n.o), Math.round(b.area)]); o.eglises.sort((a, b) => a[0] - b[0]); return o; };</script>

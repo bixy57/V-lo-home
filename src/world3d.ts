@@ -262,6 +262,8 @@ export class World3D {
   private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
   private town?: Town;
+  /** maison du cycliste, lue sur son appareil : jamais envoyée ni enregistrée ailleurs */
+  private home?: { lat: number; lon: number };
   private origin = { lat: 0, lon: 0, y0: 0 };
   private posts?: THREE.InstancedMesh;
   /** sol tel qu'il est dessiné : écarts latéraux des profils, hauteurs par rapport à la route, surface à recolorer */
@@ -310,8 +312,9 @@ export class World3D {
   }
 
   /** loop : parcours virtuel bouclé (la distance repart à zéro). */
-  build(route: Route, loop = false, real?: { dem?: Dem; chunks: RealData[] }) {
+  build(route: Route, loop = false, real?: { dem?: Dem; chunks: RealData[]; home?: { lat: number; lon: number } }) {
     this.loop = loop;
+    this.home = real?.home;
     this.length = route.lengthM;
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
@@ -409,9 +412,19 @@ export class World3D {
 
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
     for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(160, 32), new THREE.MeshStandardMaterial({ color: '#7d9650', roughness: 1 }));
-      disc.rotation.x = -Math.PI / 2; disc.position.set(e.x, e.y - 0.35, e.z); disc.receiveShadow = true;
-      this.worldGroup.add(disc);
+      // éventail tourné vers l'extérieur du parcours : il suit le terrain et s'enfonce là où passe une autre partie de la route
+      const out = e === S[0] ? -1 : 1, A = 28, R = [0, 4, 8, 14, 24, 42, 70, 110, 170, 260, 420], P: number[] = [], C: number[] = [], U: number[] = [], I: number[] = [];
+      for (const [j, r] of R.entries()) for (let a = 0; a <= A; a++) {
+        const t = ((a / A) * 2 - 1) * 1.62, x = e.x + (e.dirX * Math.cos(t) - e.dirZ * Math.sin(t)) * out * r, z = e.z + (e.dirZ * Math.cos(t) + e.dirX * Math.sin(t)) * out * r, q = this.nearest(x, z);
+        P.push(x, this.groundY(x, z, q) - (q && Math.abs(q.d - e.d) > 20 ? 4 : 0.02), z); C.push(0.89, 0.91, 0.76); U.push(x / 7, z / 7);
+        if (j && a) { const k = j * (A + 1) + a, i = k - A - 1; I.push(i - 1, i, k, i - 1, k, k - 1); }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      g.setIndex(I); g.computeVertexNormals();
+      const no = g.getAttribute('normal'); for (let i = 0; i < no.count; i++) if (no.getY(i) < 0) no.setXYZ(i, -no.getX(i), -no.getY(i), -no.getZ(i));
+      const m = new THREE.Mesh(g, groundMat); m.receiveShadow = true; m.userData.fan = true;
+      this.worldGroup.add(m);
     }
 
     // ---- Route bitumée ----
@@ -765,7 +778,15 @@ export class World3D {
     };
     return at(i) * (1 - u) + at(i + 1) * u;
   }
-  private groundY(x: number, z: number, n = this.nearest(x, z)) { return n ? this.at(n.d).y + this.hAt(n.d, n.o) : 0; }
+  private groundY(x: number, z: number, n = this.nearest(x, z)) {
+    if (!n) return 0;
+    const p = this.at(n.d), end = n.d <= 0.01 ? -1 : n.d >= this.length - 0.01 ? 1 : 0;
+    if (end && !this.loop) { // au-delà du départ ou de l'arrivée : raccord progressif entre les deux côtés
+      const ex = x - p.x, ez = z - p.z, r = Math.abs(n.o);
+      if ((ex * n.dirX + ez * n.dirZ) * end > 0 && r > 0.5) { const t = Math.max(0, Math.min(1, ((-ex * n.dirZ + ez * n.dirX) / r + 1) / 2)); return p.y + this.hAt(n.d, -r) * (1 - t) + this.hAt(n.d, r) * t; }
+    }
+    return p.y + this.hAt(n.d, n.o);
+  }
 
   /** Hauteurs du terrain : relief réel si on l'a, collines inventées sinon. */
   private shapeGround(off: number[], alt?: (x: number, z: number) => number) {
@@ -855,7 +876,7 @@ export class World3D {
     const S = this.samples, { lat, lon, y0 } = this.origin;
     const t = new Town({
       n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.at(d), sample: (i) => S[i],
-      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, floraMat: (this.flora ??= floraMaterial()),
+      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, floraMat: (this.flora ??= floraMaterial()),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
     t.setDetail([0.35, 0.65, 1][this.tier]);
