@@ -328,6 +328,45 @@ body.tv-eco .power-row .main b { font-size: 7.4rem; } body.tv-eco .power-row b {
 }
 @media (max-height: 740px) and (orientation: portrait) { .power-row .main b { font-size: 4.2rem; } .stats b { font-size: 1.5rem; } .seg .tab { min-height: 38px; } }
 
+/* ---- Téléphone : l'essentiel seulement, la route reste visible ---- */
+.meters { display: grid; gap: inherit; }
+.stats .grade i { font-style: normal; }
+#hud-peek { display: none; }
+body.lean .meters { display: grid; grid-template-columns: repeat(2, minmax(min-content, 1fr)) auto repeat(2, minmax(min-content, 1fr)); align-items: end; gap: 0 2px; background: var(--plate); border-radius: 12px; overflow: hidden; padding: 0 4px 7px; text-align: center; }
+body.lean .power, body.lean .power-row, body.lean .stats { display: contents; }
+body.lean .stats > div:not(.speed):not(.grade), body.lean .power-row em, body.lean .power-chart, body.lean .wkg, body.lean .under, body.lean #draft-badge, body.lean #seg-live { display: none; }
+body.lean .zones { grid-column: 1 / -1; grid-row: 1; margin: 0 -4px 5px; }
+body.lean .meters > div, body.lean .power-row > div, body.lean .stats > div { grid-row: 2; }
+body.lean .stats .speed { grid-column: 1; } body.lean .power-row .side { grid-column: 2; } body.lean .power-row .main { grid-column: 3; padding: 0 4px; } body.lean .power-row .side:last-child { grid-column: 4; } body.lean .stats .grade { grid-column: 5; }
+body.lean .meters b { font: 600 2rem/1 var(--num); font-variant-numeric: tabular-nums; } body.lean .meters .main b { font-size: 4rem; font-weight: 700; line-height: .86; }
+body.lean .stats .grade i { font-size: .6em; }
+@media (max-width: 380px) { body.lean .meters b { font-size: 1.75rem; } body.lean .meters .main b { font-size: 3.6rem; } }
+/* en course : la place seulement ; sans classement, rien */
+body.lean .race-board { width: auto; justify-self: start; margin-top: 0; padding: 4px 10px; } body.lean .race-pos { padding: 0; }
+body.lean .race-list, body.lean .race-prime, body.lean .race-board:has(.race-pos:empty) { display: none; }
+body.lean .gear-widget { width: 96px; padding: 6px; } body.lean .gear-bars, body.lean .gear-widget i { display: none; }
+/* tout ouvert sur un écran court : les compteurs défilent, Pause reste visible */
+@media (orientation: portrait) and (max-width: 639px) { .ride-top, .ride-bottom { flex: none; } .hud { min-height: 0; overflow-y: auto; scrollbar-width: none; } }
+/* barre du bas : pause, réglage en cours, détails */
+@media (orientation: portrait) and (max-width: 639px), (orientation: landscape) and (max-height: 520px) {
+  body.running #hud-peek { display: grid; place-items: center; min-height: 52px; padding: 0; background: rgba(255,255,255,.16); color: var(--text); }
+  body.running .controls { grid-template-columns: 1fr 64px; }
+}
+body.lean.running .dock:not(:has(#mode-ftp:not(.hidden))) { grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; padding: 6px; gap: 8px; }
+body.lean.running .dock:not(:has(#mode-ftp:not(.hidden))) .controls { display: contents; }
+body.lean.running .dock:not(:has(#mode-ftp:not(.hidden))) #btn-start { grid-column: 1; grid-row: 1; min-height: 52px; padding: 0; font-size: 0; gap: 0; background: rgba(255,255,255,.16); }
+body.lean.running #btn-start .i { width: 26px; height: 26px; }
+body.lean.running .dock:not(:has(#mode-ftp:not(.hidden))) #hud-peek { grid-column: 3; grid-row: 1; }
+body.lean.running .setter, body.lean.running #sim-effort, body.lean.running #mode-workout { grid-column: 2; grid-row: 1; margin: 0; }
+body.lean.running .setter { grid-template-columns: 56px 1fr 56px; } body.lean.running .setter button { height: 52px; } body.lean.running .setter b, body.lean.running #sim-effort b { font-size: 1.7rem; }
+body.lean.running #mode-route, body.lean.running #wk-chart { display: none; }
+body.lean.running .call { bottom: calc(92px + env(safe-area-inset-bottom)); } body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
+@media (orientation: landscape) and (max-height: 520px) {
+  body.lean .hud { width: 54vw; max-width: 480px; } body.lean .race-board { width: auto; }
+  body.lean.running .ride-bottom { width: 46vw; max-width: 380px; }
+  body.lean.running .controls { position: static; width: auto; }
+}
+
 /* ---- Parcours : la borne kilométrique ---- */
 .borne { flex: none; width: 58px; height: 72px; border-radius: 29px 29px 4px 4px; background: #f7f5ef; color: #17191b; overflow: hidden; display: grid; grid-template-rows: 26px 1fr; text-align: center; box-shadow: inset 0 0 0 1px rgba(0,0,0,.14); }
 .borne::before { content: ''; background: var(--cap, #ffc914); }

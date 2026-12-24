@@ -1,177 +1,338 @@
-// Cycliste 3D réaliste (modèle procédural original) : vélo de route complet, posture,
-// pédalage par cinématique inverse, danseuse en montée, roues et pédalier animés.
+// Cycliste 3D (modèle original) : corps sculpté d'un seul tenant et animé par un squelette, tenue peinte
+// aux couleurs du maillot choisi, vélo de route aéro, danseuse en montée, roues et pédalier animés.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Kit } from './avatar';
+import { BODY } from './riderbody';
+import { ATLAS, BB, BIND, BONES, CRANK, HOOD, makeBones, setPose, Swatch, SWATCHES, v3 } from './riderpose';
 
-const UP = new THREE.Vector3(0, 1, 0);
-const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-
-// ---- Cotes du vélo (m), +z = vers l'avant, origine au sol sous le pédalier ----
+// ---- Cotes du vélo (m), +z = vers l'avant, +x = à gauche du cycliste ----
 const WHEEL_R = 0.336;
 const REAR = v3(0, WHEEL_R, -0.5), FRONT = v3(0, WHEEL_R, 0.5);
-const BB = v3(0, 0.27, -0.08);
-const SEAT_TOP = v3(0, 0.8, -0.27);
-const SADDLE = v3(0, 0.915, -0.31);
-const HEAD_TOP = v3(0, 0.81, 0.36), HEAD_BOT = v3(0, 0.66, 0.4);
-const BAR = v3(0, 0.85, 0.45);
-const CRANK = 0.17;
-const THIGH = 0.45, SHIN = 0.44, UPPER_ARM = 0.29, FOREARM = 0.28;
+const SEAT_TOP = v3(0, 0.775, -0.254), SADDLE = v3(0, 0.945, -0.315);
+const HEAD_TOP = v3(0, 0.8, 0.345), HEAD_BOT = v3(0, 0.655, 0.388);
+const BAR = v3(0, 0.868, 0.445);
 
-/** Matériaux partagés (créés une seule fois). */
-const M = {
-  tire: new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.9 }),
-  rim: new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.35, metalness: 0.6 }),
-  metal: new THREE.MeshStandardMaterial({ color: '#c7ccd2', roughness: 0.3, metalness: 0.85 }),
-  black: new THREE.MeshStandardMaterial({ color: '#1a1c1f', roughness: 0.55 }),
-  tape: new THREE.MeshStandardMaterial({ color: '#202225', roughness: 0.8 }),
-  skin: new THREE.MeshStandardMaterial({ color: '#d7a17a', roughness: 0.75 }),
-  shoe: new THREE.MeshStandardMaterial({ color: '#f1f2f4', roughness: 0.45 }),
-  sole: new THREE.MeshStandardMaterial({ color: '#202225', roughness: 0.6 }),
-  lens: new THREE.MeshStandardMaterial({ color: '#0d0f12', roughness: 0.1, metalness: 0.9 }),
-  spoke: new THREE.LineBasicMaterial({ color: '#9aa1a8', transparent: true, opacity: 0.6 }),
-};
+const PI2 = Math.PI * 2;
 
-function texture(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, w = 128, h = 256) {
+// ---------- Corps ----------
+/** Géométrie du corps, partagée par tous les cyclistes : « hi » pour toi, « lo » pour les autres. */
+const bodies: Partial<Record<'hi' | 'lo', THREE.BufferGeometry>> = {};
+function bodyGeometry(lod: 'hi' | 'lo') {
+  if (bodies[lod]) return bodies[lod]!;
+  const { v, t, data } = BODY[lod], buf = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer;
+  let o = 0;
+  const take = (n: number) => { const at = o; o += n; return buf.slice(at, o); };
+  const p16 = new Uint16Array(take(v * 6)), nor = new Int8Array(take(v * 3)), uv = new Uint16Array(take(v * 4)), ao = new Uint8Array(take(v)), bi = new Uint8Array(take(v * 2)), bw = new Uint8Array(take(v)), idx = new Uint16Array(take(t * 6));
+  const pos = new Float32Array(v * 3), nn = new Int8Array(v * 4), col = new Uint8Array(v * 4), si = new Uint8Array(v * 4), wt = new Uint8Array(v * 4);
+  for (let i = 0; i < v * 3; i++) pos[i] = (p16[i] / 65535) * 2.6 - 1;
+  for (let i = 0; i < v; i++) {
+    for (let k = 0; k < 3; k++) { nn[i * 4 + k] = nor[i * 3 + k]; col[i * 4 + k] = ao[i]; }
+    col[i * 4 + 3] = 255;
+    si[i * 4] = bi[i * 2]; si[i * 4 + 1] = bi[i * 2 + 1];
+    wt[i * 4] = bw[i]; wt[i * 4 + 1] = 255 - bw[i];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nn, 4, true));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(wt, 4, true));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return (bodies[lod] = g);
+}
+
+// ---------- Tenue ----------
+type Ctx = CanvasRenderingContext2D;
+const mix = (a: string, b: string, t: number) => '#' + new THREE.Color(a).lerpColors(new THREE.Color(a), new THREE.Color(b), t).getHexString();
+const luma = (c: string) => { const k = new THREE.Color(c).convertLinearToSRGB(); return k.r * 0.3 + k.g * 0.59 + k.b * 0.11; };
+/** Seconde couleur du maillot (les anciens réglages la donnent parfois presque transparente). */
+const accentOf = (kit: Kit) => (!kit.stripe || kit.stripe.startsWith('rgba') ? '#ffffff' : kit.stripe);
+
+/** Ligne de crête, symétrique autour du milieu du dos : un grand sommet au centre, des plus petits vers les flancs. */
+const PEAKS = [[0, 1], [0.045, 0.52], [0.07, 0.66], [0.125, 0.12], [0.165, 0.42], [0.2, 0.2], [0.24, 0.34], [0.3, 0.05], [0.36, 0.3], [0.42, 0.08], [0.5, 0.22]];
+function ridge(ctx: Ctx, x0: number, w: number, y: number, amp: number, down: number) {
+  ctx.beginPath(); ctx.moveTo(x0, down);
+  for (const [t, h] of [...PEAKS].reverse()) ctx.lineTo(x0 + w * (0.5 - t), y - h * amp);
+  for (const [t, h] of PEAKS) ctx.lineTo(x0 + w * (0.5 + t * (t < 0.05 ? 1.25 : 1)), y - h * amp * (t ? 0.92 : 1));
+  ctx.lineTo(x0 + w, down); ctx.closePath();
+}
+
+function paintKit(ctx: Ctx, kit: Kit) {
+  const base = kit.base, accent = accentOf(kit), dark = mix(base, '#0b0e14', 0.62), ink = luma(base) > 0.62 ? '#14181f' : '#ffffff';
+  const [, , w, h] = ATLAS.torso;
+  // ---- buste : le milieu du dos est au centre, la fermeture éclair sur les bords, le cou en haut ----
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
+  ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
+  // courbes de niveau ton sur ton
+  ctx.strokeStyle = luma(base) > 0.5 ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.12)'; ctx.lineWidth = 2.5;
+  for (let k = 0; k < 15; k++) {
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 8) {
+      const a = (x / w) * PI2, y = 40 + k * 21 + Math.sin(a * 2 + 1) * 26 + Math.sin(a * 3 + k * 0.22) * 15 + Math.sin(a * 7 + k * 0.5) * 5;
+      if (x) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+  switch (kit.pattern) {
+    case 'stripes': // cerceaux fins qui s'épaississent vers le bas
+      ctx.fillStyle = accent;
+      for (let i = 0; i < 5; i++) ctx.fillRect(0, 178 + i * 22, w, 4 + i * 2.6);
+      break;
+    case 'halves': // bas du maillot dans la seconde couleur, séparé par une crête
+      ctx.fillStyle = mix(base, accent, 0.5); ridge(ctx, 0, w, 238, 62, h); ctx.fill();
+      ctx.fillStyle = accent; ridge(ctx, 0, w, 256, 62, h); ctx.fill();
+      break;
+    case 'chevron':
+      ctx.strokeStyle = accent; ctx.lineJoin = 'miter';
+      for (let i = 0; i < 3; i++) {
+        ctx.lineWidth = 26 - i * 8;
+        ctx.beginPath(); ctx.moveTo(w / 2 - 300, 150 + i * 32); ctx.lineTo(w / 2, 206 + i * 32); ctx.lineTo(w / 2 + 300, 150 + i * 32); ctx.stroke();
+      }
+      break;
+    default: // trois crêtes l'une derrière l'autre
+      ctx.fillStyle = accent; ridge(ctx, 0, w, 236, 62, h); ctx.fill();
+      ctx.fillStyle = mix(base, dark, 0.35); ridge(ctx, 0, w, 247, 62, h); ctx.fill();
+      ctx.fillStyle = dark; ridge(ctx, 0, w, 266, 62, h); ctx.fill();
+  }
+  // flancs plus sombres : la taille paraît plus fine
+  for (const x of [w * 0.235, w * 0.765]) {
+    const g = ctx.createLinearGradient(x - 62, 0, x + 62, 0);
+    g.addColorStop(0, 'rgba(8,10,14,0)'); g.addColorStop(0.5, 'rgba(8,10,14,.5)'); g.addColorStop(1, 'rgba(8,10,14,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - 62, 110, 124, h);
+  }
+  // nom de l'appli dans le haut du dos
+  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = "700 46px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+  ctx.fillText('VÉLO MAISON', w / 2, 146, 250);
+  // coutures : poches, fermeture éclair, ourlet et liseré réfléchissant
+  ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(w / 2 - 128, 278); ctx.lineTo(w / 2 + 128, 278);
+  for (const x of [-128, -47, 47, 128]) { ctx.moveTo(w / 2 + x, 278); ctx.lineTo(w / 2 + x, 380); }
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(w / 2 - 34, 287, 68, 5);
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, 5, h); ctx.fillRect(w - 5, 0, 5, h);
+  ctx.fillStyle = accent; ctx.fillRect(0, 369, w, 6);
+  ctx.restore();
+  // ---- manches : ourlet souligné ----
+  const [mx, my, mw, mh] = ATLAS.sleeve;
+  ctx.fillStyle = base; ctx.fillRect(mx, my, mw, mh);
+  ctx.fillStyle = accent; ctx.fillRect(mx, my + mh * 0.68, mw, 9);
+  ctx.fillStyle = dark; ctx.fillRect(mx, my + mh * 0.77, mw, mh);
+  // ---- cuissard : élastique souligné en bas ----
+  const [cx, cy, cw, ch] = ATLAS.shorts, side = mix(base, '#ffffff', luma(base) < 0.25 ? 0.18 : 0);
+  ctx.save(); ctx.beginPath(); ctx.rect(cx, cy, cw, ch); ctx.clip();
+  ctx.fillStyle = '#15181d'; ctx.fillRect(cx, cy, cw, ch);
+  ctx.fillStyle = side; ctx.fillRect(cx, cy + ch * 0.84, cw, ch * 0.075); ctx.fillRect(cx, cy + ch * 0.79, cw, ch * 0.02);
+  ctx.restore();
+  // ---- chaussettes ----
+  const [sx, sy, sw, sh] = ATLAS.sock;
+  ctx.fillStyle = '#f3f4f5'; ctx.fillRect(sx, sy, sw, sh);
+  ctx.fillStyle = side; ctx.fillRect(sx, sy + 16, sw, 11); ctx.fillRect(sx, sy + 34, sw, 5);
+  // ---- aplats ----
+  const helmet = kit.helmet ?? '#f7f7f7';
+  const flat: Record<Swatch, string> = {
+    skin: '#dba681', hair: '#3a2a20', shoe: '#f4f5f6', sole: '#1b1d21', helmet, helmetTrim: helmet.toLowerCase() === base.toLowerCase() ? accent : base,
+    lens: '#10131a', glove: '#1b1e23', dark: '#121418', accent: base, black: '#15181d', collar: dark,
+  };
+  SWATCHES.forEach((s, i) => { ctx.fillStyle = flat[s]; ctx.fillRect(i * ATLAS.swatch, ATLAS.swatchY, ATLAS.swatch, ATLAS.swatch); });
+}
+
+function atlas(size: number, paint: (ctx: Ctx) => void) {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d')!, w, h);
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: size <= 512 })!;
+  ctx.scale(size / ATLAS.size, size / ATLAS.size);
+  paint(ctx);
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false;
   t.anisotropy = 4;
   return t;
 }
 
-/** Maillot : couleur de base + motif ; v = 0 en bas (taille), v = 1 en haut (épaules). */
-function jerseyMaterial(kit: Kit) {
-  const stripe = !kit.stripe || kit.stripe.startsWith('rgba') ? '#ffffff' : kit.stripe;
-  const map = texture((ctx, w, h) => {
-    ctx.fillStyle = kit.base; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = stripe;
-    switch (kit.pattern) {
-      case 'stripes': for (let x = 0; x < w; x += 32) ctx.fillRect(x, 0, 12, h); break;
-      case 'halves': ctx.fillRect(0, 0, w, h * 0.45); break;
-      case 'chevron':
-        ctx.beginPath(); ctx.moveTo(0, h * 0.35); ctx.lineTo(w / 2, h * 0.55); ctx.lineTo(w, h * 0.35);
-        ctx.lineTo(w, h * 0.45); ctx.lineTo(w / 2, h * 0.65); ctx.lineTo(0, h * 0.45); ctx.fill(); break;
-      default: ctx.fillRect(0, h * 0.42, w, h * 0.12);
+/** Brillance de chaque zone : tissu mat, casque, chaussures et lunettes brillants. */
+let gloss: THREE.CanvasTexture | undefined;
+const glossMap = () => (gloss ??= atlas(256, (ctx) => {
+  ctx.fillStyle = 'rgb(0,200,0)'; ctx.fillRect(0, 0, 1024, 1024);
+  const r: Partial<Record<Swatch, number>> = { skin: 150, hair: 190, shoe: 70, sole: 120, helmet: 62, helmetTrim: 80, lens: 16, accent: 80 };
+  SWATCHES.forEach((s, i) => { ctx.fillStyle = `rgb(0,${r[s] ?? 200},0)`; ctx.fillRect(i * 64, 960, 64, 64); });
+}));
+
+// les tenues servent à plusieurs cyclistes (peloton) : une seule image par tenue
+const outfits = new Map<string, { mat: THREE.MeshStandardMaterial; used: number }>();
+function wear(kit: Kit, size: number) {
+  const key = JSON.stringify([size, kit.base, kit.stripe, kit.pattern, kit.helmet]);
+  let o = outfits.get(key);
+  if (!o) {
+    const map = atlas(size, (ctx) => paintKit(ctx, kit));
+    map.colorSpace = THREE.SRGBColorSpace;
+    o = { mat: new THREE.MeshStandardMaterial({ map, roughnessMap: glossMap(), roughness: 1, vertexColors: true }), used: 0 };
+    outfits.set(key, o);
+  }
+  o.used++;
+  return { mat: o.mat, release: () => { if (--o!.used) return; o!.mat.map!.dispose(); o!.mat.dispose(); outfits.delete(key); } };
+}
+
+// ---------- Vélo ----------
+const M = {
+  parts: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 }),
+  paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.12 }),
+  far: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
+  light: new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }),
+  spoke: new THREE.LineBasicMaterial({ color: '#aab1b8', transparent: true, opacity: 0.6 }),
+};
+const C = { carbon: '#1a1c20', black: '#101215', metal: '#aeb4bb', steel: '#d4d8dc', gum: '#b98a56', bottle: '#eef2f5' };
+
+/** Assemble des pièces colorées en un seul maillage (un appel de dessin). */
+class Assembly {
+  private geos: THREE.BufferGeometry[] = [];
+  add(g: THREE.BufferGeometry, color: string, place?: (m: THREE.Object3D) => void) {
+    if (place) { const o = new THREE.Object3D(); place(o); o.updateMatrix(); g.applyMatrix4(o.matrix); }
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const n = g.attributes.position.count, c = new THREE.Color(color), a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    this.geos.push(g);
+    return this;
+  }
+  /** Tube profilé qui suit une ligne ; w = demi-largeur, d = demi-profondeur à chaque point. */
+  tube(pts: THREE.Vector3[], w: number[], d: number[], color: string, sides = 10) {
+    const pos: number[] = [], idx: number[] = [], n = pts.length, T = v3(0, 0, 0), S = v3(0, 0, 0), D = v3(0, 0, 0);
+    const ring = (i: number, k: number) => {
+      T.copy(pts[Math.min(n - 1, i + 1)]).sub(pts[Math.max(0, i - 1)]).normalize();
+      S.set(1, 0, 0).addScaledVector(T, -T.x);
+      if (S.lengthSq() < 0.02) S.set(0, 1, 0).addScaledVector(T, -T.y);
+      S.normalize(); D.crossVectors(T, S);
+      for (let j = 0; j < sides; j++) {
+        const a = (j / sides) * PI2, x = Math.cos(a) * w[i] * k, y = Math.sin(a) * d[i] * k;
+        pos.push(pts[i].x + S.x * x + D.x * y, pts[i].y + S.y * x + D.y * y, pts[i].z + S.z * x + D.z * y);
+      }
+    };
+    ring(0, 0.01); for (let i = 0; i < n; i++) ring(i, 1); ring(n - 1, 0.01);
+    for (let i = 0; i <= n; i++) for (let j = 0; j < sides; j++) {
+      const a = i * sides + j, b = i * sides + ((j + 1) % sides);
+      idx.push(a, b, a + sides, b, b + sides, a + sides);
     }
-    // col et bas du maillot plus sombres, fermeture éclair
-    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(0, 0, w, h * 0.06); ctx.fillRect(0, h * 0.94, w, h * 0.06);
-  });
-  return new THREE.MeshStandardMaterial({ map, roughness: 0.62 });
-}
-
-/** Cuissard noir en haut, peau en bas (v = 1 côté hanche). */
-const thighMat = new THREE.MeshStandardMaterial({ roughness: 0.7, map: texture((ctx, w, h) => {
-  ctx.fillStyle = '#d7a17a'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#16181b'; ctx.fillRect(0, 0, w, h * 0.62);
-  ctx.fillStyle = '#2b2f35'; ctx.fillRect(0, h * 0.6, w, h * 0.04);
-}, 32, 64) });
-/** Mollet : peau, chaussette blanche en bas (v = 0 côté cheville). */
-const shinMat = new THREE.MeshStandardMaterial({ roughness: 0.75, map: texture((ctx, w, h) => {
-  ctx.fillStyle = '#d7a17a'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#f4f4f4'; ctx.fillRect(0, h * 0.8, w, h * 0.2);
-}, 32, 64) });
-
-function helmetMaterial(color: string) {
-  const map = texture((ctx, w, h) => {
-    ctx.fillStyle = color; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(0,0,0,.55)';
-    for (let i = 0; i < 5; i++) ctx.fillRect(10 + i * 24, h * 0.25, 9, h * 0.4); // aérations
-  }, 128, 64);
-  return new THREE.MeshStandardMaterial({ map, roughness: 0.35, metalness: 0.1 });
-}
-
-function tube(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material, r2 = r) {
-  const len = a.distanceTo(b);
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, len, 10), mat);
-  m.position.copy(a).add(b).multiplyScalar(0.5);
-  m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
-  return m;
-}
-
-/** Membre (capsule) dont l'axe +y pointe de b vers a. */
-function limb(len: number, r: number, mat: THREE.Material) {
-  const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 12), mat);
-  m.castShadow = true;
-  return m;
-}
-function placeLimb(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
-  m.position.copy(a).add(b).multiplyScalar(0.5);
-  m.quaternion.setFromUnitVectors(UP, a.clone().sub(b).normalize());
-}
-
-/** Cinématique inverse à deux segments : renvoie l'articulation du milieu. */
-function ik(a: THREE.Vector3, c: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3) {
-  const ac = c.clone().sub(a);
-  // jambe presque tendue : on freine l'extension au lieu de la bloquer d'un coup, sinon le genou claque
-  const full = l1 + l2, soft = full * 0.95, room = full * 0.045, len = ac.length();
-  const d = len <= soft ? len : soft + room * (1 - Math.exp(-(len - soft) / room));
-  const dir = ac.normalize();
-  const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-  const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-  const side = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
-  return a.clone().add(dir.multiplyScalar(x)).add(side.multiplyScalar(h));
-}
-
-/** Fusionne les pièces fixes d'un groupe qui partagent un matériau : beaucoup moins d'appels de dessin (peloton de 20). */
-function mergeStatic(g: THREE.Object3D, keep: THREE.Object3D[] = []) {
-  const byMat = new Map<THREE.Material, THREE.Mesh[]>();
-  for (const c of g.children) {
-    const m = c as THREE.Mesh;
-    if (!m.isMesh || m.children.length || keep.includes(m) || Array.isArray(m.material) || m.name) continue;
-    const list = byMat.get(m.material as THREE.Material) ?? [];
-    list.push(m);
-    byMat.set(m.material as THREE.Material, list);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx); g.computeVertexNormals();
+    return this.add(g, color);
   }
-  for (const [mat, list] of byMat) {
-    if (list.length < 2) continue;
-    const geos = list.map((m) => {
-      m.updateMatrix();
-      const geo = m.geometry.clone().applyMatrix4(m.matrix);
-      return geo.index ? geo.toNonIndexed() : geo;
-    });
-    const merged = mergeGeometries(geos, false);
-    geos.forEach((x) => x.dispose());
-    if (!merged) continue;
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = list.some((m) => m.castShadow);
-    for (const m of list) { g.remove(m); m.geometry.dispose(); }
-    g.add(mesh);
+  bar(a: THREE.Vector3, b: THREE.Vector3, w: number, color: string, d = w, w2 = w, d2 = d) { return this.tube([a, b], [w, w2], [d, d2], color); }
+  build(mat: THREE.Material) {
+    const g = mergeGeometries(this.geos, false)!;
+    this.geos.forEach((x) => x.dispose());
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = true;
+    return m;
   }
 }
+const smooth = (pts: THREE.Vector3[], n: number) => new THREE.CatmullRomCurve3(pts).getPoints(n);
+const ramp = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) * (i / n));
+/** Anneau tourné autour de l'axe de la roue ; profil = [demi-largeur, rayon]. */
+const lathe = (profile: [number, number][], seg: number) => new THREE.LatheGeometry(profile.map(([x, r]) => new THREE.Vector2(r, x)), seg).rotateZ(-Math.PI / 2);
 
-function wheel(): THREE.Group {
-  const g = new THREE.Group();
-  const tire = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R - 0.014, 0.014, 10, 48), M.tire);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R - 0.05, 0.022, 6, 48), M.rim);
-  rim.scale.z = 0.55;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 10), M.metal);
-  hub.rotation.x = Math.PI / 2;
+interface Wheel { group: THREE.Group; spin: THREE.Group; spokes: THREE.LineSegments; blur: THREE.Mesh; blurMat: THREE.MeshBasicMaterial }
+function wheel(accent: string, seg: number, spokeMat: THREE.Material): Wheel {
+  const R = WHEEL_R, a = new Assembly();
+  a.add(lathe([[-0.0125, R - 0.018], [-0.0115, R - 0.007], [-0.006, R - 0.001], [0, R], [0.006, R - 0.001], [0.0115, R - 0.007], [0.0125, R - 0.018]], seg), '#17181a'); // pneu
+  for (const s of [-1, 1]) {
+    const flip = (p: [number, number][]) => (s > 0 ? p.reverse() : p).map(([x, r]) => [x * s, r] as [number, number]);
+    a.add(lathe(flip([[0.0135, R - 0.021], [0.0128, R - 0.01]]), seg), C.gum); // flanc couleur gomme
+    a.add(lathe(flip([[0.003, R - 0.079], [0.009, R - 0.072], [0.0145, R - 0.045], [0.0135, R - 0.021]]), seg), C.carbon); // jante haute
+    a.add(lathe(flip([[0.0128, R - 0.0605], [0.0148, R - 0.052]]), seg), accent); // filet de couleur
+    a.add(lathe(flip([[0.0245, 0.048], [0.0245, 0.07]]), 24), C.metal); // disque de frein
+  }
+  a.add(new THREE.CylinderGeometry(0.017, 0.017, 0.1, 10).rotateZ(Math.PI / 2), C.black);
   const pts: number[] = [];
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * Math.PI * 2, side = i % 2 ? 0.035 : -0.035;
-    pts.push(0, 0, side, Math.cos(a) * (WHEEL_R - 0.07), Math.sin(a) * (WHEEL_R - 0.07), 0);
+  for (let i = 0; i < 24; i++) {
+    const t = (i / 24) * PI2, t0 = t + (i % 4 < 2 ? 1.1 : -1.1), x = i % 2 ? 0.036 : -0.036;
+    pts.push(x, Math.cos(t0) * 0.019, Math.sin(t0) * 0.019, 0, Math.cos(t) * (R - 0.077), Math.sin(t) * (R - 0.077));
   }
-  const spokes = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), M.spoke);
-  // tout ce qui tourne est dans « spin » (un tore qui tourne sur son axe ne se voit pas : ce sont les rayons
-  // et la valve qui montrent la vitesse)
-  const valve = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), M.metal);
-  valve.position.set(0, WHEEL_R - 0.075, 0);
+  const spokes = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), spokeMat);
   const spin = new THREE.Group();
-  spokes.name = 'spokes'; valve.name = 'valve';
-  spin.add(tire, rim, spokes, valve);
+  spin.add(a.build(M.parts), spokes);
   // à vive allure l'œil ne distingue plus les rayons : voile de flou qui apparaît avec la vitesse
-  const blur = new THREE.Mesh(new THREE.CircleGeometry(WHEEL_R - 0.06, 32), new THREE.MeshBasicMaterial({ color: '#9aa3ab', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
-  g.add(spin, hub, blur);
-  spin.name = 'spin'; blur.name = 'blur';
-  mergeStatic(spin);
-  tire.castShadow = rim.castShadow = true;
-  g.rotation.y = Math.PI / 2; // axe de la roue = x
-  const holder = new THREE.Group();
-  holder.add(g);
-  return holder;
+  const blurMat = new THREE.MeshBasicMaterial({ color: '#8d959d', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const blur = new THREE.Mesh(new THREE.RingGeometry(0.02, R - 0.077, 28).rotateY(Math.PI / 2), blurMat);
+  const group = new THREE.Group();
+  group.add(spin, blur);
+  return { group, spin, spokes, blur, blurMat };
+}
+
+function buildBike(frameColor: string, accent: string, fine: boolean) {
+  const paint = new Assembly(), parts = new Assembly();
+  // cadre : tubes profilés, haubans abaissés, pointes de fourche et bases à la couleur du maillot
+  const down = [BB.clone().add(v3(0, 0.005, 0.01)), BB.clone().lerp(HEAD_BOT, 0.5).add(v3(0, -0.006, 0.006)), HEAD_BOT.clone().add(v3(0, 0.02, -0.012))];
+  paint.tube(down, [0.027, 0.022, 0.02], [0.036, 0.032, 0.034], frameColor);
+  paint.tube([SEAT_TOP.clone().add(v3(0, -0.01, 0)), SEAT_TOP.clone().lerp(HEAD_TOP, 0.55), HEAD_TOP.clone().add(v3(0, -0.018, -0.005))], [0.015, 0.016, 0.02], [0.017, 0.019, 0.025], frameColor);
+  paint.tube([BB, BB.clone().lerp(SEAT_TOP, 0.45).add(v3(0, 0, 0.012)), SEAT_TOP.clone().add(v3(0, 0.014, -0.004))], [0.024, 0.015, 0.015], [0.03, 0.032, 0.024], frameColor);
+  paint.tube([HEAD_BOT.clone().add(v3(0, -0.012, 0.003)), HEAD_BOT.clone().lerp(HEAD_TOP, 0.5), HEAD_TOP.clone().add(v3(0, 0.012, -0.003))], [0.023, 0.019, 0.022], [0.033, 0.029, 0.03], frameColor);
+  paint.add(new THREE.CylinderGeometry(0.03, 0.03, 0.075, 14).rotateZ(Math.PI / 2), frameColor, (o) => o.position.copy(BB));
+  for (const s of [-1, 1]) {
+    const x = (v: THREE.Vector3, k: number) => v.clone().setX(s * k), low = SEAT_TOP.clone().lerp(BB, 0.24);
+    const cs = [x(BB, 0.026).add(v3(0, 0, -0.02)), x(BB.clone().lerp(REAR, 0.45), 0.034), x(REAR, 0.058)];
+    paint.tube([cs[0], cs[1]], [0.011, 0.009], [0.019, 0.013], frameColor);
+    paint.tube([cs[1], cs[2]], [0.009, 0.008], [0.013, 0.011], accent);
+    paint.tube([x(low, 0.012), x(low.clone().lerp(REAR, 0.35), 0.034), x(REAR, 0.058)], [0.009, 0.007, 0.007], [0.015, 0.012, 0.011], frameColor);
+    const crown = x(HEAD_BOT, 0.02).add(v3(0, -0.012, 0.004)), knee = x(HEAD_BOT.clone().lerp(FRONT, 0.55), 0.044).add(v3(0, 0, -0.006));
+    paint.tube([crown, x(HEAD_BOT.clone().lerp(FRONT, 0.2), 0.037), knee], [0.016, 0.012, 0.009], [0.027, 0.023, 0.018], frameColor);
+    paint.tube([knee, x(FRONT, 0.052)], [0.009, 0.007], [0.018, 0.01], accent);
+    parts.add(new THREE.BoxGeometry(0.018, 0.05, 0.03), C.black, (o) => { if (s > 0) o.position.set(0.035, REAR.y + 0.055, REAR.z + 0.055); else { o.position.set(0.035, FRONT.y + 0.06, FRONT.z - 0.045); } }); // étriers de frein
+  }
+  // tige et selle : bec étroit, arrière large et creusé
+  parts.tube([SEAT_TOP.clone().add(v3(0, 0.0, 0)), SADDLE.clone().add(v3(0, -0.03, 0.008))], [0.011, 0.011], [0.021, 0.019], C.carbon);
+  const sad = new THREE.SphereGeometry(1, 16, 10), sp = sad.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const z = sp.getZ(i), back = Math.min(1, Math.max(0, (0.35 - z) / 1.1)), y = sp.getY(i);
+    sp.setXYZ(i, sp.getX(i) * (0.021 + 0.052 * back * back * (3 - 2 * back)), y * 0.017 + (y > 0 ? 0 : -0.008 * back) + 0.012 * back * back - 0.008 * z * z, z * 0.132);
+  }
+  sad.computeVertexNormals();
+  parts.add(sad, C.black, (o) => o.position.copy(SADDLE).add(v3(0, 0, 0.02)));
+  for (const s of [-1, 1]) parts.bar(SADDLE.clone().add(v3(s * 0.02, -0.022, 0.09)), SADDLE.clone().add(v3(s * 0.024, -0.02, -0.06)), 0.0035, C.metal);
+  // potence et cintre d'un seul tenant, cocottes et leviers
+  parts.tube([HEAD_TOP.clone().add(v3(0, 0.014, -0.004)), HEAD_TOP.clone().add(v3(0, 0.046, 0.012)), BAR.clone().add(v3(0, 0, 0.004))], [0.02, 0.019, 0.024], [0.024, 0.02, 0.013], C.carbon);
+  for (const s of [-1, 1]) {
+    parts.tube(smooth([BAR, BAR.clone().add(v3(s * 0.11, 0.002, 0)), BAR.clone().add(v3(s * 0.185, 0.001, 0.012)), v3(s * 0.2, BAR.y, BAR.z + 0.05), v3(s * 0.202, BAR.y - 0.035, BAR.z + 0.086), v3(s * 0.206, BAR.y - 0.09, BAR.z + 0.07), v3(s * 0.21, BAR.y - 0.122, BAR.z + 0.02), v3(s * 0.212, BAR.y - 0.126, BAR.z - 0.045)], fine ? 22 : 10),
+      ramp(0.013, 0.0135, fine ? 22 : 10), ramp(0.0135, 0.0135, fine ? 22 : 10), '#1d1f23', 8);
+    const h = v3(s * HOOD.x, HOOD.y, HOOD.z);
+    parts.tube([h.clone().add(v3(0, -0.024, -0.05)), h.clone().add(v3(0, -0.004, 0)), h.clone().add(v3(0, 0.008, 0.045)), h.clone().add(v3(0, 0.03, 0.066))], [0.015, 0.0165, 0.016, 0.011], [0.017, 0.019, 0.02, 0.014], C.black);
+    parts.tube(smooth([h.clone().add(v3(s * 0.004, 0.0, 0.056)), h.clone().add(v3(s * 0.008, -0.05, 0.062)), h.clone().add(v3(s * 0.014, -0.105, 0.03))], 5), ramp(0.008, 0.006, 5), ramp(0.005, 0.004, 5), C.metal, 6);
+  }
+  parts.add(new THREE.BoxGeometry(0.05, 0.012, 0.08), C.black, (o) => { o.position.copy(BAR).add(v3(0, 0.016, 0.06)); o.rotation.x = -0.3; }); // compteur
+  // deux bidons
+  const bottle = (a: THREE.Vector3, b: THREE.Vector3, t: number, off: THREE.Vector3) => {
+    const dir = b.clone().sub(a).normalize(), at = a.clone().lerp(b, t).add(off), p = (k: number) => at.clone().addScaledVector(dir, k);
+    parts.tube([p(0), p(0.1), p(0.112), p(0.15), p(0.165)], [0.035, 0.035, 0.032, 0.035, 0.022], [0.035, 0.035, 0.032, 0.035, 0.022], C.bottle, 12);
+    parts.tube([p(0.165), p(0.19)], [0.016, 0.012], [0.016, 0.012], accent, 8);
+  };
+  bottle(BB, HEAD_BOT, 0.2, v3(0, 0.055, -0.042)); bottle(BB, SEAT_TOP, 0.24, v3(0, 0.02, 0.06));
+  // transmission, à droite : cassette, dérailleur, chaîne
+  for (let i = 0; i < (fine ? 6 : 3); i++) { const k = i / (fine ? 5 : 2); parts.add(new THREE.CylinderGeometry(0.056 - k * 0.032, 0.056 - k * 0.032, 0.003, 20).rotateZ(Math.PI / 2), i % 2 ? C.metal : C.steel, (o) => o.position.set(-0.03 - k * 0.018, REAR.y, REAR.z)); }
+  const x = -0.044, j1 = v3(x, REAR.y - 0.075, REAR.z + 0.018), j2 = v3(x, REAR.y - 0.145, REAR.z + 0.045);
+  parts.bar(v3(-0.06, REAR.y - 0.01, REAR.z), j1, 0.011, C.black, 0.014); parts.bar(j1, j2, 0.007, C.carbon, 0.013);
+  for (const j of [j1, j2]) parts.add(new THREE.CylinderGeometry(0.019, 0.019, 0.006, 12).rotateZ(Math.PI / 2), C.black, (o) => o.position.copy(j));
+  parts.bar(v3(x, BB.y + 0.097, BB.z), v3(x, REAR.y + 0.04, REAR.z), 0.003, C.metal, 0.005);
+  parts.bar(v3(x, BB.y - 0.097, BB.z), v3(x, j2.y - 0.018, j2.z), 0.003, C.metal, 0.005);
+  // feu arrière sur la tige de selle
+  const light = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.022, 3, 8), M.light);
+  light.position.copy(SEAT_TOP).lerp(SADDLE, 0.5).add(v3(0, 0, -0.025)); light.rotation.x = -0.35;
+  return { paint: paint.build(M.paint), parts: parts.build(M.parts), light };
+}
+
+function buildCrank(accent: string) {
+  const a = new Assembly(), x = -0.044;
+  a.add(lathe([[x - 0.0025, 0.082], [x - 0.0025, 0.1], [x + 0.0025, 0.1], [x + 0.0025, 0.082], [x - 0.0025, 0.082]], 36), C.metal);
+  for (let i = 0; i < 4; i++) { const t = (i / 4) * PI2 + 0.5; a.bar(v3(x, 0, 0), v3(x, Math.cos(t) * 0.086, Math.sin(t) * 0.086), 0.004, C.carbon, 0.014, 0.004, 0.008); }
+  for (const s of [-1, 1]) {
+    const end = s * CRANK; // à l'angle 0, pied droit en bas et pied gauche en haut
+    a.bar(v3(s * 0.052, 0, 0), v3(s * 0.066, end, 0), 0.008, C.carbon, 0.018, 0.007, 0.012);
+    a.bar(v3(s * 0.066, end, 0), v3(s * 0.15, end, 0), 0.006, C.metal);
+    a.add(new THREE.CylinderGeometry(0.011, 0.011, 0.003, 10).rotateZ(Math.PI / 2), accent, (o) => o.position.set(s * 0.075, end, 0));
+  }
+  a.add(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 10).rotateZ(Math.PI / 2), C.metal);
+  return a.build(M.parts);
 }
 
 export interface Rider3D {
@@ -189,105 +350,40 @@ export interface Rider3D {
   angles(): { crank: number; wheel: number };
 }
 
-export function createRider(kit: Kit, opts: { frame?: string; name?: string } = {}): Rider3D {
+
+export function createRider(kit: Kit, opts: { frame?: string; name?: string; fine?: boolean } = {}): Rider3D {
+  const fine = !!opts.fine;
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const frameMat = new THREE.MeshStandardMaterial({ color: opts.frame ?? '#20252c', roughness: 0.28, metalness: 0.35 });
-  const jersey = jerseyMaterial(kit);
-  const helmet = helmetMaterial(kit.helmet ?? '#f7f7f7');
 
   // ---------- Vélo ----------
-  const bike = new THREE.Group();
-  body.add(bike);
-  const rearW = wheel(), frontW = wheel();
-  rearW.position.copy(REAR); frontW.position.copy(FRONT);
-  bike.add(rearW, frontW);
-  const frame = [
-    tube(SEAT_TOP, HEAD_TOP, 0.022, frameMat, 0.019),
-    tube(BB, HEAD_BOT, 0.028, frameMat, 0.024),
-    tube(BB, SEAT_TOP, 0.022, frameMat),
-    tube(HEAD_BOT, HEAD_TOP.clone().add(v3(0, 0.02, -0.01)), 0.026, frameMat),
-    tube(SEAT_TOP, SADDLE.clone().add(v3(0, -0.03, 0.01)), 0.014, M.black),
-  ];
-  for (const s of [-1, 1]) {
-    frame.push(tube(BB.clone().setX(s * 0.03), REAR.clone().setX(s * 0.065), 0.012, frameMat, 0.01));
-    frame.push(tube(SEAT_TOP.clone().add(v3(s * 0.02, -0.03, 0)), REAR.clone().setX(s * 0.065), 0.011, frameMat, 0.009));
-    frame.push(tube(HEAD_BOT.clone().setX(s * 0.015), FRONT.clone().setX(s * 0.05), 0.014, frameMat, 0.01));
-  }
-  frame.forEach((m) => { m.castShadow = true; bike.add(m); });
-  // selle
-  const saddle = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), M.black);
-  saddle.scale.set(0.7, 0.22, 1.35); saddle.position.copy(SADDLE); saddle.castShadow = true;
-  bike.add(saddle);
-  // potence + cintre route
-  bike.add(tube(HEAD_TOP.clone().add(v3(0, 0.02, -0.01)), BAR, 0.016, M.black));
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.4, 8), M.tape);
-  bar.rotation.z = Math.PI / 2; bar.position.copy(BAR); bike.add(bar);
-  for (const s of [-1, 1]) {
-    const curve = new THREE.CatmullRomCurve3([
-      v3(s * 0.2, BAR.y, BAR.z), v3(s * 0.2, BAR.y + 0.01, BAR.z + 0.08), v3(s * 0.2, BAR.y - 0.06, BAR.z + 0.12),
-      v3(s * 0.2, BAR.y - 0.13, BAR.z + 0.06), v3(s * 0.2, BAR.y - 0.14, BAR.z - 0.04),
-    ]);
-    const drop = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.013, 6), M.tape);
-    const hood = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.05, 3, 8), M.black);
-    hood.rotation.x = Math.PI / 2 - 0.3; hood.position.set(s * 0.2, BAR.y + 0.03, BAR.z + 0.09);
-    drop.castShadow = true;
-    bike.add(drop, hood);
-  }
-  // pédalier
-  const crank = new THREE.Group();
+  const frameColor = opts.frame ?? '#20252c';
+  // sur le cadre, la couleur du maillot, ou sa seconde couleur si elle se confond avec la peinture
+  const near = (a: string, b: string) => { const p = new THREE.Color(a), q = new THREE.Color(b); return Math.hypot(p.r - q.r, p.g - q.g, p.b - q.b) < 0.18; };
+  const accent = [kit.base, accentOf(kit), '#ff7a1a'].find((c) => !near(c, frameColor))!;
+  const spokeMat = M.spoke.clone(); // rayons propres à ce vélo : ils s'effacent avec la vitesse
+  const rearW = wheel(accent, fine ? 56 : 32, spokeMat), frontW = wheel(accent, fine ? 56 : 32, spokeMat);
+  rearW.group.position.copy(REAR); frontW.group.position.copy(FRONT);
+  const bike = buildBike(frameColor, accent, fine);
+  const crank = buildCrank(accent);
   crank.position.copy(BB);
-  bike.add(crank);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 6, 32), M.metal);
-  ring.rotation.y = Math.PI / 2; ring.position.x = 0.055; crank.add(ring);
-  const arms: THREE.Mesh[] = [];
-  for (const s of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.012, CRANK, 0.03), M.rim);
-    arm.position.set(s * 0.075, (s > 0 ? -1 : 1) * CRANK / 2, 0);
-    crank.add(arm); arms.push(arm);
-  }
-  const chain = tube(v3(0.055, BB.y + 0.1, BB.z), v3(0.055, REAR.y + 0.035, REAR.z), 0.004, M.metal);
-  const chain2 = tube(v3(0.055, BB.y - 0.1, BB.z), v3(0.055, REAR.y - 0.035, REAR.z), 0.004, M.metal);
-  bike.add(chain, chain2);
-  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.2, 10), new THREE.MeshStandardMaterial({ color: '#e9eef3', roughness: 0.4 }));
-  bottle.position.copy(BB.clone().lerp(HEAD_BOT, 0.45)).add(v3(0, 0.05, 0));
-  bottle.quaternion.setFromUnitVectors(UP, HEAD_BOT.clone().sub(BB).normalize());
-  bike.add(bottle);
+  body.add(rearW.group, frontW.group, bike.paint, bike.parts, bike.light, crank);
 
   // ---------- Cycliste ----------
+  const outfit = wear(kit, fine ? 1024 : 512);
   const rider = new THREE.Group();
+  const bones = makeBones(() => new THREE.Bone());
+  const skin = new THREE.SkinnedMesh(bodyGeometry(fine ? 'hi' : 'lo'), outfit.mat);
+  skin.castShadow = true;
+  skin.receiveShadow = fine;
+  skin.boundingSphere = new THREE.Sphere(v3(0, 0.85, 0), 1.2);
+  rider.add(skin, ...BONES.map((n) => bones[n]));
   body.add(rider);
-  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), M.black);
-  pelvis.scale.set(1.1, 0.8, 1); pelvis.castShadow = true;
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.34, 6, 16), jersey);
-  torso.scale.set(1.3, 1, 0.85); torso.castShadow = true;
-  const neck = limb(0.05, 0.045, M.skin);
-  const head = new THREE.Group();
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), M.skin);
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), helmet);
-  shell.scale.set(0.95, 0.9, 1.3); shell.position.set(0, 0.03, -0.015); shell.castShadow = true;
-  const glasses = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.016, 6, 20, Math.PI * 0.9), M.lens);
-  glasses.rotation.set(Math.PI / 2, 0, Math.PI * 0.05 + Math.PI); glasses.position.set(0, 0.01, 0.01);
-  head.add(skull, shell, glasses);
-  rider.add(pelvis, torso, neck, head);
-  const legs = [-1, 1].map((s) => {
-    const thigh = limb(THIGH, 0.068, thighMat), shin = limb(SHIN, 0.05, shinMat);
-    const shoe = new THREE.Group();
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 4, 10), M.shoe);
-    upper.rotation.x = Math.PI / 2; upper.position.set(0, 0.02, 0.03); upper.castShadow = true;
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.015, 0.25), M.sole);
-    sole.position.set(0, -0.015, 0.03);
-    shoe.add(upper, sole);
-    rider.add(thigh, shin, shoe);
-    return { s, thigh, shin, shoe };
-  });
-  const arms2 = [-1, 1].map((s) => {
-    const up = limb(UPPER_ARM, 0.045, jersey), fore = limb(FOREARM, 0.036, M.skin);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), M.black);
-    rider.add(up, fore, hand);
-    return { s, up, fore, hand };
-  });
+  setPose(bones, BIND);
+  rider.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(BONES.map((n) => bones[n] as THREE.Bone));
+  skin.bind(skeleton, new THREE.Matrix4());
 
   let label: THREE.Sprite | undefined;
   if (opts.name) {
@@ -308,11 +404,6 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
   }
 
   let crankA = Math.random() * 6, stand = 0, wantStand = 0, aero = 0, t = 0, wheelA = 0;
-  // rayons propres à ce vélo : ils s'effacent avec la vitesse
-  const spokeMat = (M.spoke as THREE.Material).clone();
-  spokeMat.transparent = true;
-  const spinning = [rearW, frontW].map((w) => ({ spokes: w.getObjectByName('spokes')!, valve: w.getObjectByName('valve')! }));
-  for (const s of spinning) (s.spokes as THREE.LineSegments).material = spokeMat;
   let coast = 0, cad = -1;
   const update = (dt: number, target: number, speedMs: number, gradePct: number) => {
     t += dt;
@@ -323,12 +414,12 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     // au-delà d'environ 14 km/h, des rayons nets semblent sauter ou tourner à l'envers à l'écran
     const seen = Math.max(0, 1 - Math.max(0, speedMs - 2) / 2.2);
     spokeMat.opacity = seen * 0.6;
-    for (const s of spinning) { s.spokes.visible = seen > 0.02; s.valve.visible = seen > 0.3; }
-    crankA += (cadence / 60) * Math.PI * 2 * dt;
+    crankA += (cadence / 60) * PI2 * dt;
     wheelA += (speedMs / WHEEL_R) * dt;
     for (const w of [rearW, frontW]) {
-      w.getObjectByName('spin')!.rotation.z = -wheelA;
-      ((w.getObjectByName('blur') as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(0.4, Math.max(0, (speedMs - 1.5) / 4) * 0.4);
+      w.spokes.visible = detail && seen > 0.02;
+      w.spin.rotation.x = wheelA;
+      w.blurMat.opacity = Math.min(0.32, Math.max(0, (speedMs - 1.5) / 4) * 0.32);
     }
     crank.rotation.x = crankA;
     // danseuse dans les fortes pentes, à cadence modérée
@@ -338,113 +429,69 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string } = 
     stand += (wantStand - stand) * Math.min(1, dt * 2);
     const rock = Math.sin(crankA) * stand;
     body.rotation.z = rock * 0.13;
-
-    // bassin : sur la selle, ou relevé et avancé en danseuse ; léger roulis au pédalage
-    const sway = Math.sin(crankA) * 0.012 * (1 - stand);
-    const hip = v3(sway, 0.985 + stand * 0.05 + Math.cos(crankA) ** 2 * 0.006, -0.3 + stand * 0.2);
     // relevé quand on flâne, couché sur le vélo quand on file
     aero += (Math.min(1, Math.max(0, (speedMs - 5) / 8)) - aero) * Math.min(1, dt * 1.2);
     coast += ((cadence > 5 ? 0 : 1) - coast) * Math.min(1, dt * 2.5);
-    const lean = 0.92 + aero * 0.33 * (1 - stand) - stand * 0.2 + coast * 0.1; // angle du dos (rad depuis la verticale)
-    const backLen = 0.5;
-    const breath = Math.sin(t * 2.2) * 0.004;
-    const shoulder = hip.clone().add(v3(-rock * 0.05, Math.cos(lean) * backLen + breath, Math.sin(lean) * backLen));
-    pelvis.position.copy(hip).add(v3(0, 0.02, 0));
-    pelvis.rotation.z = -sway * 3;
-    placeLimb(torso, shoulder.clone().add(v3(0, -0.03, 0)), hip.clone().add(v3(0, 0.05, 0)));
-    torso.rotateY(sway * 4);
-    const neckBase = shoulder.clone().add(v3(0, 0.05, 0.04));
-    const headP = neckBase.clone().add(v3(0, 0.1, 0.1));
-    placeLimb(neck, headP, neckBase);
-    head.position.copy(headP);
-    head.rotation.set(-0.28 - aero * 0.22 * (1 - stand) + stand * 0.15, Math.sin(t * 0.4) * 0.05, rock * -0.1);
-
-    // jambes : la cheville suit la pédale
-    for (const l of legs) {
-      const a = crankA + (l.s > 0 ? Math.PI : 0);
-      const pedal = BB.clone().add(v3(l.s * 0.105, -Math.cos(a) * CRANK, -Math.sin(a) * CRANK));
-      // la pédale suit l'inclinaison du vélo en danseuse
-      const ankle = pedal.clone().add(v3(0, 0.07, -0.06 + Math.sin(a) * 0.015));
-      const hipJ = hip.clone().add(v3(l.s * 0.09, 0, 0));
-      const knee = ik(hipJ, ankle, THIGH, SHIN, v3(l.s * 0.12, 0.2, 1));
-      placeLimb(l.thigh, hipJ, knee);
-      placeLimb(l.shin, knee, ankle);
-      l.shoe.position.copy(pedal).add(v3(0, 0.025, 0.0));
-      l.shoe.rotation.set(-0.15 + Math.cos(a) * 0.18, 0, 0);
-    }
-    // bras : mains sur les cocottes
-    for (const ar of arms2) {
-      const sh = shoulder.clone().add(v3(ar.s * 0.19, -0.02, -0.02));
-      const hand = v3(ar.s * 0.2, BAR.y + 0.05, BAR.z + 0.08);
-      const elbow = ik(sh, hand, UPPER_ARM, FOREARM, v3(ar.s * 0.8, -0.4, -0.5));
-      placeLimb(ar.up, sh, elbow);
-      placeLimb(ar.fore, elbow, hand);
-      ar.hand.position.copy(hand);
-    }
+    const tuck = aero * (1 - stand);
+    setPose(bones, {
+      feet: [crankA + Math.PI, crankA], stand, rock,
+      lean: 1.06 + tuck * 0.2 - stand * 0.02 - coast * 0.03 * (1 - tuck),
+      sway: Math.sin(crankA) * 0.009 * (1 - stand * 0.5),
+      breath: Math.sin(t * 2.2) * 0.008,
+      headPitch: -0.06 - tuck * 0.12 + stand * 0.06,
+      headYaw: Math.sin(t * 0.4) * 0.05,
+    });
   };
-  const details: THREE.Object3D[] = [bottle, chain, chain2, glasses, ...legs.map((l) => l.shoe.children[1]), ...arms2.map((a) => a.hand), ...arms];
-  for (const w of [rearW, frontW]) w.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments || o.name === 'blur') details.push(o); });
-  mergeStatic(bike, [bottle, chain, chain2]);
-  mergeStatic(crank, arms);
-  mergeStatic(head, [glasses]);
+  let detail = true;
+  const setDetail = (on: boolean) => {
+    if (on === detail) return;
+    detail = on;
+    for (const w of [rearW, frontW]) { w.blur.visible = on; if (!on) w.spokes.visible = false; }
+  };
   update(0, 0, 0, 0);
+
+  // ---- version lointaine, construite au premier besoin : tout le cycliste figé en un seul maillage à couleurs par sommet ----
+  let far: THREE.Mesh | undefined;
+  const buildFar = () => {
+    group.updateMatrixWorld(true);
+    skeleton.update();
+    const inv = group.matrixWorld.clone().invert(), geos: THREE.BufferGeometry[] = [], p = v3(0, 0, 0);
+    for (const m of [bike.paint, bike.parts, crank, rearW.spin.children[0], frontW.spin.children[0]] as THREE.Mesh[]) geos.push(m.geometry.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld)));
+    const src = skin.geometry, n = src.attributes.position.count, uv = src.attributes.uv, ao = src.attributes.color;
+    const canvas = outfit.mat.map!.image as HTMLCanvasElement, S = canvas.width, px = canvas.getContext('2d')!.getImageData(0, 0, S, S).data;
+    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      skin.applyBoneTransform(i, p.fromBufferAttribute(src.attributes.position, i)).toArray(pos, i * 3);
+      const k = (Math.min(S - 1, Math.floor(uv.getY(i) * S)) * S + Math.min(S - 1, Math.floor(uv.getX(i) * S))) * 4;
+      c.setRGB(px[k] / 255, px[k + 1] / 255, px[k + 2] / 255, THREE.SRGBColorSpace).multiplyScalar(ao.getX(i)).toArray(col, i * 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(src.index!.clone());
+    g.computeVertexNormals();
+    g.applyMatrix4(inv.clone().multiply(skin.matrixWorld));
+    geos.push(g);
+    far = new THREE.Mesh(mergeGeometries(geos, false)!, M.far);
+    geos.forEach((x) => x.dispose());
+    group.add(far);
+  };
+  let isFar = false;
+  const setFar = (on: boolean) => {
+    if (on === isFar) return;
+    isFar = on;
+    if (on && !far) buildFar();
+    far!.visible = on; body.visible = !on;
+  };
 
   const dispose = () => {
     group.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
+      if (m.geometry && m !== skin && !(o as THREE.Sprite).isSprite) m.geometry.dispose(); // le corps et les étiquettes sont partagés
     });
-    spokeMat.dispose(); farMat.dispose(); jersey.map?.dispose(); jersey.dispose(); helmet.map?.dispose(); helmet.dispose(); frameMat.dispose();
+    label?.material.map?.dispose(); label?.material.dispose();
+    skeleton.dispose(); spokeMat.dispose(); rearW.blurMat.dispose(); frontW.blurMat.dispose();
+    outfit.release();
   };
-  // ---- version lointaine : tout le cycliste figé en un seul maillage à couleurs par sommet ----
-  group.updateMatrixWorld(true);
-  const inv = group.matrixWorld.clone().invert();
-  const parts: THREE.BufferGeometry[] = [];
-  const col = new THREE.Color();
-  body.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh || m.name === 'blur' || details.includes(m)) return;
-    const mat = m.material as THREE.MeshStandardMaterial;
-    col.set(mat === jersey ? kit.base : mat === helmet ? (kit.helmet ?? '#f7f7f7') : (mat.color ?? col.set('#888')));
-    let g = m.geometry.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld));
-    if (g.index) g = g.toNonIndexed();
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    const n = g.attributes.position.count, c = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
-    parts.push(g);
-  });
-  const farGeo = mergeGeometries(parts, false);
-  parts.forEach((g) => g.dispose());
-  const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
-  const far = new THREE.Mesh(farGeo ?? new THREE.BufferGeometry(), farMat);
-  far.visible = false;
-  far.castShadow = true;
-  group.add(far);
-  let isFar = false;
-  const setFar = (on: boolean) => { if (on === isFar) return; isFar = on; far.visible = on; body.visible = !on; };
-
-  let detail = true;
-  const setDetail = (on: boolean) => { if (on === detail) return; detail = on; for (const d of details) d.visible = on; };
   return { group, body, label, update, dispose, setDetail, setFar, angles: () => ({ crank: crankA, wheel: wheelA }) };
 }
-
-/** Couleur de maillot stable pour un identifiant (adversaires). */
-const PALETTE: Kit[] = [
-  { base: '#1f8a4c', stripe: '#ffffff', pattern: 'band', helmet: '#ffffff' },
-  { base: '#e3b505', stripe: '#1a1a1a', pattern: 'halves', helmet: '#1a1a1a' },
-  { base: '#7b3fe4', stripe: '#ffd23f', pattern: 'chevron', helmet: '#f2f2f2' },
-  { base: '#d7263d', stripe: '#ffffff', pattern: 'stripes', helmet: '#d7263d' },
-  { base: '#1b98e0', stripe: '#0b2545', pattern: 'band', helmet: '#0b2545' },
-  { base: '#f5f5f5', stripe: '#e4572e', pattern: 'chevron', helmet: '#e4572e' },
-  { base: '#0b3954', stripe: '#bfd7ea', pattern: 'halves', helmet: '#bfd7ea' },
-  { base: '#ff8c42', stripe: '#2d3047', pattern: 'stripes', helmet: '#2d3047' },
-];
-const FRAMES = ['#20252c', '#e9edf1', '#b3202a', '#1d4e89', '#2f2f2f', '#c9a227'];
-export function hashId(id: string) {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-export function kitFor(id: string): Kit { return PALETTE[hashId(id) % PALETTE.length]; }
-export function frameFor(id: string) { return FRAMES[(hashId(id) >> 4) % FRAMES.length]; }

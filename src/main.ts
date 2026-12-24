@@ -21,7 +21,7 @@ import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
 import { $, ico, toast, drawElevation } from './ui';
-import { kitFor } from './rider3d';
+import { kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
@@ -3211,10 +3211,34 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
 }));
 
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================
+let paintHud = () => {};
 {
-  const setCompact = (on: boolean) => { document.body.classList.toggle('hud-compact', on); localStorage.setItem('hudCompact', on ? '1' : '0'); $('hud-more').querySelector('em')!.textContent = on ? 'Non' : 'Oui'; requestAnimationFrame(() => scenery.refresh()); };
-  setCompact(localStorage.getItem('hudCompact') !== '0');
-  $('hud-more').onclick = () => setCompact(!document.body.classList.contains('hud-compact'));
+  // téléphone : l'essentiel seulement, le reste s'ouvre d'un toucher et ne reste pas ouvert d'une sortie à l'autre
+  const phone = matchMedia('(orientation: portrait) and (max-width: 639px), (orientation: landscape) and (max-height: 520px)');
+  let open = false, wide = localStorage.getItem('hudCompact') === '0';
+  const isOpen = () => (phone.matches ? open : wide);
+  paintHud = () => {
+    const all = isOpen();
+    document.body.classList.toggle('hud-compact', !all);
+    document.body.classList.toggle('lean', phone.matches && !all && !document.body.classList.contains('tv-eco')); // image sur la télé : pas de route à dégager
+    $('hud-more').querySelector('em')!.textContent = all ? 'Oui' : 'Non';
+    $('hud-peek').setAttribute('aria-expanded', String(all));
+    requestAnimationFrame(() => { render(); scenery.refresh(); });
+  };
+  const toggle = () => {
+    if (phone.matches) open = !open;
+    else { wide = !wide; localStorage.setItem('hudCompact', wide ? '0' : '1'); }
+    paintHud();
+  };
+  phone.addEventListener('change', paintHud);
+  paintHud();
+  $('hud-more').onclick = $('hud-peek').onclick = toggle;
+  $('ride-back').addEventListener('click', () => { open = false; paintHud(); });
+  // toucher la route ou les compteurs ; jamais autour des boutons du bas, trop faciles à manquer en roulant
+  $('scene').addEventListener('click', (e) => {
+    // composedPath : l'icône touchée a pu être remplacée par l'action du bouton (Pause devient Reprendre)
+    if (phone.matches && !e.composedPath().some((el) => el instanceof Element && el.matches('.ride-top, .ride-bottom, .gear-widget, button, a'))) toggle();
+  });
   // glisser le doigt sur les compteurs : plus / moins de détails
   let sx = 0, sy = 0;
   const hud = document.querySelector<HTMLElement>('.hud')!;
@@ -3222,7 +3246,7 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
   hud.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   hud.addEventListener('touchend', (e) => {
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) setCompact(!document.body.classList.contains('hud-compact'));
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) toggle();
   });
 }
 
@@ -3518,6 +3542,7 @@ function renderTv() {
   for (const id of ['open-tv', 'ride-tv']) $(id).classList.toggle('on', tv.live);
   const eco = tv.live && localStorage.getItem('tvEco') !== '0';
   document.body.classList.toggle('tv-eco', eco);
+  paintHud();
   scenery.setSuspended(eco);
   if (tv.live) { clearTimeout(tvError); $('tv-msg').textContent = ''; localStorage.setItem('tvCode', tv.code); $('tv-state').textContent = tv.status === 'on' ? 'Télé reliée' : 'Réseau perdu, je réessaie…'; }
 }

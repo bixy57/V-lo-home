@@ -17,6 +17,10 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Mini-carte OpenStreetMap, profil d'altitude, et Street View si tu fournis une clé Google Maps
 - Cycliste animé vu de dos par-dessus Street View (pédale à ta cadence), avec les autres joueurs devant toi
 
+### Écran de roulage sur téléphone
+En roulant, seuls restent la vitesse, le cardio, les watts, la cadence et la pente (et ta place en course). Touche la route ou
+l'icône compteur pour tout afficher, touche encore pour replier. Sur ordinateur, le réglage est dans « … » > Tous les compteurs.
+
 ### Changer d'appli pendant une séance (Android)
 Android endort Chrome peu après qu'on l'a quitté. L'appli joue un son de fond inaudible pour l'éviter (menu « … » > Rester actif
 en arrière-plan) et propose une fenêtre flottante. Si le téléphone coupe quand même, tout se rebranche au retour, et une séance
