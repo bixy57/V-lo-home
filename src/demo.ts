@@ -23,6 +23,27 @@ const STOPS: Record<string, Stop[]> = {
     { name: 'Sommet de la côte', lat: 48.99169, lon: 6.0648 },
     { name: 'Place Duroc', lat: 48.90311, lon: 6.05552, look: { lat: 48.9027, lon: 6.0549, r: 95, up: 46, aim: 2, a0: 120, a1: 20 } },
   ],
+  'nancy-10km': [
+    { name: 'Rue Saint-Jean', lat: 48.6903, lon: 6.1812, look: { lat: 48.68994, lon: 6.1802, r: 62, up: 19, aim: 4, a0: -33, a1: -23 } },
+    { name: 'Parc Sainte-Marie', lat: 48.6806, lon: 6.1711, look: { lat: 48.6806, lon: 6.1705, r: 115, up: 52, aim: 0, a0: 10, a1: 80 } },
+    { name: 'Nancy Thermal', lat: 48.6796, lon: 6.1701, look: { lat: 48.6793, lon: 6.1688, r: 120, up: 48, aim: 6, a0: 20, a1: -70 } },
+    { name: 'Campus Artem', lat: 48.6742, lon: 6.1702, look: { lat: 48.6736, lon: 6.1712, r: 125, up: 42, aim: 5, a0: -55, a1: 25 } },
+    { name: 'Porte Sainte-Catherine', lat: 48.69557, lon: 6.18993, look: { lat: 48.69557, lon: 6.18993, r: 40, up: 12, aim: 5, a0: -60, a1: 5 } },
+    { name: 'Parc de la Pépinière', lat: 48.6976, lon: 6.1838, look: { lat: 48.69714, lon: 6.1826, r: 80, up: 46, aim: 0, a0: 60, a1: 150 } },
+    { name: 'Place de la Carrière', lat: 48.6958, lon: 6.1821, look: { lat: 48.6961, lon: 6.1819, r: 110, up: 42, aim: 5, a0: 60, a1: -30 } },
+    { name: 'Arc Héré', lat: 48.69495, lon: 6.18255 },
+    { name: 'Place Stanislas', lat: 48.6938, lon: 6.1832, look: { lat: 48.69356, lon: 6.18331, r: 112, up: 50, aim: 4, a0: -115, a1: -30 } },
+  ],
+  'nancy-places': [
+    { name: 'Place Stanislas', lat: 48.6936, lon: 6.1833, look: { lat: 48.69356, lon: 6.18331, r: 112, up: 50, aim: 4, a0: -115, a1: -30 } },
+    { name: 'Place de la Carrière', lat: 48.6958, lon: 6.1821, look: { lat: 48.6961, lon: 6.1819, r: 110, up: 42, aim: 5, a0: 60, a1: -30 } },
+    { name: 'Parc de la Pépinière', lat: 48.6976, lon: 6.1831, look: { lat: 48.69714, lon: 6.1826, r: 80, up: 46, aim: 0, a0: 60, a1: 150 } },
+    { name: 'Porte Désilles et cours Léopold', lat: 48.698, lon: 6.175, look: { lat: 48.69797, lon: 6.17417, r: 60, up: 22, aim: 6, a0: 20, a1: 110 } },
+    { name: 'Place Carnot', lat: 48.6943, lon: 6.1774, look: { lat: 48.69424, lon: 6.17687, r: 110, up: 42, aim: 6, a0: -30, a1: 60 } },
+    { name: 'Parc Sainte-Marie', lat: 48.6806, lon: 6.1711, look: { lat: 48.6806, lon: 6.1705, r: 115, up: 52, aim: 0, a0: 10, a1: 80 } },
+    { name: 'Campus Artem', lat: 48.6742, lon: 6.1702, look: { lat: 48.6736, lon: 6.1712, r: 125, up: 42, aim: 5, a0: -55, a1: 25 } },
+    { name: 'Rue Saint-Jean', lat: 48.6903, lon: 6.1812, look: { lat: 48.68994, lon: 6.1802, r: 62, up: 19, aim: 4, a0: -33, a1: -23 } },
+  ],
 };
 /** Monuments du parcours, dans l'ordre, avec leur distance depuis le départ. */
 export function haltsOf(route: Route | null | undefined): Halt[] {
