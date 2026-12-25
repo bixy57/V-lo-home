@@ -104,6 +104,8 @@ export class Post {
   private ao!: THREE.WebGLRenderTarget; private ao2!: THREE.WebGLRenderTarget;
   private glow: THREE.WebGLRenderTarget[] = [];
   private w = 0; private h = 0;
+  /** la carte graphique refuse ce format d'image : l'appli revient au rendu direct */
+  broken = false; private checked = false;
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private mesh = new THREE.Mesh(quad);
   private stage = new THREE.Scene();
@@ -171,6 +173,7 @@ export class Post {
     const r = this.r, s = r.getDrawingBufferSize(new THREE.Vector2()); this.size(s.x, s.y);
     const exp = r.toneMappingExposure, shadow = r.shadowMap.autoUpdate;
     r.setRenderTarget(this.scene!); r.render(scene, camera);
+    if (!this.checked) { this.checked = true; r.setRenderTarget(this.scene!); const gl = r.getContext(), st = gl.checkFramebufferStatus(gl.FRAMEBUFFER); this.broken = st !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost(); }
     const calls = r.info.render.calls;
     this.u.uInv.value.copy(camera.projectionMatrixInverse); this.u.uProj.value.copy(camera.projectionMatrix);
     r.shadowMap.autoUpdate = false;

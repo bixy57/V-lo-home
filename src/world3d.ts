@@ -266,7 +266,8 @@ export class World3D {
   private get lod() { return Math.min(2, this.tier); }
   private post?: Post;
   /** Un téléphone garde la version légère : ni ombres lointaines ni passes d'image. */
-  private get top() { return !this.soft && Math.min(screen.width, screen.height) >= 700 && !(matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 1000) && Post.ok(this.renderer) ? 3 : 2; }
+  private noPost = false;
+  private get top() { return !this.noPost && !this.soft && Math.min(screen.width, screen.height) >= 700 && !(matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 1000) && Post.ok(this.renderer) ? 3 : 2; }
   private puffs: THREE.Object3D[] = [];
   private haze = new THREE.Color(HORIZON);
   private slowT = 0;
@@ -321,6 +322,7 @@ export class World3D {
     // un effet refusé par la carte graphique ne doit jamais coûter le décor entier
     this.renderer.debug.onShaderError = (gl, prog, vs, fs) => {
       const log = [gl.getProgramInfoLog(prog), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+      this.noPost = true; // retour à l'image directe dès la prochaine vue
       const first = dropWeatherEffects(this.scene);
       this.onNote?.(`Effet 3D refusé par la carte graphique${first ? ', décor simplifié' : ''} : ${log || 'sans détail'}`);
     };
@@ -1562,9 +1564,11 @@ export class World3D {
     this.updateStreaks(rush, vis, dt);
     this.precip?.update(dt, camAbs, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))), calmMotion.matches ? 0.4 : [0.45, 0.7, 1][this.lod]);
     const tr = performance.now();
+    if (this.tier === 3 && this.noPost) this.setTier(2);
     if (this.tier === 3) {
       this.air(1.3);
       this.drawCalls = (this.post ??= new Post(this.renderer)).render(this.scene, this.camera);
+      if (this.post.broken) this.noPost = true;
     } else { this.air(1); this.renderer.render(this.scene, this.camera); this.drawCalls = this.renderer.info.render.calls; }
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
   }
