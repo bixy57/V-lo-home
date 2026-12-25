@@ -221,6 +221,7 @@ export function setupGroup(h: GroupHost) {
     catchUp = late && ev.kind === 'sortie' ? Date.now() : 0;
     h.launch(0, evWk && startAt !== null ? { w: evWk, startAt } : undefined);
     if (!h.trainer()) toast('Connecte ton home trainer pour avancer : bouton Options, puis Appareils.');
+    else if (h.trainer() === 'sim') toast('Simulation active : ton cycliste pédale tout seul. Pour rouler toi-même, connecte ton home trainer dans Options, puis Appareils.');
     render();
   }
   /** Rattrapage : à l'arrivée d'une première position, je me place à hauteur du groupe. */
@@ -267,7 +268,7 @@ export function setupGroup(h: GroupHost) {
     if (onRoute && !finished) {
       if (h.running()) { power.sum += h.power() / 4; power.n += 0.25; }
       const t = Math.max(0, Math.round(-dt));
-      banner.textContent = ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
+      banner.textContent = !h.trainer() ? 'Connecte ton home trainer pour avancer' : ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
       if (evWk && !wkDone && t >= totalDuration(evWk)) { wkDone = true; toast('Séance terminée, bravo ! Tu peux continuer à rouler avec le groupe.', true); }
       if (h.distance() >= evRoute.lengthM - 1) {
         finished = true;

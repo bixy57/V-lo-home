@@ -604,6 +604,11 @@
     </nav>
 
     <!-- Appel du groupe : par-dessus toutes les pages -->
+    <aside id="ring" class="ring-card hidden" role="alertdialog" aria-labelledby="ring-who">
+      <div><b id="ring-who"></b><small>t’appelle</small></div>
+      <button id="ring-no" class="round no" aria-label="Refuser"><svg class="i"><use href="#i-call"/></svg></button>
+      <button id="ring-yes" class="round yes" aria-label="Répondre"><svg class="i"><use href="#i-call"/></svg></button>
+    </aside>
     <aside id="call" class="call hidden" aria-label="Appel du groupe">
       <div id="call-tiles" class="call-tiles"></div>
       <p id="call-alone" class="call-alone hidden">En attente des autres…</p>
