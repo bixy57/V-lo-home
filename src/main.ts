@@ -20,7 +20,7 @@ import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime,
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
-import { $, ico, toast, drawElevation } from './ui';
+import { $, esc, ico, toast, drawElevation } from './ui';
 import { kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
@@ -30,6 +30,7 @@ import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './f
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { haltsOf, fromHome, NEAR_HOME, type Halt, type Look } from './demo';
 import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
+import { keepRoute, myRoutes, dropRoute, type MyRoute } from './myroutes';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
@@ -745,7 +746,7 @@ function tickSegments() {
     toast(res.isPR
       ? `${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
       : `${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
-    submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
+    if (!route?.mine) submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
     renderSegList();
   }
   const el = $('seg-live');
@@ -1819,6 +1820,7 @@ function renderDemo() {
   $('demo-bar').classList.toggle('hidden', !demoOn());
   $('rt-demo').classList.toggle('hidden', !halts.length);
   $('rt-home').classList.toggle('hidden', !nearHome());
+  $('rt-night').classList.toggle('hidden', route?.real !== 'nocti-run');
   if (!demoOn()) return;
   const sel = $<HTMLSelectElement>('demo-list'), i = haltAt(routeD);
   if (sel.dataset.of !== route!.name + halts.length) {
@@ -1863,6 +1865,13 @@ function nearHome() {
   const h = loadHome(), b = route?.base ?? route;
   return !!h && !!b && haltsOf(b).length > 0 && haversine(h, b.points[0]) < NEAR_HOME;
 }
+/** Nocti'Run : en plein jour, ou de nuit si la case est cochée. */
+const noctiTime = () => (localStorage.getItem('noctiNight') === '1' ? 'night' : 'day');
+$<HTMLInputElement>('rt-night-on').checked = noctiTime() === 'night';
+$<HTMLInputElement>('rt-night-on').onchange = (e) => {
+  localStorage.setItem('noctiNight', (e.target as HTMLInputElement).checked ? '1' : '0');
+  if (route?.real === 'nocti-run') { scenery.daylight = noctiTime(); void scenery.paintSky(); }
+};
 const homeFirst = () => localStorage.getItem('demoFromHome') !== '0';
 $<HTMLInputElement>('rt-home-on').checked = homeFirst();
 $<HTMLInputElement>('rt-home-on').onchange = async (e) => {
@@ -1902,7 +1911,7 @@ async function useRoute(r: Route) {
     virtSpeed = 0;
     resetBots();
     halts = haltsOf(r);
-    scenery.daylight = r.real === 'nocti-run' ? 'night' : halts.length && scenery.daylight === 'day' ? 'day' : false;
+    scenery.daylight = r.real === 'nocti-run' ? noctiTime() : halts.length && scenery.daylight === 'day' ? 'day' : false;
     void loadGhost(r);
     setupSegments();
     $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
@@ -1915,10 +1924,50 @@ async function useRoute(r: Route) {
 }
 
 $<HTMLInputElement>('gpx').onchange = (e) => {
-  const file = (e.target as HTMLInputElement).files?.[0];
-  $('minimap').classList.remove('hidden');
-  if (file) loadRoute(() => file.text(), file.name.replace(/\.gpx$/i, ''));
+  const input = e.target as HTMLInputElement, files = [...(input.files ?? [])];
+  input.value = ''; // choisir deux fois le même fichier doit marcher
+  if (files.length) void importRoutes(files);
 };
+
+// ---- Mes parcours : traces importées, gardées sur l'appareil ----
+async function openMine(m: Pick<MyRoute, 'name' | 'gpx'>) {
+  $('minimap').classList.remove('hidden');
+  try { await useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true }); }
+  catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return; }
+  renderLibrary(); void renderMine();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+/** Lit, garde puis ouvre une ou plusieurs traces. */
+async function importRoutes(files: File[]) {
+  const ok: MyRoute[] = [], bad: string[] = [];
+  let kept = true;
+  for (const f of files) {
+    try {
+      const gpx = await f.text(), r = parseGpx(gpx, f.name.replace(/(\.(gpx|xml|txt))+$/i, ''));
+      ok.push(await keepRoute(r, gpx).catch(() => { kept = false; return { id: '', name: r.name, km: r.lengthM / 1000, climbM: r.climbM, addedAt: 0, gpx }; }));
+    } catch (e) { bad.push(`${esc(f.name)} : ${esc((e as Error).message)}`); }
+  }
+  if (ok.length) await openMine(ok[0]);
+  const n = ok.length > 1 ? `${ok.length} parcours` : ok.length ? `« ${esc(ok[0].name)} »` : '';
+  toast([n && (kept ? `${n} dans « Mes parcours », sur cet appareil.` : `${n} : ouvert, mais l’appareil n’a pas pu le garder.`), ...bad].filter(Boolean).join('<br>'));
+}
+async function renderMine() {
+  const all = await myRoutes().catch(() => []);
+  $('my-routes').classList.toggle('hidden', !all.length);
+  $('my-list').replaceChildren(...all.map((m) => {
+    const row = document.createElement('div'); row.className = 'my-row';
+    const b = document.createElement('button');
+    b.className = 'lib-card' + (route?.mine && route.name === m.name ? ' sel' : '');
+    b.innerHTML = `<span class="borne"><b>${Math.round(m.km)}<small>km</small></b></span><span><span class="n">${esc(m.name)}</span><span class="lib-meta">${m.km.toFixed(1).replace('.', ',')} km · ${m.climbM} m de montée</span></span>`;
+    b.onclick = () => void openMine(m);
+    const x = document.createElement('button');
+    x.className = 'my-del'; x.innerHTML = ico('trash'); x.setAttribute('aria-label', `Supprimer ${m.name}`);
+    x.onclick = async () => { if (confirm(`Supprimer « ${m.name} » de cet appareil ?`)) { await dropRoute(m.id).catch(() => {}); void renderMine(); } };
+    row.append(b, x);
+    return row;
+  }));
+}
+void renderMine();
 
 // ---- Lien Garmin Connect ----
 // Garmin ne laisse pas lire ses traces depuis une autre appli sans connexion : on ouvre la page
@@ -1961,10 +2010,9 @@ if (new URLSearchParams(location.search).has('shared')) {
       showPage('workouts');
       await importWorkoutFiles([new File([await f.text()], decodeURIComponent(f.headers.get('X-Name')!))]);
     } else if (f) {
-      const name = decodeURIComponent(f.headers.get('X-Name') ?? 'Parcours').replace(/\.gpx$/i, '');
-      const xml = await f.text();
+      const file = new File([await f.text()], decodeURIComponent(f.headers.get('X-Name') ?? 'Parcours'));
       showPage('route');
-      await loadRoute(async () => xml, name);
+      await importRoutes([file]);
     } else if (t) {
       const text = await t.text();
       showPage('route');
@@ -2003,6 +2051,7 @@ function renderLibrary() {
       toast('Chargement du parcours…');
       $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
       await loadRoute(() => fetchLibraryGpx(r), r.name);
+      void renderMine();
       if (route?.name === r.name) { $('toast').classList.add('hidden'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
       if (route && !r.virtual) { rememberClimb(r, route.climbM, route.lengthM / 1000); renderLibrary(); }
     };
@@ -3529,7 +3578,7 @@ $('plan-icu').onclick = async () => {
     $('key-btn').querySelector('em')!.textContent = localStorage.getItem('gkey') ? 'Enregistrée' : 'À saisir';
     $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
     $('decor-btn').querySelector('em')!.textContent = scenery.decor ? 'Vraies rues' : 'Paysage inventé';
-    $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
+    $('amb-btn').querySelector('em')!.textContent = label(TIMES, scenery.daylight || a.time);
     $('met-btn').querySelector('em')!.textContent = a.weather !== 'live' ? label(WEATHERS, a.weather) : here ? `En direct : ${weatherLabel(here)}, ${Math.round(here.tempC)} °C` : 'En direct (en attente)';
   };
   $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
@@ -3551,7 +3600,7 @@ $('plan-icu').onclick = async () => {
   $('ride-menu').addEventListener('click', paint);
   $('decor-btn').onclick = () => { scenery.setDecor(!scenery.decor); paint(); };
   $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
-  $('amb-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); skyTick(); paint(); };
+  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, scenery.daylight || a.time); scenery.daylight = false; void scenery.applyAmbience(a); skyTick(); paint(); };
   $('met-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); skyNow = undefined; void scenery.applyAmbience(a); skyTick(); paint(); };
   paint();
   skyTick();
