@@ -141,6 +141,11 @@ function shapeRoof(b: RealData['b'][number], map: Height) {
       g.push(near.length ? Math.max(0, near[near.length >> 1]) : 0);
     }
     const clean = facets(g, nu, nv);
+    if (!grand) { // terrasses à plusieurs niveaux d'un immeuble moderne : des dalles, pas une nappe froissée
+      let level = 0, all = 0;
+      for (let j = 0; j + 1 < nv; j++) for (let i = 0; i + 1 < nu; i++) { const k = j * nu + i; if (!g[k] || !g[k + 1] || !g[k + nu]) continue; all++; if (Math.hypot(clean[k + 1] - clean[k], clean[k + nu] - clean[k]) / s < 0.13) level++; }
+      if (level > all * (area > 400 ? 0.24 : 0.45)) { b[1] = dm(Math.max(2.5, q(0.6))); b[2] = 'flat'; b[6] = 0; return; }
+    }
     // les murs montent jusqu'au bord du toit, relevé juste derrière la façade
     const rim: number[] = []; for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length, ux = p[j] - p[i], uz = p[j + 1] - p[i + 1], d = Math.hypot(ux, uz); for (let t = 1; t < d; t += 2) for (const s of [-1.3, 1.3]) { const X = p[i] + (ux * t - uz * s) / d, Z = p[i + 1] + (uz * t + ux * s) / d; if (within(p, X, Z)) { const h = above(X, Z); if (h === h) rim.push(h); } } }
     rim.sort((a, c) => a - c);

@@ -3,19 +3,23 @@
 import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
 import { enrich } from './look';
+import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
 import { weatherize } from './sky';
 import { KZ, kxAt, type RealData } from './real';
 
 interface Ground { lat: number; lon: number; y: (x: number, z: number) => number; route: (x: number, z: number) => number }
 type Pt = [number, number];
 /** Monuments posés sur n'importe quel parcours qui passe à côté ; les bâtiments de la carte sont retirés dans ce rayon (m). */
-export const KNOWN: { id: string; lat: number; lon: number; clear: number }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
-  { id: 'cathedrale', lat: 49.12022, lon: 6.17565, clear: 62 }, { id: 'temple', lat: 49.12064, lon: 6.17195, clear: 24 }];
+export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** retire tout bâtiment d'au moins cette surface, et pas seulement les églises */ any?: number }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
+  { id: 'cathedrale', lat: 49.12022, lon: 6.17565, clear: 62 }, { id: 'temple', lat: 49.12064, lon: 6.17195, clear: 24 },
+  { id: 'pompidou', lat: 49.1083, lon: 6.1817, clear: 62, any: 0 }, { id: 'muse', lat: 49.105713, lon: 6.18229, clear: 45, any: 15000 }];
 const SEE = 1700; // visible jusqu'à cette distance
 
 // ---------- Planche de pierre : fenêtres gothiques, rosace, portails, vitrines (cases de 256 × 512) ----------
 const C = { blank: 0, lancet: 1, aisle: 2, great: 3, portal: 4, belfry: 5, rail: 6, rose: 7, roman: 8, romanDoor: 9, shop: 10, plainWin: 11, arcade: 12, tracery: 13, oneWin: 14, shopSign: 15 } as const;
 const COLS = 8, ROWS = 2;
+/** mur lisse, sans pierres ; vitrage nu, sans vitrine */
+const SMOOTH = -1, GLASS = 100 + C.shop;
 
 function plate(size: number, night: boolean) {
   const c = document.createElement('canvas'); c.width = size; c.height = size / 2;
@@ -113,7 +117,9 @@ class Site {
   wall(a: Pt, b: Pt, y0: number, y1: number, c: number, col: string, n = 1, out?: Pt) {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) return;
     let nu = (b[1] - a[1]) / L, nv = -(b[0] - a[0]) / L; if (out && nu * out[0] + nv * out[1] < 0) { nu = -nu; nv = -nv; }
-    const N = this.dir(nu, nv), u0 = ((c % COLS) * 256 + 2) / 2048, u1 = ((c % COLS) * 256 + 254) / 2048, v1 = 1 - (Math.floor(c / COLS) * 512 + 2) / 1024, v0 = 1 - (Math.floor(c / COLS) * 512 + 510) / 1024;
+    if (c === SMOOTH) { this.plain.color(col).quad(this.p(...a, y0), this.p(...b, y0), this.p(...b, y1), this.p(...a, y1), this.dir(nu, nv)); return; }
+    const tall = c < 100; c %= 100;
+    const N = this.dir(nu, nv), u0 = ((c % COLS) * 256 + 2) / 2048, u1 = ((c % COLS) * 256 + 254) / 2048, v1 = 1 - (Math.floor(c / COLS) * 512 + 2) / 1024, v0 = 1 - (Math.floor(c / COLS) * 512 + (tall ? 510 : 320)) / 1024;
     this.stone.color(col);
     for (let i = 0; i < n; i++) { const f = (t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], p = f(i / n), q = f((i + 1) / n); this.stone.quad(this.p(...p, y0), this.p(...q, y0), this.p(...q, y1), this.p(...p, y1), N, [u0, v0, u1, v0, u1, v1, u0, v1]); }
   }
@@ -417,6 +423,88 @@ function sacreCoeur(s: Site) {
   for (const a of [-1, 1]) for (const b of [-1, 1]) { s.cone(cu + a * q, cv + b * q, 1, 0.95, -14, 66, 8, W2); s.cone(cu + a * q, cv + b * q, 1.2, 0.1, 66, 70, 8, D); }
   dome(cu, cv, 4.4, 66, 4, 11, 12);
 }
+/** Charpente de bois tressé du Centre Pompidou, vue par-dessous : trois directions de poutres sur une membrane claire. */
+function weave() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 222; const x = c.getContext('2d')!;
+  x.fillStyle = '#efe9dc'; x.fillRect(0, 0, 256, 222);
+  const line = (a: number, b: number, d: number, e: number) => { for (const [w, col] of [[30, '#5a3b26'], [23, '#a9744a'], [7, '#8d5c38']] as const) { x.strokeStyle = col; x.lineWidth = w; x.beginPath(); x.moveTo(a, b); x.lineTo(d, e); x.stroke(); } };
+  for (const o of [-256, 0, 256]) { line(o - 32, -55.5, o + 160, 277.5); line(o + 160 - 32 + 32, -55.5, o - 32, 277.5); }
+  for (const y of [55.5, 166.5]) line(-10, y, 266, y);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
+/** Centre Pompidou-Metz : grande nappe blanche sur charpente de bois, trois galeries qui la traversent, flèche de 77 m. u vers l'est, v vers le sud. */
+function pompidou(s: Site) {
+  const W = '#f6f6f3', WOOD = '#9a6640', h = (k: number, r: number) => parseInt(HEIGHTS.substr(((k % RAYS) * (STEPS + 1) + r) * 2, 2), 36) / 10;
+  const at = (k: number, r: number, d = 0): V3 => { const t = ((k % RAYS) / RAYS) * 6.28319, q = (REACH[k % RAYS] / 10) * (r / STEPS); return s.p(MID[0] + Math.cos(t) * q, -(MID[1] + Math.sin(t) * q), h(k, r) + d); };
+  const sheet = (d: number) => Array.from({ length: RAYS + 1 }, (_, k) => Array.from({ length: STEPS + 1 }, (_, r) => at(k, r, d)));
+  s.plain.color(W).sheet(sheet(0));
+  const under = new Buf(); under.color('#ffffff').sheet(sheet(-0.9), false, (k, r) => { const p = at(k, r); return [(p[0] - s.X) / 5.2, (p[2] - s.Z) / 4.5]; });
+  s.signs.push({ t: weave(), b: under });
+  for (let k = 0; k < RAYS; k++) { // rive : bois sous une fine lèvre blanche
+    const a = at(k, STEPS), b = at(k + 1, STEPS), m = ((k + 0.5) / RAYS) * 6.28319, n = s.dir(Math.cos(m), -Math.sin(m)), dn = (p: V3, d: number): V3 => [p[0], p[1] - d, p[2]];
+    s.plain.color('#ffffff').quad(dn(a, 0.22), dn(b, 0.22), b, a, n); s.plain.color(WOOD, 0.9).quad(dn(a, 0.95), dn(b, 0.95), dn(b, 0.22), dn(a, 0.22), n);
+  }
+  // quatre pieds en faisceau de poutres, là où la nappe plonge
+  for (const [x, y] of [[-26, 30], [-49, -4], [-35, -42], [6, -50.5]]) for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * 6.2832, P = (r: number, t: number, H: number): [number, number, number] => [x + Math.cos(t) * r, -y + Math.sin(t) * r, H];
+    for (const d of [0.55, -0.55]) { s.strut(P(1.5, a, -2), P(1.3, a + d * 0.6, 3), 0.17, 0.3, WOOD); s.strut(P(1.3, a + d * 0.6, 3), P(3.1, a + d, 7.1), 0.17, 0.3, WOOD); }
+  }
+  // trois galeries superposées, chacune tournée vers un autre point de la ville, terminées par une baie vitrée
+  for (const [x, y, dx, dy, half, top, bottom] of [[4.8, -4.5, -0.345, 0.939, 42, 28.3, 21.6], [2, -4, -0.905, 0.426, 44, 20.4, 13.8], [-8, -10, -0.62, -0.785, 43, 13.2, 6.8]]) {
+    const w = 7.3, P = (a: number, b: number): Pt => [x + dx * a - dy * b, -(y + dy * a + dx * b)];
+    for (const e of [-1, 1]) {
+      const n: Pt = [dx * e, -dy * e];
+      s.wall(P(-half, e * w), P(half, e * w), bottom, top, SMOOTH, W, 10, [-dy * e, -dx * e]);
+      for (const [a, b, y0, y1] of [[-w, w, bottom, bottom + 0.9], [-w, w, top - 0.9, top], [-w, -w + 1.2, bottom, top], [w - 1.2, w, bottom, top]]) s.wall(P(e * half, a), P(e * half, b), y0, y1, SMOOTH, W, 1, n);
+      const q = e * (half - 0.35); s.wall(P(q, -w), P(q, w), bottom, top, GLASS, '#d5e6ea', 3, n);
+    }
+    const c = [P(-half, -w), P(half, -w), P(half, w), P(-half, w)], up = c.map((q) => s.p(...q, top)), dn = c.map((q) => s.p(...q, bottom));
+    s.plain.color(W).quad(up[0], up[1], up[2], up[3], [0, 1, 0]); s.plain.color('#d9d8d2').quad(dn[0], dn[1], dn[2], dn[3], [0, -1, 0]);
+  }
+  // hall vitré sous la nappe, bloc blanc des bureaux à l'est
+  const hall: Pt[] = [[-30, -18], [-8, -24], [12, -22], [27, 22], [6, 32], [-26, 28], [-36, 6]];
+  hall.forEach((a, i) => { const b = hall[(i + 1) % hall.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); s.wall(a, b, -2, 6.7, GLASS, '#cfdde0', Math.max(1, Math.round(L / 9)), [(a[0] + b[0]) / 2 + 4, (a[1] + b[1]) / 2 - 4]); });
+  s.block(10, 27, -16, 26, -2, 20, W, C.plainWin, 5);
+  s.cone(-2, 21, 5.4, 5.4, -2, 38, 6, '#e9ebe9', 0.4, GLASS);
+  // ouverture ronde, couronne d'acier et flèche
+  s.cone(13.7, -12.5, 5.6, 5.6, 30.5, 33.9, 24, '#e4e6e4'); s.cone(13.7, -12.5, 4.6, 0.1, 33.4, 33.5, 24, '#4c565b');
+  s.cone(-2, 22.5, 5.2, 5.2, 37, 39.4, 24, '#eceeec');
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.2832, c = Math.cos(a), d = Math.sin(a); s.strut([-2 + c * 4.6, 22.5 + d * 4.6, 38.6], [-2 + c * 0.5, 22.5 + d * 0.5, 54], 0.12, 0.26, '#d8dcdc'); const b = a + 1.0472; s.strut([-2 + c * 2.7, 22.5 + d * 2.7, 46], [-2 + Math.cos(b) * 2.7, 22.5 + Math.sin(b) * 2.7, 46], 0.07, 0.15, '#d8dcdc'); }
+  s.cone(-2, 22.5, 0.55, 0.12, 38, 77, 8, '#e3e6e6');
+}
+/** Muse : galerie marchande blanche à rez-de-chaussée vitré, portant des immeubles de logements autour de jardins. */
+function muse(s: Site) {
+  const W = '#f1eee6', to = (x: number, y: number): Pt => { x -= 43; y += 286; return [x * 0.9945 + y * 0.105, x * 0.105 - y * 0.9945]; };
+  const base = ([[-42, -100], [-19, -176], [21, -172], [23, -203], [-11, -206], [5, -273], [7, -288], [32, -286], [35, -317], [13, -319], [28, -388], [93, -384], [84, -300], [73, -200], [62, -92]] as Pt[]).map((q) => to(...q));
+  base.forEach((a, i) => {
+    const b = base[(i + 1) % base.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), out: Pt = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], mid: Pt = [(a[0] + b[0]) / 2 + out[0], (a[1] + b[1]) / 2 + out[1]];
+    let inside = false; for (let p = 0, q = base.length - 1; p < base.length; q = p++) if (base[p][1] > mid[1] !== base[q][1] > mid[1] && mid[0] < ((base[q][0] - base[p][0]) * (mid[1] - base[p][1])) / (base[q][1] - base[p][1]) + base[p][0]) inside = !inside;
+    const n: Pt = inside ? [-out[0], -out[1]] : out, k = Math.max(1, Math.round(L / 9));
+    s.wall(a, b, -3, 5.2, C.shop, '#e8eff0', k, n); s.wall(a, b, 5.2, 10, SMOOTH, '#fbfaf6', k, n);
+    const e = (q: Pt, d: number): Pt => [q[0] + n[0] * d, q[1] + n[1] * d]; // auvent blanc au-dessus des vitrines
+    s.plain.color('#ffffff').quad(s.p(...e(a, 0), 5.3), s.p(...e(b, 0), 5.3), s.p(...e(b, 1.7), 5), s.p(...e(a, 1.7), 5), [0, 1, 0]); s.plain.quad(s.p(...e(a, 1.7), 5), s.p(...e(b, 1.7), 5), s.p(...e(b, 1.7), 4.6), s.p(...e(a, 1.7), 4.6), s.dir(...n));
+  });
+  s.poly(base, 10, '#a9b28c');
+  for (const [x0, x1, y0, y1, h, c] of [[-37, 20, -98, -113, 26, 0], [44, 63, -96, -165, 21.5, 1], [-15, 27, -154, -172, 24.5, 2], [-7, 32, -207, -218, 25, 0], [45, 73, -199, -212, 21.5, 1], [5, 22, -226, -245, 18, 2], [30, 45, -238, -268, 21, 0], [63, 74, -225, -255, 17, 1],
+    [9, 42, -271, -285, 24, 1], [50, 78, -269, -283, 24, 2], [15, 44, -320, -331, 25, 0], [55, 84, -317, -330, 25, 1], [21, 34, -331, -384, 21.5, 2], [72, 86, -330, -378, 22, 0], [47, 62, -362, -386, 33, 1]]) {
+    const [u, v] = to((x0 + x1) / 2, (y0 + y1) / 2), hu = (x1 - x0) / 2, hv = (y0 - y1) / 2, col = [W, '#e4dccb', '#d9d6cf'][c], fl = Math.round((h - 10) / 3), fh = (h - 10) / fl;
+    for (let f = 0; f < fl; f++) {
+      const a = 10 + f * fh, b = a + fh;
+      for (const k of [-1, 1]) {
+        s.wall([u - hu, v + k * hv], [u + hu, v + k * hv], a, b, C.oneWin, col, Math.max(1, Math.round(hu / 1.9)), [0, k]); s.wall([u + k * hu, v - hv], [u + k * hu, v + hv], a, b, C.oneWin, col, Math.max(1, Math.round(hv / 1.9)), [k, 0]);
+        // balcons filants
+        const L = hu > hv; for (let t = -1; t <= 1; t += 2) { const cu = L ? u + t * hu * 0.5 : u + k * (hu + 0.6), cv = L ? v + k * (hv + 0.6) : v + t * hv * 0.5, du = L ? hu * 0.34 : 0.62, dv = L ? 0.62 : hv * 0.34; s.bar(cu, cv, a - 0.1, du, 0.18, dv, '#ffffff'); s.bar(L ? cu : cu + k * 0.58, L ? cv + k * 0.58 : cv, a + 0.08, L ? du : 0.04, 0.95, L ? 0.04 : dv, '#dfe6e8'); }
+      }
+    }
+    s.block(u - hu - 0.15, u + hu + 0.15, v - hv - 0.15, v + hv + 0.15, h, h + 0.7, col, SMOOTH);
+  }
+  // enseigne sur l'avenue et face au Centre Pompidou, décollée du mur
+  for (const [a, b, f] of [[base[0], base[1], 0.12], [base[14], base[0], 0.8]] as [Pt, Pt, number][]) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), t = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [t[1], -t[0]], at = (d: number): Pt => [a[0] + t[0] * d - n[0] * 0.25, a[1] + t[1] * d - n[1] * 0.25];
+    s.sign('MUSE', '#1d1d1f', '#ffffff', at(L * f), at(L * f + 11), 6.3, 9.2);
+    s.sign('MUSE', '#1d1d1f', '#ffffff', [at(L * f)[0] + n[0] * 0.5, at(L * f)[1] + n[1] * 0.5], [at(L * f + 11)[0] + n[0] * 0.5, at(L * f + 11)[1] + n[1] * 0.5], 6.3, 9.2);
+  }
+}
 function arry(s: Site) { // église Saint-Arnould : longue toiture de tuiles, grosse tour carrée au nord-est
   const W = '#d8c9a8', T = '#c58a66';
   s.block(-14, 0.4, -7, 7.6, -3, 7.6, W, C.roman, 3); s.block(0.4, 12, 0, 6.8, -3, 7.6, W, C.roman, 2); s.gable(-14.5, 12.4, -7.4, 8, 7.6, 5.6, T);
@@ -545,6 +633,8 @@ export class Landmarks {
     else if (i.id === 'restos') restos((s = new Site(i.x, i.z, at(0, 0))), g, i.rings, i.hs);
     else if (i.id === 'arry') arry((s = new Site(i.x, i.z, at(-14, 8), 0.99, -0.1)));
     else if (i.id === 'sacrecoeur') sacreCoeur((s = new Site(i.x, i.z, at(0, 30), -0.05, -0.9987)));
+    else if (i.id === 'pompidou') pompidou((s = new Site(i.x, i.z, at(-45, 0))));
+    else if (i.id === 'muse') muse((s = new Site(i.x, i.z, at(-40, 0), 0.9945, -0.105)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
     else return;
     const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e); };

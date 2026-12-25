@@ -333,7 +333,7 @@ export class Town {
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
     const touched = new Set<Cell>();
 
-    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear }));
+    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear, any: m.any }));
     const fresh: Bld[] = [];
     for (const [k, hd, roof, rc, wc, ring, rise, fl, st, ang, tw, cloud] of D.b) {
       let pts = dec(ring);
@@ -342,7 +342,7 @@ export class Town {
       if (area < 0) { const r: number[] = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); pts = r; area = -area; }
       if (area < 6 || area > 60000) continue;
       let cx = 0, cz = 0; for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; cz += pts[i + 1]; } cx /= pts.length / 2; cz /= pts.length / 2;
-      if (k === 'c' && known.some((m) => Math.hypot(m.x - cx, m.z - cz) < m.r)) continue; // monument dessiné à la main
+      if (known.some((m) => (k === 'c' || (m.any !== undefined && area >= m.any)) && Math.hypot(m.x - cx, m.z - cz) < m.r)) continue; // monument dessiné à la main
       if (!once(0, cx, cz)) continue;
       const n = g.near(cx, cz);
       if (!n) continue;

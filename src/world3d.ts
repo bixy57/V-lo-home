@@ -826,7 +826,8 @@ export class World3D {
     const i = Math.max(0, Math.min(S.length - 2, Math.floor(d / STEP))), u = Math.max(0, Math.min(1, (d - S[i].d) / ((S[i + 1].d - S[i].d) || 1)));
     const at = (k: number) => {
       const r = k * n; let j = 1;
-      while (j < n - 1 && eo[r + j] < o) j++;
+      while (j < n - 1 && eo[r + j] <= eo[r + j - 1]) j++; // au-delà du terrain de ce tronçon : la hauteur de son bord, pas celle de la jupe qui descend dessous
+      while (j < n - 1 && eo[r + j] < o && eo[r + j + 1] > eo[r + j]) j++;
       const a = eo[r + j - 1], b = eo[r + j], t = b > a ? Math.max(0, Math.min(1, (o - a) / (b - a))) : 1;
       return h[r + j - 1] * (1 - t) + h[r + j] * t;
     };
@@ -880,7 +881,16 @@ export class World3D {
     this.relief = { off, eo, h } as World3D['relief'];
     if (!alt) { S.forEach((s, i) => off.forEach((o, j) => { h[i * n + j] = terrainH(s.d, o); })); return h; }
     // la trace et le relief n'ont pas la même altitude : on ne garde que les différences avec la route
-    const raw = S.map((s) => alt(s.x, s.z)), road = raw.map((_, i) => { let t = 0, k = 0; for (let q = -5; q <= 5; q++) { const v = raw[i + q]; if (v === v && v !== undefined) { t += v; k++; } } return k ? t / k : NaN; });
+    const raw = S.map((s) => alt(s.x, s.z));
+    // passage sous une voie ferrée ou une autoroute : le modèle de terrain donne le haut du remblai, que la trace n'a pas ; sans cela le quartier autour tombe dans un trou
+    const bump = (f: (i: number) => number) => {
+      const slide = (g: (i: number) => number, pick: (...v: number[]) => number) => S.map((s, i) => { let v = g(i); for (const t of [-1, 1]) for (let q = i + t; q >= 0 && q < S.length && Math.abs(S[q].d - s.d) <= 38; q += t) v = pick(v, g(q)); return v; });
+      const low = slide(f, Math.min), open = slide((i) => low[i], Math.max);
+      return S.map((_, i) => f(i) - open[i]);
+    };
+    const over = bump((i) => raw[i]), climb = bump((i) => S[i].y);
+    raw.forEach((v, i) => { const e = over[i] - climb[i]; if (e > 2.5) raw[i] = v - e; });
+    const road = raw.map((_, i) => { let t = 0, k = 0; for (let q = -5; q <= 5; q++) { const v = raw[i + q]; if (v === v && v !== undefined) { t += v; k++; } } return k ? t / k : NaN; });
     const shape = (i: number, o: number, x: number, z: number) => {
       const ao = Math.abs(o);
       if (ao < ROAD_W / 2 + 0.95) return -0.06;
