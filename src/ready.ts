@@ -1,0 +1,141 @@
+// « Prêt à rouler » : un seul gros bouton qui enchaîne les demandes d'autorisation du navigateur, puis lance la sortie.
+// Le navigateur garde ses propres fenêtres (choix de l'appareil Bluetooth, micro et caméra) : on ne peut pas les supprimer,
+// seulement les faire venir l'une après l'autre avec un mot d'explication.
+import { $, ico, show, toast } from './ui';
+
+export interface ReadyHost {
+  /** nom de l'appareil branché, 'sim' en simulation, '' sinon */
+  trainer(): string;
+  hr(): string;
+  /** ouvre la fenêtre Bluetooth ; renvoie ce qui a raté, en clair, ou rien */
+  connectTrainer(): Promise<string | undefined>;
+  connectHr(): Promise<string | undefined>;
+  simulate(): Promise<void>;
+  /** lance la sortie (appelé sur un toucher) */
+  ride(): void;
+  riding(): boolean;
+  inGroup(): boolean;
+  openDevices(): void;
+}
+
+type Av = 'granted' | 'prompt' | 'denied' | 'none';
+const ASKED = 'avAsked';
+const hasBt = 'bluetooth' in navigator;
+
+async function avState(): Promise<Av> {
+  if (!navigator.mediaDevices?.getUserMedia) return 'none';
+  try {
+    const s = await Promise.all(['microphone', 'camera'].map((name) => navigator.permissions.query({ name: name as PermissionName })));
+    return s.some((x) => x.state === 'denied') ? 'denied' : s.every((x) => x.state === 'granted') ? 'granted' : 'prompt';
+  } catch { return 'prompt'; }
+}
+/** Une seule demande pour les deux ; micro et caméra sont relâchés aussitôt, rien n'est enregistré. */
+async function askAv(): Promise<Av> {
+  localStorage.setItem(ASKED, '1');
+  const ask = async (c: MediaStreamConstraints) => { (await navigator.mediaDevices.getUserMedia(c)).getTracks().forEach((t) => t.stop()); };
+  try { await ask({ audio: true, video: { facingMode: 'user' } }); return 'granted'; } catch (e) {
+    if ((e as Error).name !== 'NotFoundError') return (await avState()) === 'denied' ? 'denied' : 'prompt';
+  }
+  try { await ask({ audio: true }); return 'granted'; } catch (e) { return (e as Error).name === 'NotFoundError' ? 'none' : avState(); }
+}
+
+export function setupReady(h: ReadyHost) {
+  let av: Av = 'prompt', busy: '' | 'bt' | 'av' | 'hr' = '', problem = '', group = false;
+  const isOpen = () => !$('ready-sheet').classList.contains('hidden');
+
+  // En solo, le micro et la caméra ne sont proposés qu'une fois : ils ne servent qu'en groupe.
+  const needAv = () => av === 'prompt' && (group || !localStorage.getItem(ASKED));
+  const needBt = () => hasBt && !h.trainer();
+
+  function row(id: string, state: 'ok' | 'todo' | 'wait' | 'off', text: string) {
+    const b = $<HTMLButtonElement>(id);
+    b.className = `rd-row ${state}`;
+    b.disabled = !!busy || state === 'ok' || state === 'off';
+    b.querySelector('small')!.textContent = text;
+    b.querySelector('em')!.innerHTML = state === 'ok' ? ico('check') : state === 'wait' ? '…' : state === 'off' ? '' : 'À faire';
+  }
+
+  function render() {
+    const t = h.trainer();
+    $('h-ready-sub').textContent = h.riding() ? 'Ta sortie est en cours, touche pour y revenir'
+      : t === 'sim' ? 'Simulation prête, touche et ça part' : t ? `${t} connecté, touche et pédale` : 'Touche ici, je te guide';
+    if (!isOpen()) return;
+    row('rd-bt', !hasBt ? 'off' : t ? 'ok' : busy === 'bt' ? 'wait' : 'todo',
+      !hasBt ? 'Ce navigateur ne sait pas s’y connecter. Ouvre l’appli dans Chrome, sur Android ou sur ordinateur.'
+        : t === 'sim' ? 'Simulation, sans vélo' : t ? `${t} connecté` : 'Branche-le et donne un tour de pédale pour le réveiller');
+    row('rd-av', av === 'granted' ? 'ok' : av === 'none' ? 'off' : busy === 'av' ? 'wait' : 'todo',
+      av === 'granted' ? 'Autorisés' : av === 'none' ? 'Introuvables sur cet appareil'
+        : av === 'denied' ? 'Refusés. Touche l’icône à gauche de l’adresse du site, puis Autorisations.' : 'Pour se parler et se voir en groupe');
+    const hr = h.hr();
+    show('rd-hr', hasBt);
+    row('rd-hr', hr ? 'ok' : busy === 'hr' ? 'wait' : 'todo', hr ? `${hr} connectée` : 'Facultatif, si tu en as une');
+    if (!hr && busy !== 'hr') $('rd-hr').querySelector('em')!.textContent = 'Ajouter';
+    if (av !== 'granted' && av !== 'none' && busy !== 'av' && !needAv()) $('rd-av').querySelector('em')!.textContent = av === 'denied' ? '' : 'Ajouter';
+
+    const steps = [needBt() && 'choisis ton home trainer dans la liste, puis touche « Associer »', needAv() && 'autorise le micro et la caméra'].filter(Boolean) as string[];
+    const go = $<HTMLButtonElement>('rd-go');
+    go.disabled = !!busy;
+    go.textContent = busy ? 'Réponds à la fenêtre du navigateur…'
+      : steps.length === 2 ? 'Tout autoriser' : needAv() ? 'Autoriser le micro et la caméra'
+      : needBt() ? (group ? 'Connecter mon home trainer' : 'Connecter et rouler')
+      : group ? 'C’est bon' : t ? 'Rouler' : 'Rouler sans vélo';
+    $('rd-title').textContent = !steps.length && t ? 'Tout est prêt' : 'Prêt à rouler ?';
+    $('rd-how').textContent = problem || (steps.length === 2 ? `Le navigateur ouvre deux fenêtres : ${steps[0]}, et ${steps[1]}.`
+      : steps.length ? `Le navigateur ouvre une fenêtre : ${steps[0]}.`
+      : t && !group ? (t === 'sim' ? 'Le cycliste roule tout seul.' : 'Touche « Rouler » et pédale : ça part tout seul.') : '');
+    $('rd-how').classList.toggle('warnbox', !!problem);
+    show('rd-sim', !t && hasBt);
+    ($('rd-sim') as HTMLButtonElement).disabled = !!busy;
+  }
+
+  async function step(kind: 'bt' | 'av' | 'hr', run: () => Promise<string | undefined>) {
+    busy = kind; problem = ''; render();
+    try { problem = (await run()) ?? ''; } finally { busy = ''; render(); }
+    return !problem;
+  }
+  const doAv = () => step('av', async () => { av = await askAv(); return undefined; });
+  const close = () => { show('ready-sheet', false); render(); };
+  function leave() {
+    close();
+    if (!group) h.ride();
+  }
+
+  $('rd-go').onclick = async () => {
+    if (busy) return;
+    const both = needBt() && needAv(), bt = needBt();
+    // le Bluetooth d'abord : lui seul exige un toucher tout récent
+    let missed = '';
+    if (bt && !(await step('bt', h.connectTrainer))) missed = problem;
+    if (needAv()) await doAv();
+    if (missed) { problem = missed; render(); return; }
+    if (both) return; // première fois : on montre que tout est vert avant de partir
+    if (!isOpen()) return; // fermé pendant la recherche
+    if (!h.trainer() && !group) await h.simulate();
+    leave();
+  };
+  $('rd-bt').onclick = () => void step('bt', h.connectTrainer);
+  $('rd-hr').onclick = () => void step('hr', h.connectHr);
+  $('rd-av').onclick = () => void doAv();
+  $('rd-sim').onclick = async () => { await h.simulate(); leave(); };
+  $('rd-more').onclick = () => { close(); h.openDevices(); };
+  $('rd-close').onclick = close;
+  $('ready-sheet').onclick = (e) => { if (e.target === $('ready-sheet') && !busy) close(); };
+
+  async function open() {
+    group = h.inGroup();
+    problem = '';
+    show('ready-sheet', true);
+    render();
+    av = await avState();
+    render();
+    if (hasBt && !h.trainer() && (await navigator.bluetooth.getAvailability?.().catch(() => true)) === false) { problem = 'Le Bluetooth est éteint : allume-le, puis reviens ici.'; render(); }
+  }
+  $('h-ready').onclick = () => {
+    if (h.riding() || (h.trainer() && !h.inGroup())) { h.ride(); return; }
+    void open();
+  };
+  // garde l'historique des sorties même si le téléphone manque de place (aucune fenêtre dans Chrome)
+  void navigator.storage?.persist?.().catch(() => {});
+  render();
+  return { open: () => void open(), render, hint: () => toast('Pédale : ça part tout seul.') };
+}
