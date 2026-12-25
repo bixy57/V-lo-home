@@ -2,11 +2,15 @@
 // place Duroc, églises de village… Emprises et hauteurs : OpenStreetMap et IGN (BD TOPO, photo aérienne).
 import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
+import { enrich } from './look';
 import { weatherize } from './sky';
 import { KZ, kxAt, type RealData } from './real';
 
 interface Ground { lat: number; lon: number; y: (x: number, z: number) => number; route: (x: number, z: number) => number }
 type Pt = [number, number];
+/** Monuments posés sur n'importe quel parcours qui passe à côté ; les bâtiments de la carte sont retirés dans ce rayon (m). */
+export const KNOWN: { id: string; lat: number; lon: number; clear: number }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
+  { id: 'cathedrale', lat: 49.12022, lon: 6.17565, clear: 62 }, { id: 'temple', lat: 49.12064, lon: 6.17195, clear: 24 }];
 const SEE = 1700; // visible jusqu'à cette distance
 
 // ---------- Planche de pierre : fenêtres gothiques, rosace, portails, vitrines (cases de 256 × 512) ----------
@@ -360,6 +364,59 @@ const BANDS: Pt[][] = [
 /** Opéra-théâtre : avant-corps à fronton et statues sur la place de la Comédie. */
 const opera = (s: Site, g: Ground) => front(s, g, [5.8, 18.4], [15.2, 11.7], 11, 17.4, '#e6cf96', false);
 
+/** Sacré-Cœur de Montmartre : travertin blanc, grande coupole ovoïde entre quatre petites, campanile au nord. Axe u vers le nord. */
+function sacreCoeur(s: Site) {
+  const W = '#f1ece0', W2 = '#e2dbcb', D = '#e9e6dc', G = '#7fa392';
+  const slab = (u: number, v: number, r: number, y: number, h: number, n = 32) => { s.cone(u, v, r, r, y, y + h, n, W2); s.poly(Array.from({ length: n }, (_, i): Pt => [u + Math.cos((i / n) * 6.2832) * r, v + Math.sin((i / n) * 6.2832) * r]), y + h, W2); };
+  /** coupole en ogive : tambour à fenêtres, écailles de pierre, lanternon et croix */
+  const dome = (u: number, v: number, r: number, y: number, drum: number, high: number, bays: number) => {
+    s.cone(u, v, r, r, y, y + drum, bays, W, Math.PI / bays, C.roman);
+    for (let i = 0; i < bays; i++) { const a = (i / bays) * 6.2832; s.cone(u + Math.cos(a) * r * 1.03, v + Math.sin(a) * r * 1.03, r * 0.055, r * 0.055, y, y + drum, 6, W2); }
+    slab(u, v, r * 1.1, y - 0.5, 0.6); slab(u, v, r * 1.12, y + drum, r * 0.09);
+    const prof: Pt[] = [[1, 0], [1.005, 0.1], [0.985, 0.22], [0.94, 0.34], [0.87, 0.46], [0.775, 0.58], [0.655, 0.7], [0.51, 0.81], [0.35, 0.91], [0.2, 1]], y0 = y + drum + r * 0.09;
+    for (let i = 0; i + 1 < prof.length; i++) { const n = 40; s.cone(u, v, r * prof[i][0], r * prof[i + 1][0], y0 + prof[i][1] * high, y0 + prof[i + 1][1] * high, n, i % 2 ? D : '#dedad0'); }
+    const t = y0 + high, l = r * 0.2; slab(u, v, l * 1.25, t - 0.1, l * 0.2, 16);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.2832; s.cone(u + Math.cos(a) * l, v + Math.sin(a) * l, l * 0.16, l * 0.16, t, t + l * 1.7, 5, W); }
+    s.cone(u, v, l * 0.55, l * 0.55, t, t + l * 1.7, 8, '#6d6860'); slab(u, v, l * 1.25, t + l * 1.7, l * 0.2, 16);
+    s.cone(u, v, l * 1.05, l * 0.7, t + l * 1.9, t + l * 2.6, 14, D); s.cone(u, v, l * 0.7, 0.05, t + l * 2.6, t + l * 3.5, 14, D);
+    s.bar(u, v, t + l * 3.4, 0.07, l * 0.9, 0.07, '#c9b36a'); s.bar(u, v, t + l * 3.95, 0.06, 0.13, l * 0.28, '#c9b36a');
+  };
+  // soubassement, corps carré, bras de la croix
+  s.block(-33, 34, -21, 21, -14, 0.4, W2, C.blank, 6);
+  s.block(-22, 28, -19, 19, 0.4, 16, W, C.roman, 7); s.block(-22.4, 28.4, -19.4, 19.4, 15.6, 16.5, W2);
+  s.block(-17, 17, -15.5, 15.5, 16.5, 23, W, C.roman, 6); s.block(-17.4, 17.4, -15.9, 15.9, 22.6, 23.4, W2);
+  for (const k of [-1, 1]) {
+    s.block(-7.5, 7.5, Math.min(k * 14, k * 24), Math.max(k * 14, k * 24), -10, 21, W, C.roman, 2); s.gable(-8, 8, Math.min(k * 9, k * 24.6), Math.max(k * 9, k * 24.6), 21, 6.5, D, 'v');
+    s.tri(s.p(-7.5, k * 24, 21), s.p(7.5, k * 24, 21), s.p(0, k * 24, 27.2), s.dir(0, k), W); s.wall([-3.4, k * 24.06], [3.4, k * 24.06], 11.5, 22, C.rose, W, 1, [0, k]);
+    for (const u of [-7.5, 7.5]) { s.cone(u, k * 24, 1.5, 1.4, -10, 23, 8, W2); s.cone(u, k * 24, 1.5, 0.1, 23, 27, 8, D); }
+  }
+  // façade : porche à trois arches, grande baie, fronton avec le Christ, deux cavaliers de bronze vert
+  s.block(-34, -22, -14, 14, 0.4, 13, W); s.block(-34.4, -22, -14.4, 14.4, 12.4, 13.3, W2); s.wall([-34.45, -14], [-34.45, 14], 13.3, 14.4, C.rail, W, 9, [-1, 0]);
+  for (const v of [-8.6, 0, 8.6]) { s.wall([-34.08, v - 3.6], [-34.08, v + 3.6], 0.4, 12, C.romanDoor, W, 1, [-1, 0]); for (const e of [-4.3, 4.3]) s.cone(-34.5, v + e, 0.55, 0.5, 0.4, 9.5, 8, W2); }
+  s.block(-25, -12, -9.5, 9.5, 13, 25, W, C.roman, 3); s.gable(-25.4, -9, -10, 10, 25, 8.5, D); s.tri(s.p(-25, -9.5, 25), s.p(-25, 9.5, 25), s.p(-25, 0, 33.2), s.dir(-1, 0), W);
+  s.wall([-25.08, -4.2], [-25.08, 4.2], 14, 25, C.great, W, 1, [-1, 0]); s.wall([-25.1, -1.9], [-25.1, 1.9], 25.2, 30.6, C.arcade, W2, 1, [-1, 0]);
+  s.cone(-25.6, 0, 0.75, 0.55, 25.6, 28.4, 8, '#f8f5ec'); s.cone(-25.6, 0, 0.38, 0.3, 28.4, 29.4, 8, '#f8f5ec'); s.bar(-25.7, 0, 27.6, 0.2, 0.3, 1.5, '#f8f5ec');
+  for (const k of [-1, 1]) {
+    const v = k * 10.4; s.block(-33.4, -28, v - 1.5, v + 1.5, 13.3, 16, W2);
+    s.bar(-30.8, v, 17.6, 1.7, 1.25, 0.5, G); for (const [a, b] of [[-1.35, 0.3], [-1.35, -0.3], [1.35, 0.3], [1.35, -0.3]]) s.bar(-30.8 + a, v + b, 16, 0.16, 1.7, 0.14, G);
+    s.strut([-32.2, v, 18.2], [-33.1, v, 20], 0.26, 0.7, G); s.bar(-33.4, v, 20, 0.5, 0.45, 0.22, G); s.cone(-30.7, v, 0.45, 0.34, 18.7, 20.7, 8, G); s.cone(-30.7, v, 0.27, 0.22, 20.7, 21.3, 8, G); s.strut([-31, v, 20.2], [-32.4, v, 21.6], 0.1, 0.14, G);
+  }
+  // chœur arrondi et sa couronne de chapelles
+  s.block(17, 34, -13, 13, 16, 21, W, C.roman, 4);
+  for (const [r, y0, y1, c, n] of [[19, -14, 10, C.aisle, 14], [13, 10, 21, C.roman, 12]] as const) { s.cone(32, 0, r, r, y0, y1, n * 2, W, 0, c); slab(32, 0, r + 0.5, y1 - 0.4, 0.8); }
+  s.cone(32, 0, 18.6, 12.8, 10.4, 14, 32, D); s.cone(32, 0, 13, 0.2, 21.4, 28.5, 32, D);
+  // coupoles
+  for (const a of [-1, 1]) for (const b of [-1, 1]) { s.block(a * 13 - 5, a * 13 + 5, b * 12 - 5, b * 12 + 5, 16, 24.5, W, C.blank); dome(a * 13, b * 12, 4.3, 25, 7.5, 10.5, 10); }
+  s.block(-11, 11, -11, 11, 23, 30, W, C.roman, 4); s.block(-11.4, 11.4, -11.4, 11.4, 29.6, 30.5, W2); s.cone(0, 0, 11.4, 10, 30.5, 33, 32, D);
+  s.cone(0, 0, 10, 10, 33, 38, 20, W, 0, C.arcade); dome(0, 0, 9.3, 38.6, 10, 21.5, 20);
+  // campanile
+  const cu = 59, cv = -3, q = 4.9;
+  s.block(cu - 12, cu, cv - 4, cv + 4, -14, 16, W, C.roman, 2); s.gable(cu - 14, cu, cv - 4.4, cv + 4.4, 16, 4, D);
+  s.block(cu - q, cu + q, cv - q, cv + q, -14, 20, W, C.blank); s.block(cu - q, cu + q, cv - q, cv + q, 20, 40, W, C.arcade, 1); s.block(cu - q, cu + q, cv - q, cv + q, 40, 47, W, C.roman, 2);
+  s.block(cu - q, cu + q, cv - q, cv + q, 47, 65, W, C.belfry, 1); for (const y of [19.6, 39.6, 46.6, 64.6]) s.block(cu - q - 0.5, cu + q + 0.5, cv - q - 0.5, cv + q + 0.5, y, y + 0.9, W2);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) { s.cone(cu + a * q, cv + b * q, 1, 0.95, -14, 66, 8, W2); s.cone(cu + a * q, cv + b * q, 1.2, 0.1, 66, 70, 8, D); }
+  dome(cu, cv, 4.4, 66, 4, 11, 12);
+}
 function arry(s: Site) { // église Saint-Arnould : longue toiture de tuiles, grosse tour carrée au nord-est
   const W = '#d8c9a8', T = '#c58a66';
   s.block(-14, 0.4, -7, 7.6, -3, 7.6, W, C.roman, 3); s.block(0.4, 12, 0, 6.8, -3, 7.6, W, C.roman, 2); s.gable(-14.5, 12.4, -7.4, 8, 7.6, 5.6, T);
@@ -449,10 +506,15 @@ export class Landmarks {
     const n = small ? 1024 : 2048;
     this.stone = new THREE.MeshLambertMaterial({ vertexColors: true, map: plate(n, false), emissiveMap: plate(n / 2, true), emissive: '#ffffff', emissiveIntensity: 0 });
     this.skin = new THREE.MeshMatcapMaterial({ matcap: steel(), side: THREE.DoubleSide });
+    enrich(this.stone, 'wall'); enrich(this.plain, 'wall');
     weatherize(this.stone); weatherize(this.plain);
   }
   add(D: RealData) {
     const kx = kxAt(this.g.lat), X0 = (D.lon - this.g.lon) * kx, sx = kx / kxAt(D.lat) / 10, Z0 = -(D.lat - this.g.lat) * KZ;
+    for (const k of KNOWN) {
+      const x = (k.lon - this.g.lon) * kx, z = -(k.lat - this.g.lat) * KZ;
+      if (this.g.route(x, z) < 900 && !this.items.some((i) => i.id === k.id)) this.items.push({ id: k.id, x, z, hs: [], rings: [] });
+    }
     for (const [id, x, y, hs, ...rs] of D.m ?? []) {
       if (this.items.some((i) => i.id === id)) continue;
       this.items.push({ id, x: X0 + x * sx, z: Z0 - y / 10, hs: hs.map((h) => h / 10), rings: rs.map((r) => { const o: Pt[] = []; let a = 0, b = 0; for (let i = 0; i < r.length; i += 2) { a += r[i]; b += r[i + 1]; o.push([a / 10, -b / 10]); } return o; }) });
@@ -482,6 +544,7 @@ export class Landmarks {
     else if (i.id === 'opera') opera((s = new Site(i.x, i.z, at(12, 20))), g);
     else if (i.id === 'restos') restos((s = new Site(i.x, i.z, at(0, 0))), g, i.rings, i.hs);
     else if (i.id === 'arry') arry((s = new Site(i.x, i.z, at(-14, 8), 0.99, -0.1)));
+    else if (i.id === 'sacrecoeur') sacreCoeur((s = new Site(i.x, i.z, at(0, 30), -0.05, -0.9987)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
     else return;
     const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e); };

@@ -56,6 +56,39 @@ function fit(pts: { h: number; f: number }[]) {
   return { e, r, rms, part: use.length / pts.length };
 }
 
+/**
+ * Rend les pans plats et les arêtes nettes : chaque point rejoint, parmi les plans qui passent par ses voisins,
+ * celui qui colle le mieux au relevé. Une arête ou une marche garde ainsi ses deux côtés distincts.
+ */
+function facets(g: number[], nu: number, nv: number) {
+  for (let pass = 0; pass < 4; pass++) {
+    const o = g.slice();
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      if (!g[j * nu + i]) continue;
+      let best = 1e9, val = g[j * nu + i];
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+        const ci = i + a, cj = j + b;
+        if ((a * a + b * b !== 4 && a * a + b * b !== 2 && a + b !== 0) || ci < 1 || cj < 1 || ci > nu - 2 || cj > nv - 2) continue;
+        // plan moyen des 5 x 5 points autour du centre, pondéré par rien d'autre que leur présence
+        let n = 0, m = 0, sx = 0, sy = 0, xx = 0, yy = 0, xy = 0, xh = 0, yh = 0;
+        const R = 2;
+        for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { const p = ci + u, q = cj + v; if (p < 0 || q < 0 || p >= nu || q >= nv) continue; const h = g[q * nu + p]; if (!h) continue; n++; m += h; sx += u; sy += v; xx += u * u; yy += v * v; xy += u * v; xh += u * h; yh += v * h; }
+        if (n < 9) continue;
+        m /= n; sx /= n; sy /= n; xx -= n * sx * sx; yy -= n * sy * sy; xy -= n * sx * sy; xh -= n * sx * m; yh -= n * sy * m;
+        const D = xx * yy - xy * xy; if (D < 1e-6) continue;
+        const A = (xh * yy - yh * xy) / D, B = (yh * xx - xh * xy) / D;
+        let e = 0;
+        for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { const p = ci + u, q = cj + v; if (p < 0 || q < 0 || p >= nu || q >= nv) continue; const h = g[q * nu + p]; if (h) e += (h - m - A * (u - sx) - B * (v - sy)) ** 2; }
+        e = e / n + 0.0004 * (a * a + b * b);
+        if (e < best) { best = e; val = m + A * (-a - sx) + B * (-b - sy); }
+      }
+      o[j * nu + i] = Math.max(0.1, Math.min(g[j * nu + i] + 2.5, Math.max(g[j * nu + i] - 2.5, val)));
+    }
+    g = o;
+  }
+  return g;
+}
+
 /** Forme du toit d'après les hauteurs relevées sur l'emprise. Coordonnées de town.ts : z vers le sud. */
 function shapeRoof(b: RealData['b'][number], map: Height) {
   const p: number[] = []; let x = 0, y = 0;
@@ -105,14 +138,17 @@ function shapeRoof(b: RealData['b'][number], map: Height) {
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const u = Math.max(-l + 0.6, Math.min(l - 0.6, -l + i * s)), v = Math.max(-w + 0.6, Math.min(w - 0.6, -w + j * s)), X = R.cx + R.ux * u - R.uz * v, Z = R.cz + R.uz * u + R.ux * v;
       const near = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, c]) => above(X + a * s * 0.45, Z + c * s * 0.45)).filter((h) => h === h).sort((a, c) => a - c);
-      g.push(near.length ? dm(Math.max(0, near[near.length >> 1])) : 0);
+      g.push(near.length ? Math.max(0, near[near.length >> 1]) : 0);
     }
+    const clean = facets(g, nu, nv);
     // les murs montent jusqu'au bord du toit, relevé juste derrière la façade
     const rim: number[] = []; for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length, ux = p[j] - p[i], uz = p[j + 1] - p[i + 1], d = Math.hypot(ux, uz); for (let t = 1; t < d; t += 2) for (const s of [-1.3, 1.3]) { const X = p[i] + (ux * t - uz * s) / d, Z = p[i + 1] + (uz * t + ux * s) / d; if (within(p, X, Z)) { const h = above(X, Z); if (h === h) rim.push(h); } } }
     rim.sort((a, c) => a - c);
     const eave = Math.max(q(0.12), rim.length > 5 ? rim[Math.floor(rim.length * 0.4)] : 0);
+    // un pylône ou une antenne sur un petit bâtiment n'est pas un toit
+    if (!grand && q(0.97) - eave > Math.max(6, 0.6 * Math.sqrt(area))) { b[1] = dm(Math.max(2.5, q(0.4))); b[2] = 'flat'; b[6] = 0; return; }
     b[1] = dm(Math.max(2, eave)); b[2] = 'mesh'; b[6] = dm(Math.max(0, q(0.97) - eave));
-    b[11] = [Math.round(R.cx * 100), Math.round(R.cz * 100), Math.round(R.ux * 10000), Math.round(R.uz * 10000), Math.round(s * 100), nu, nv, Math.round(l * 100), Math.round(w * 100), ...g];
+    b[11] = [Math.round(R.cx * 100), Math.round(R.cz * 100), Math.round(R.ux * 10000), Math.round(R.uz * 10000), Math.round(s * 100), nu, nv, Math.round(l * 100), Math.round(w * 100), ...clean.map(dm)];
     return;
   }
   b[1] = dm(Math.max(2, q(0.15))); b[6] = dm(Math.max(0, q(0.93) - q(0.15)));

@@ -1,6 +1,7 @@
 // Végétation et vie des champs du monde 3D : feuillages en « cartes » de feuilles éclairées comme un
 // volume (normales vers l'extérieur), balancement au vent, meules, clôtures et vaches.
 import * as THREE from 'three';
+import { sky } from './look';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Tirage déterministe : mêmes arbres à chaque visite. */
@@ -13,7 +14,7 @@ function rng(seed: number) {
  * Planche de textures 2 × 2 : écorce, bouquet de feuilles, branche de sapin, herbe haute.
  * Le fond transparent garde la couleur du feuillage, sinon un liseré noir apparaît au loin.
  */
-function atlas() {
+function atlas(): HTMLCanvasElement {
   const S = 512, c = document.createElement('canvas');
   c.width = c.height = S * 2;
   const x = c.getContext('2d', { willReadFrequently: true })!, r = rng(11);
@@ -59,13 +60,22 @@ function atlas() {
     p[i] = b[0]; p[i + 1] = b[1]; p[i + 2] = b[2]; p[i + 3] = 1;
   }
   x.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  // même disposition que la planche photo : feuillages, écorce ; sapin, cime, herbe, buisson
+  const d = document.createElement('canvas'); d.width = S * 4; d.height = S * 2; const y = d.getContext('2d')!;
+  const put = (i: number, sx: number, sy: number, flip = false) => { y.save(); y.translate((i % 4) * S, Math.floor(i / 4) * S); if (flip) { y.translate(0, S); y.scale(1, -1); } y.drawImage(c, sx * S, sy * S, S, S, 0, 0, S, S); y.restore(); };
+  for (const i of [0, 1, 2, 7]) put(i, 1, 0);
+  put(3, 0, 0); put(4, 0, 1, true); put(5, 0, 1); put(6, 1, 1);
+  return d;
+}
+/** Vraies feuilles : planche rendue d'après des modèles d'arbres Poly Haven (CC0). Le dessin ne sert que si elle n'arrive pas. */
+function foliage(small: boolean) {
+  const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const img = new Image(); img.onload = () => { t.image = img; t.needsUpdate = true; }; img.onerror = () => { t.image = atlas(); t.needsUpdate = true; };
+  img.src = `./tex/flora${small ? '-s' : ''}.webp`;
   return t;
 }
-type Cell = 0 | 1 | 2 | 3; // écorce, feuilles, sapin, herbe
-const CELLS: [number, number][] = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
+type Cell = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7; // trois feuillages, écorce, branche de sapin, cime, herbe, buisson
+const CELLS = Array.from({ length: 8 }, (_, i): [number, number] => [(i % 4) / 4, i < 4 ? 0.5 : 0]);
 const M = 0.006; // marge : les cases ne bavent pas les unes sur les autres
 
 /** Prépare une pièce : case de la planche, teinte, normales au choix. */
@@ -75,13 +85,13 @@ function piece(g: THREE.BufferGeometry, cell: Cell, shade: (p: THREE.Vector3) =>
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     col.fill(shade(v), i * 3, i * 3 + 3);
-    uv.setXY(i, u0 + M + uv.getX(i) * (0.5 - 2 * M), v0 + M + uv.getY(i) * (0.5 - 2 * M));
+    uv.setXY(i, u0 + M + uv.getX(i) * (0.25 - 2 * M), v0 + M + uv.getY(i) * (0.5 - 2 * M));
     if (normal) { const n = normal(v); nor.setXYZ(i, n.x, n.y, n.z); }
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-const trunk = (r0: number, r1: number, h: number) => piece(new THREE.CylinderGeometry(r0, r1, h, 7, 1, true).translate(0, h / 2, 0), 0, () => 0.75);
+const trunk = (r0: number, r1: number, h: number) => piece(new THREE.CylinderGeometry(r0, r1, h, 9, 1, true).translate(0, h / 2, 0), 3, () => 0.8);
 
 /** Feuillu : cartes de feuilles réparties dans plusieurs boules, éclairées comme un seul houppier. */
 export function broadleaf(seed: number, tall = 1) {
@@ -91,15 +101,15 @@ export function broadleaf(seed: number, tall = 1) {
     const a = (i / 7) * 6.283 + r(), low = i % 2;
     return { c: i === 0 ? new THREE.Vector3(0, 5.2 * tall, 0) : new THREE.Vector3(Math.cos(a) * (low ? 1.5 : 1.05), (low ? 2.5 + r() * 0.5 : 3.9 + r() * 0.7) * tall, Math.sin(a) * (low ? 1.5 : 1.05)), s: 1.15 + r() * 0.45 };
   });
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < 92; i++) {
     const l = lobes[i % lobes.length];
     const dir = new THREE.Vector3(r() * 2 - 1, r() * 1.8 - 0.8, r() * 2 - 1).normalize();
     const at = l.c.clone().addScaledVector(dir, l.s * (0.45 + r() * 0.4));
-    const w = 1.5 + r() * 0.8;
+    const w = 1.55 + r() * 0.75;
     const g = new THREE.PlaneGeometry(w, w).rotateZ(r() * 6.283);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5)).normalize()));
     g.translate(at.x, at.y, at.z);
-    parts.push(piece(g, 1,
+    parts.push(piece(g, (tall > 1 ? 2 : i % 2) as Cell,
       (p) => { const out = Math.min(1, p.distanceTo(centre) / 2.6), up = THREE.MathUtils.clamp((p.y / tall - 1.2) / 5, 0, 1); return 0.3 + 0.3 * out + 0.42 * up; },
       (p) => n.copy(p).sub(centre).multiply(new THREE.Vector3(1, 0.8, 1)).add(new THREE.Vector3(0, 0.7, 0)).normalize()));
   }
@@ -108,20 +118,20 @@ export function broadleaf(seed: number, tall = 1) {
 /** Sapin des Vosges : étages de branches qui retombent autour du tronc. */
 export function conifer(seed: number) {
   const r = rng(seed), parts = [trunk(0.05, 0.24, 7.6)], n = new THREE.Vector3();
-  const tiers = 12;
+  const tiers = 15;
   for (let t = 0; t < tiers; t++) {
-    const f = t / (tiers - 1), y = 1.3 + f ** 0.92 * 6.8, len = (2.7 - f * 2.15) * (0.9 + r() * 0.2), k = f > 0.85 ? 4 : 6, a0 = r() * 6.283;
+    const f = t / (tiers - 1), y = 1.3 + f ** 0.92 * 6.8, len = (2.7 - f * 2.15) * (0.9 + r() * 0.2), k = f > 0.85 ? 5 : 7, a0 = r() * 6.283;
     for (let i = 0; i < k; i++) {
       const a = a0 + (i / k) * 6.283 + (r() - 0.5) * 0.3;
       // la branche part du tronc (haut de l'image) et descend vers l'extérieur
-      const g = new THREE.PlaneGeometry(len * 1.35, len * 1.25).translate(0, -len * 0.62, 0).rotateX(-1.02 - r() * 0.18).rotateY(a).translate(0, y + 0.35, 0);
-      parts.push(piece(g, 2,
+      const g = new THREE.PlaneGeometry(len * 1.45, -len * 1.25).translate(0, -len * 0.62, 0).rotateX(-1.02 - r() * 0.18).rotateY(a).translate(0, y + 0.35, 0);
+      parts.push(piece(g, 4,
         (p) => 0.36 + 0.42 * Math.min(1, Math.hypot(p.x, p.z) / (len || 1)) + 0.24 * f,
         (p) => n.set(p.x, 0.55 * Math.hypot(p.x, p.z) + 0.35, p.z).normalize()));
     }
   }
   // flèche
-  for (const a of [0, 1.57]) parts.push(piece(new THREE.PlaneGeometry(0.7, 1.5).rotateY(a).translate(0, 8.5, 0), 2, () => 0.95, () => n.set(0, 1, 0)));
+  for (const a of [0, 1.57]) parts.push(piece(new THREE.PlaneGeometry(1.7, 2.2).rotateY(a).translate(0, 8.35, 0), 5, () => 0.95, () => n.set(0, 1, 0)));
   return mergeGeometries(parts)!;
 }
 /** Buisson ou morceau de haie. */
@@ -130,22 +140,22 @@ export function shrub(seed: number) {
   for (let i = 0; i < 11; i++) {
     const a = r() * 6.283, d = r() * 0.75, w = 0.95 + r() * 0.5;
     const g = new THREE.PlaneGeometry(w, w).rotateZ(r() * 6.283).rotateX((r() - 0.7) * 0.9).rotateY(a).translate(Math.cos(a) * d * 1.3, 0.35 + r() * 0.5, Math.sin(a) * d);
-    parts.push(piece(g, 1, (p) => 0.42 + 0.5 * THREE.MathUtils.clamp(p.y / 1.2, 0, 1), (p) => n.set(p.x, p.y + 0.5, p.z).normalize()));
+    parts.push(piece(g, i % 3 ? 7 : 0, (p) => 0.42 + 0.5 * THREE.MathUtils.clamp(p.y / 1.2, 0, 1), (p) => n.set(p.x, p.y + 0.5, p.z).normalize()));
   }
   return mergeGeometries(parts)!;
 }
 /** Touffe d'herbe : trois plans, éclairée comme le sol pour s'y fondre. */
 export function grassTuft() {
   const up = new THREE.Vector3(0, 1, 0);
-  return mergeGeometries([0, 1.05, 2.1].map((a) => piece(new THREE.PlaneGeometry(0.75, 0.42).translate(0, 0.2, 0).rotateY(a), 3, (p) => 0.62 + 0.38 * Math.max(0, p.y / 0.42), () => up)))!;
+  return mergeGeometries([0, 1.05, 2.1].map((a) => piece(new THREE.PlaneGeometry(0.8, 0.8).translate(0, 0.36, 0).rotateY(a), 6, (p) => 0.62 + 0.38 * Math.max(0, p.y / 0.42), () => up)))!;
 }
 
 /** Les deux faces reçoivent la même lumière. */
 const ONE_SIDED = THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0');
 export const wind = { value: 0 };
 /** Matière des feuillages : une seule planche, ondulation au vent, pas de face sombre au revers. */
-export function floraMaterial() {
-  const m = new THREE.MeshLambertMaterial({ map: atlas(), vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
+export function floraMaterial(small = false) {
+  const m = new THREE.MeshLambertMaterial({ map: foliage(small), vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
   m.onBeforeCompile = (s) => {
     s.uniforms.uWind = wind;
     s.vertexShader = `uniform float uWind;\n${s.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -155,7 +165,18 @@ export function floraMaterial() {
         transformed.x += sin(uWind * 1.3 + ph) * sway + sin(uWind * 3.1 + position.x * 2.0 + ph) * 0.02 * min(1.0, position.y);
         transformed.z += cos(uWind * 1.1 + ph) * sway;
       #endif`);
-    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', ONE_SIDED);
+    Object.assign(s.uniforms, sky);
+    s.fragmentShader = `uniform vec3 uSun; uniform vec3 uSunC;\n${s.fragmentShader}`.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 1.7;').replace('#include <normal_fragment_begin>', ONE_SIDED)
+      // au loin la feuille garde sa surface, et son bord reste net
+      .replace('#include <alphatest_fragment>', `
+        { vec2 q = vMapUv * vec2(textureSize(map, 0)); float lod = max(0.0, 0.5 * log2(max(dot(dFdx(q), dFdx(q)), dot(dFdy(q), dFdy(q)))));
+          diffuseColor.a = clamp((diffuseColor.a * (1.0 + lod * 0.28) - 0.42) / max(fwidth(diffuseColor.a), 0.0001) + 0.5, 0.0, 1.0); }
+        #include <alphatest_fragment>`)
+      // à contre-jour, le soleil traverse le feuillage
+      .replace('#include <opaque_fragment>', `
+        { vec3 V = normalize(vViewPosition), S = (viewMatrix * vec4(uSun, 0.0)).xyz; float back = pow(clamp(dot(-V, S) * 0.5 + 0.5, 0.0, 1.0), 4.0);
+          outgoingLight += diffuseColor.rgb * uSunC * vec3(0.95, 1.05, 0.45) * back * 0.22; }
+        #include <opaque_fragment>`);
   };
   return m;
 }

@@ -126,7 +126,7 @@ async function shipped(route: Route): Promise<RealData | undefined> {
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const CHUNK = 3000;
-const CACHE = 'vraies-rues-8';
+const CACHE = 'vraies-rues-9';
 
 interface El { type: string; id: number; tags?: Record<string, string>; lat?: number; lon?: number; geometry?: ({ lat: number; lon: number } | null)[]; members?: { type: string; role: string; geometry?: ({ lat: number; lon: number } | null)[] }[] }
 

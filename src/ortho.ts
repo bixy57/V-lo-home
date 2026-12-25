@@ -151,7 +151,8 @@ export class Ortho {
           ${L.map((_, i) => `oC += oPick(oMap${i}, oAt${i}, oSc${i}) * (1.0 - oC.a);`).join('\n          ')}
           if (oC.a > 0.01) {
             vec3 photo = oC.rgb / oC.a;
-            photo = max(mix(vec3(dot(photo, vec3(0.3, 0.59, 0.11))), photo, 1.25), 0.0) * ${roof ? '0.9' : '0.74'} + 0.006; // lumière déjà dans la photo
+            { float g0 = dot(photo, vec3(0.3, 0.59, 0.11)), dark = 1.0 - smoothstep(0.02, 0.16, g0); photo.b = min(photo.b, mix(photo.b, max(photo.r, photo.g), ${roof ? 'max(dark, 0.6)' : 'dark'})); photo = mix(vec3(g0), photo, 1.25 - 0.85 * dark); } // les ombres de la photo sont bleues
+            photo = max(photo, 0.0) * ${roof ? '0.9' : '0.74'} + 0.006; // lumière déjà dans la photo
             photo /= 1.0 + 0.5 * photo;
             #ifdef USE_MAP
               // relief du dessin (brins, tuiles) sans changer la clarté moyenne de la photo
