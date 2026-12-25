@@ -4,22 +4,37 @@ import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
 import { enrich } from './look';
 import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
+import { allemands, CHURCHES, church, gare, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
 import { weatherize } from './sky';
 import { KZ, kxAt, type RealData } from './real';
 
 interface Ground { lat: number; lon: number; y: (x: number, z: number) => number; route: (x: number, z: number) => number }
-type Pt = [number, number];
+export type Pt = [number, number];
 /** Monuments posés sur n'importe quel parcours qui passe à côté ; les bâtiments de la carte sont retirés dans ce rayon (m). */
-export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** retire tout bâtiment d'au moins cette surface, et pas seulement les églises */ any?: number }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
+export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** retire tout bâtiment d'au moins cette surface, et pas seulement les églises */ any?: number; /** emprise [axe est, axe sud, u0, u1, v0, v1] : tout bâtiment dont le centre est dedans est retiré */ box?: number[] }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
   { id: 'cathedrale', lat: 49.12022, lon: 6.17565, clear: 62 }, { id: 'temple', lat: 49.12064, lon: 6.17195, clear: 24 },
-  { id: 'pompidou', lat: 49.1083, lon: 6.1817, clear: 62, any: 0 }, { id: 'muse', lat: 49.105713, lon: 6.18229, clear: 45, any: 15000 }];
+  { id: 'pompidou', lat: 49.1083, lon: 6.1817, clear: 62, any: 0 }, { id: 'muse', lat: 49.105713, lon: 6.18229, clear: 45, any: 15000 },
+  { id: 'gare', lat: 49.109672, lon: 6.177241, clear: 1, box: [0.8276, -0.5614, -135, 122, -45, 30] }, { id: 'allemands', lat: 49.1178, lon: 6.1856, clear: 1, box: [1, 0, -32, 26, -32, 14] },
+  { id: 'serpenoise', lat: 49.112591, lon: 6.170986, clear: 12, any: 0 }, { id: 'nonnains', lat: 49.115099, lon: 6.169347, clear: 12, any: 500 }, { id: 'templiers', lat: 49.11447, lon: 6.169814, clear: 10, any: 0 },
+  { id: 'segolene', lat: 49.121595, lon: 6.180464, clear: 1, box: [0.905, -0.426, -24, 24, -18, 18] },
+  { id: 'vincent', lat: 49.123518, lon: 6.173064, clear: 1, box: [0.798, 0.602, -40, 40, -24, 24] },
+  { id: 'notredame', lat: 49.116653, lon: 6.177489, clear: 1, box: [-0.881, -0.474, -27, 27, -16, 16] },
+  { id: 'martin', lat: 49.114506, lon: 6.177077, clear: 1, box: [0.841, 0.541, -27, 27, -14, 14] },
+  { id: 'maximin', lat: 49.115844, lon: 6.183741, clear: 1, box: [0.907, -0.42, -22, 22, -14, 14] },
+  { id: 'eucaire', lat: 49.118016, lon: 6.184088, clear: 1, box: [0.979, -0.204, -26, 26, -14, 14] },
+  { id: 'stade', lat: 49.109774, lon: 6.159522, clear: 1, box: [0.829, 0.559, -125, 92, -70, 90] }, { id: 'saintlouis', lat: 49.1166, lon: 6.1793, clear: 1, box: [1, 0, -62, -30, -21, 44] }, { id: 'saintlouis-nord', lat: 49.1166, lon: 6.1793, clear: 1, box: [0.985, -0.17, -48, -18, -72, -28] },
+  { id: 'nec', lat: 49.0615, lon: 6.1629, clear: 25, any: 2000 }, { id: 'mairie-marly', lat: 49.05995, lon: 6.1548, clear: 0 }, { id: 'mairie-cuvry', lat: 49.04152, lon: 6.15959, clear: 9, any: 300 },
+  // mêmes modèles que dans la démo, posés sur tout parcours voisin
+  { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 }];
+/** axe de chaque église, de la façade vers le chœur */
+const AXIS: Record<string, Pt> = { segolene: [0.905, -0.426], vincent: [0.798, 0.602], notredame: [-0.881, -0.474], martin: [0.841, 0.541], maximin: [0.907, -0.42], eucaire: [0.979, -0.204], };
 const SEE = 1700; // visible jusqu'à cette distance
 
 // ---------- Planche de pierre : fenêtres gothiques, rosace, portails, vitrines (cases de 256 × 512) ----------
-const C = { blank: 0, lancet: 1, aisle: 2, great: 3, portal: 4, belfry: 5, rail: 6, rose: 7, roman: 8, romanDoor: 9, shop: 10, plainWin: 11, arcade: 12, tracery: 13, oneWin: 14, shopSign: 15 } as const;
+export const C = { blank: 0, lancet: 1, aisle: 2, great: 3, portal: 4, belfry: 5, rail: 6, rose: 7, roman: 8, romanDoor: 9, shop: 10, plainWin: 11, arcade: 12, tracery: 13, oneWin: 14, shopSign: 15 } as const;
 const COLS = 8, ROWS = 2;
 /** mur lisse, sans pierres ; vitrage nu, sans vitrine */
-const SMOOTH = -1, GLASS = 100 + C.shop;
+export const SMOOTH = -1, GLASS = 100 + C.shop;
 
 function plate(size: number, night: boolean) {
   const c = document.createElement('canvas'); c.width = size; c.height = size / 2;
@@ -107,7 +122,7 @@ function wordTex(text: string, bg: string, fg: string, w = 1024, h = 256) {
 
 // ---------- Outils de construction dans le repère d'un monument ----------
 
-class Site {
+export class Site {
   stone = new Buf(); plain = new Buf(); skin = new Buf(); signs: { t: THREE.Texture; b: Buf }[] = [];
   /** (ux, uz) : direction de l'axe u ; v est à sa droite vu de dessus */
   constructor(readonly X: number, readonly Z: number, readonly y: number, readonly ux = 1, readonly uz = 0) {}
@@ -581,7 +596,7 @@ function restos(s: Site, g: Ground, rings: Pt[][], count: number[]) {
   s.signs.push({ t: signs(), b: S });
 }
 
-interface Item { id: string; x: number; z: number; rings: Pt[][]; hs: number[]; group?: THREE.Group }
+interface Item { id: string; x: number; z: number; rings: Pt[][]; hs: number[]; group?: THREE.Group; none?: boolean }
 
 export class Landmarks {
   readonly group = new THREE.Group();
@@ -614,11 +629,14 @@ export class Landmarks {
     if ((this.t -= dt) > 0) return;
     this.t = 0.6;
     const see = SEE * Math.max(0.6, far);
+    // un seul par passage, le plus proche d'abord : pas d'à-coup
+    let next: Item | undefined, near = see;
     for (const i of this.items) {
       const d = Math.hypot(i.x - x, i.z - z);
-      if (!i.group && d < see) { this.build(i); return; } // un seul par passage : pas d'à-coup
+      if (!i.group && !i.none && d < near) { near = d; next = i; }
       if (i.group && d > see + 300) { i.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); if (m.userData.own) { const q = m.material as THREE.MeshLambertMaterial; q.map?.dispose(); q.dispose(); } }); this.group.remove(i.group); i.group = undefined; }
     }
+    if (next) this.build(next);
   }
   private build(i: Item) {
     const g = this.g, at = (x: number, z: number) => g.y(i.x + x, i.z + z), n = (x: number, z: number) => Math.hypot(x, z), G = (i.group = new THREE.Group());
@@ -634,9 +652,20 @@ export class Landmarks {
     else if (i.id === 'arry') arry((s = new Site(i.x, i.z, at(-14, 8), 0.99, -0.1)));
     else if (i.id === 'sacrecoeur') sacreCoeur((s = new Site(i.x, i.z, at(0, 30), -0.05, -0.9987)));
     else if (i.id === 'pompidou') pompidou((s = new Site(i.x, i.z, at(-45, 0))));
+    else if (i.id === 'gare') gare((s = new Site(i.x, i.z, at(-14, -34), 0.8276, -0.5614)));
+    else if (i.id === 'allemands') allemands((s = new Site(i.x, i.z, at(-26, 0))));
+    else if (i.id === 'serpenoise') serpenoise((s = new Site(i.x, i.z, at(1, 1), 0.832, 0.5547)));
+    else if (i.id === 'nonnains') nonnains((s = new Site(i.x, i.z, at(8, 18), 0.923, 0.3846)));
+    else if (i.id === 'templiers') templiers((s = new Site(i.x, i.z, at(-9, 0))));
+    else if (CHURCHES[i.id]) { const [a, b] = AXIS[i.id]; church((s = new Site(i.x, i.z, at(a * -26, b * -26), a, b)), CHURCHES[i.id]); }
+    else if (i.id === 'stade') stade((s = new Site(i.x, i.z, at(0, 0), 0.829, 0.559)));
+    else if (i.id === 'saintlouis') { const y0 = at(-30, 0); saintLouis((s = new Site(i.x, i.z, y0)), (u, v) => at(u, v) - y0); }
+    else if (i.id === 'nec') nec((s = new Site(i.x, i.z, at(-34, 6))));
+    else if (i.id === 'mairie-marly') mairie((s = new Site(i.x, i.z, at(-14, 6))), [-25, -7], [-2, 11], [-0.616, 0.788], 5.4);
+    else if (i.id === 'mairie-cuvry') mairieCuvry((s = new Site(i.x, i.z, at(0, -14), 0.92, -0.392)));
     else if (i.id === 'muse') muse((s = new Site(i.x, i.z, at(-40, 0), 0.9945, -0.105)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
-    else return;
+    else { i.none = true; return; }
     const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e); };
     add(s.stone, this.stone); add(s.plain, this.plain); add(s.skin, this.skin);
     for (const q of s.signs) add(q.b, new THREE.MeshLambertMaterial({ map: q.t, vertexColors: true, emissive: '#ffffff', emissiveMap: q.t, emissiveIntensity: 0.25 }), true);

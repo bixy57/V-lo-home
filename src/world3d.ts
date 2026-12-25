@@ -398,15 +398,32 @@ export class World3D {
     const cols = offsets.length;
     const heights = this.shapeGround(offsets, dem && ((x: number, z: number) => dem.at(lat0 - z / kz, lon0 + x / kx)));
     const groundH = (d: number, o: number) => this.hAt(d, o);
+    // raccords : là où deux tronçons ne se rejoignent pas tout à fait, chacun déborde un peu sous le terrain de l'autre au lieu de laisser un trou
+    const tail = new Float32Array(S.length * cols).fill(NaN), tailH = new Float32Array(S.length * cols), half = offsets.findIndex((o) => o > 0);
+    if (dem) S.forEach((s, i) => {
+      for (const side of [1, -1]) {
+        const at = (j: number) => i * cols + (side > 0 ? half + j : half - 1 - j), n = side > 0 ? cols - half : half, E = this.relief.eo; let j = 1;
+        while (j < n && Math.abs(E[at(j)]) > Math.abs(E[at(j - 1)])) j++;
+        if (j >= n) continue;
+        const lim = Math.abs(E[at(j - 1)]), top = s.y + heights[at(j - 1)]; let far = lim, y = top, open = true;
+        for (const step of [2, 5, 7, 9, 10, 12]) {
+          if (j >= n - 1 || !open) break;
+          const o = far + step, g = this.groundY(s.x - s.dirZ * o * side, s.z + s.dirX * o * side);
+          if (Math.abs(g - 0.45 - y) > step * 0.3 + 0.4) { open = false; break; } // lacets : l'autre route est trop haut ou trop bas
+          far = o; y = g - 0.45; tail[at(j)] = far * side; tailH[at(j)] = y - s.y; j++;
+        }
+        for (; j < n; j++) { tail[at(j)] = far * side; tailH[at(j)] = y - s.y - 5; }
+      }
+    });
     const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
     const grassA = new THREE.Color('#ffffff'), grassB = new THREE.Color('#c9d8b4'), gravel = new THREE.Color('#b7ad98');
     const wheat = new THREE.Color('#f6dc86'), plough = new THREE.Color('#c9a27a'), meadow = new THREE.Color('#e6f2c8');
     S.forEach((s, i) => {
       const nx = -s.dirZ, nz = s.dirX; // normale à gauche
       offsets.forEach((_, j) => {
-        const o = this.relief.eo[i * cols + j];
+        const o = tail[i * cols + j] === tail[i * cols + j] ? tail[i * cols + j] : this.relief.eo[i * cols + j];
         const x = s.x + nx * o, z = s.z + nz * o;
-        pos.push(x, s.y + heights[i * cols + j], z);
+        pos.push(x, s.y + (tail[i * cols + j] === tail[i * cols + j] ? tailH[i * cols + j] : heights[i * cols + j]), z);
         uv.push(x / 7, z / 7);
         const ao = Math.abs(o);
         const parcel = Math.floor(s.d / 160 + (o > 0 ? 0.5 : 0)) * 7 + (ao > 40 ? 3 : 0);

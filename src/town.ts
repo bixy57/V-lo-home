@@ -260,6 +260,20 @@ class Mats {
   }
 }
 
+/** Contour sans ses petits décrochements (contreforts, gouttières, marches) : sinon chaque bout de mur est trop court pour une fenêtre. */
+function plain(p: number[], tol: number): number[] {
+  const n = p.length / 2; if (n < 7) return p;
+  let far = 0, fd = 0; for (let i = 1; i < n; i++) { const d = (p[i * 2] - p[0]) ** 2 + (p[i * 2 + 1] - p[1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  const out: number[] = [], X = (i: number) => p[(i % n) * 2], Z = (i: number) => p[(i % n) * 2 + 1];
+  const cut = (a: number, b: number) => {
+    const dx = X(b) - X(a), dz = Z(b) - Z(a), l = Math.hypot(dx, dz) || 1; let m = -1, md = tol;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((X(i) - X(a)) * dz - (Z(i) - Z(a)) * dx) / l; if (d > md) { md = d; m = i; } }
+    if (m < 0) { out.push(X(a), Z(a)); return; }
+    cut(a, m); cut(m, b);
+  };
+  cut(0, far); cut(far, n);
+  return out.length >= 6 ? out : p;
+}
 export class Town {
   readonly group = new THREE.Group();
   private cells = new Map<number, Cell>();
@@ -333,15 +347,16 @@ export class Town {
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
     const touched = new Set<Cell>();
 
-    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear, any: m.any }));
+    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear, any: m.any, box: m.box }));
     const fresh: Bld[] = [];
     for (const [k, hd, roof, rc, wc, ring, rise, fl, st, ang, tw, cloud] of D.b) {
-      let pts = dec(ring);
+      let pts = plain(dec(ring), 0.75);
       if (pts.length < 6) continue;
       let area = areaOf(pts);
       if (area < 0) { const r: number[] = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); pts = r; area = -area; }
       if (area < 6 || area > 60000) continue;
       let cx = 0, cz = 0; for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; cz += pts[i + 1]; } cx /= pts.length / 2; cz /= pts.length / 2;
+      if (known.some((m) => { if (!m.box) return false; const [a, b, u0, u1, v0, v1] = m.box, x = cx - m.x, z = cz - m.z, u = x * a + z * b, v = z * a - x * b; return u > u0 && u < u1 && v > v0 && v < v1; })) continue;
       if (known.some((m) => (k === 'c' || (m.any !== undefined && area >= m.any)) && Math.hypot(m.x - cx, m.z - cz) < m.r)) continue; // monument dessiné à la main
       if (!once(0, cx, cz)) continue;
       const n = g.near(cx, cz);
