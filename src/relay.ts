@@ -32,6 +32,12 @@ export function relayAudio() {
   return ctx;
 }
 
+/** Le son déjà en route garde son ancienne sortie : on le relance pour qu'il suive le haut-parleur, le téléphone ou les écouteurs. */
+export async function relayReroute() {
+  if (ctx?.state !== 'running') return;
+  try { await ctx.suspend(); await ctx.resume(); } catch { /* pas de son */ }
+}
+
 const WORKLET = `registerProcessor('voix', class extends AudioWorkletProcessor {
   constructor() { super(); this.b = new Float32Array(${CHUNK}); this.n = 0; this.p = 0; this.s = 0; this.k = 0; }
   process(i) {

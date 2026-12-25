@@ -148,7 +148,9 @@ b.ok { color: var(--ok); } b.warn { color: var(--warn); } b.bad { color: var(--b
 .bottomnav .i { width: 25px; height: 25px; }
 .bottomnav .active { color: var(--text); }
 .bottomnav .active::before { content: ''; position: absolute; top: -6px; width: 34px; height: 4px; background: var(--sign); }
-.ride-pill { position: fixed; z-index: 11; left: 14px; right: 14px; max-width: 732px; margin: 0 auto; bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--sign); color: var(--on-sign); min-height: 52px; justify-content: space-between; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.ride-pill { position: fixed; z-index: 11; left: 14px; right: 14px; max-width: 732px; margin: 0 auto; bottom: calc(80px + env(safe-area-inset-bottom)); display: flex; background: var(--sign); border-radius: var(--r); overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.ride-pill button { background: none; color: var(--on-sign); min-height: 52px; border-radius: 0; } #pill-go { flex: 1; min-width: 0; justify-content: space-between; } #pill-stop { border-left: 1px solid rgba(0,0,0,.25); }
+#menu-stop { margin-bottom: 14px; } .stop-info { margin: 0; font: 600 1.5rem/1.2 var(--num); }
 body.riding .topbar, body.riding .bottomnav, body.riding .ride-pill { display: none; }
 body.riding { padding: 0; overflow: hidden; }
 
@@ -365,7 +367,7 @@ body.lean.running .dock:not(:has(#mode-ftp:not(.hidden))) #hud-peek { grid-colum
 body.lean.running .setter, body.lean.running #sim-effort, body.lean.running #mode-workout { grid-column: 2; grid-row: 1; margin: 0; }
 body.lean.running .setter { grid-template-columns: 56px 1fr 56px; } body.lean.running .setter button { height: 52px; } body.lean.running .setter b, body.lean.running #sim-effort b { font-size: 1.7rem; }
 body.lean.running #mode-route, body.lean.running #wk-chart { display: none; }
-body.lean.running .call { bottom: calc(92px + env(safe-area-inset-bottom)); } body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
+body.lean.running.riding .call { bottom: calc(92px + env(safe-area-inset-bottom)); } body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
 @media (orientation: landscape) and (max-height: 520px) {
   body.lean .hud { width: 54vw; max-width: 480px; } body.lean .race-board { width: auto; }
   body.lean.running .ride-bottom { width: 46vw; max-width: 380px; }
@@ -520,6 +522,8 @@ body.lean.running .call { bottom: calc(92px + env(safe-area-inset-bottom)); } bo
 .call-tile.talk { box-shadow: 0 0 0 3px #4fcf86; } .call-tile.off { opacity: .75; }
 .call.large .call-tile { width: 196px; height: 147px; }
 .call-bar { display: flex; gap: 6px; } .call-bar .round { background: rgba(18,21,24,.85); color: #f4f2ec; box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); } .call-bar .cut { background: #ffb340; color: #1a1000; } .call-bar .end { background: #d8322a; color: #fff; } .call-bar .end .i { rotate: 135deg; }
+.call-routes { display: grid; gap: 2px; min-width: 232px; padding: 6px; background: rgba(18,21,24,.96); border-radius: 14px; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+.call-routes button { justify-content: flex-start; gap: 12px; min-height: 52px; background: none; color: #f4f2ec; text-align: left; } .call-routes .on { background: rgba(255,255,255,.16); } .call-routes small { display: block; font-weight: 400; }
 .call-alone { margin: 0; background: rgba(18,21,24,.85); border-radius: 99px; padding: 5px 12px; font-size: .9rem; }
 .lob-call { margin-bottom: 12px; } .lob-call .hint { margin: 6px 0 0; }
 .ride-top .round.ring { background: var(--ok); color: #06170d; }

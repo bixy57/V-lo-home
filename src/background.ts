@@ -49,7 +49,7 @@ function faintTone() {
 export class KeepAlive {
   private audio?: HTMLAudioElement;
   private wanted = false;
-  constructor(private onPlayPause: () => void, private log: (m: string) => void) {}
+  constructor(private onPlayPause: (a: 'play' | 'pause') => void, private log: (m: string) => void) {}
   get playing() { return !!this.audio && !this.audio.paused; }
   get on() { return this.wanted; }
   /** Sans geste récent, le navigateur peut refuser le son : `on` redevient faux et on réessaie au prochain toucher. */
@@ -71,7 +71,7 @@ export class KeepAlive {
     if (!ms || title === this.shown) return;
     this.shown = title;
     try { ms.metadata = new MediaMetadata({ title, artist: 'Vélo Maison' }); } catch { /* facultatif */ }
-    for (const a of ['play', 'pause'] as const) try { ms.setActionHandler(a, () => this.onPlayPause()); } catch { /* facultatif */ }
+    for (const a of ['play', 'pause'] as const) try { ms.setActionHandler(a, () => this.onPlayPause(a)); } catch { /* facultatif */ }
   }
   state(running: boolean) { if (this.wanted && navigator.mediaSession) navigator.mediaSession.playbackState = running ? 'playing' : 'paused'; }
   stop() {

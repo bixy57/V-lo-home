@@ -66,6 +66,7 @@
       <symbol id="i-wind" viewBox="0 0 24 24"><path d="M12.8 19.6A2 2 0 1 0 14 16H2" /><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2" /><path d="M9.8 4.4A2 2 0 1 1 11 8H2" /></symbol>
       <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
       <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2" /><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2" /><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3" /><path d="M4 22h16" /><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" /><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" /></symbol>
+      <symbol id="i-headset" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></symbol>
       <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2" ry="2" /><path d="M12 18h.01" /></symbol>
       <symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" /><path d="M17 21v-2" /><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" /><path d="M21 21v-2" /><path d="M3 5V3" /><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" /><path d="M7 5V3" /></symbol>
       <symbol id="i-auto" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
@@ -595,7 +596,7 @@
 
     </main>
 
-    <button id="ride-pill" class="ride-pill hidden"></button>
+    <div id="ride-pill" class="ride-pill hidden"><button id="pill-go"><span id="pill-txt"></span><span>Revenir</span></button><button id="pill-stop">Terminer</button></div>
     <nav class="bottomnav">
       <button data-page="home" class="active"><svg class="i"><use href="#i-home"/></svg>Accueil</button>
       <button data-page="route"><svg class="i"><use href="#i-map"/></svg>Parcours</button>
@@ -614,8 +615,9 @@
     <aside id="call" class="call hidden" aria-label="Appel du groupe">
       <div id="call-tiles" class="call-tiles"></div>
       <p id="call-alone" class="call-alone hidden">En attente des autres…</p>
+      <div id="call-routes" class="call-routes hidden"></div>
       <div class="call-bar">
-        <button id="call-mic" class="round"></button><button id="call-cam" class="round"></button>
+        <button id="call-out" class="round hidden"></button><button id="call-mic" class="round"></button><button id="call-cam" class="round"></button>
         <button id="call-end" class="round end" aria-label="Quitter l'appel"><svg class="i"><use href="#i-call"/></svg></button>
       </div>
     </aside>
@@ -625,6 +627,7 @@
     <div id="menu-sheet" class="sheet hidden">
       <div class="sheet-body">
         <h2 class="sheet-title">Options</h2>
+        <button id="menu-stop" class="big ghost hidden">Terminer la séance</button>
         <section id="sim-bar" class="sim-bar hidden">
           <div class="sim-head">
             <b>Simulation</b>
@@ -792,6 +795,16 @@
         <button id="sum-strava" class="big ghost hidden">Envoyer sur Strava</button>
         <button id="sum-fit" class="big ghost hidden">Exporter en .fit (Garmin)</button>
         <button id="close-summary" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="stop-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title" id="stop-title"></h2>
+        <p id="stop-info" class="stop-info"></p>
+        <button id="stop-yes" class="big">Terminer la séance</button>
+        <button id="stop-no" class="big ghost"></button>
+        <button id="stop-other" class="ghost wide"></button>
       </div>
     </div>
 

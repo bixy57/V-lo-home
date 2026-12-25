@@ -244,12 +244,14 @@ function showPage(p: Page) {
   requestAnimationFrame(() => { drawWorkout(); scenery.refresh(); });
 }
 document.querySelectorAll<HTMLButtonElement>('.bottomnav button, .switch button').forEach((b) => (b.onclick = () => showPage(b.dataset.page as Page)));
-$('ride-back').onclick = () => showPage(backPage);
-$('ride-pill').onclick = () => showPage('ride');
+$('ride-back').onclick = () => { if (startedAt) askStop({ menus: () => showPage(backPage) }); else showPage(backPage); };
+$('pill-go').onclick = () => showPage('ride');
+$('pill-stop').onclick = () => askStop();
 /** Sortie en cours : un rappel reste au-dessus du menu tant qu'elle n'est pas terminée. */
 function renderPill() {
   $('ride-pill').classList.toggle('hidden', !startedAt || currentPage === 'ride');
-  if (startedAt) $('ride-pill').innerHTML = `<span>${running ? 'Sortie en cours' : 'Sortie en pause'} · ${fmtTime(elapsed)}</span><span>Revenir</span>`;
+  if (startedAt) $('pill-txt').textContent = `${running ? 'Sortie en cours' : 'Sortie en pause'} · ${fmtTime(elapsed)}`;
+  $('menu-stop').classList.toggle('hidden', !startedAt);
 }
 setInterval(renderPill, 1000);
 $('open-settings').onclick = () => { $('close-profile').click(); showPage('settings'); };
@@ -363,7 +365,7 @@ $('btn-hr').onclick = async () => {
 // ---- Mode simulation ----
 async function startSimulation() {
   trainer?.disconnect?.();
-  const s = new SimulatedTrainer(onData, () => ftp);
+  const s = new SimulatedTrainer(onData, () => ftp, () => running);
   await s.connect();
   trainer = s;
   lastSent = '';
@@ -380,23 +382,29 @@ $('btn-sim').onclick = async () => {
 };
 $('sim-start').onclick = () => startSimulation();
 $('sim-off').onclick = () => {
-  if (running) { toast('Mets d’abord ta sortie en pause ou termine-la.'); return; }
+  if (startedAt) { $('menu-sheet').classList.add('hidden'); askStop({ then: simOff }); } else simOff();
+};
+function simOff() {
+  if (!isSim()) return;
   trainer?.disconnect?.();
   trainer = undefined;
   sessionStorage.removeItem('sim');
+  powerHist.length = 0;
   Object.assign(live, { powerW: undefined, cadenceRpm: undefined, speedKmh: undefined, heartRate: hrStrap?.connected ? live.heartRate : undefined });
   setStatus(); render(); renderSim();
-};
+}
 document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) => {
   b.onclick = () => {
     if (!(trainer instanceof SimulatedTrainer)) return;
     trainer.simMode = b.dataset.sm as 'auto' | 'manual';
-    trainer.save(); renderSim();
+    renderSim();
   };
 });
 /** Plafond de la simulation : au-dessus d'un sprint de très haut niveau. */
 const SIM_MAX_W = 2000;
 const simMaxPct = () => Math.max(150, Math.floor((SIM_MAX_W / ftp) * 20) * 5);
+/** Au-delà, c'est un sprint : un bouton maintenu s'y arrête, et le curseur ne va pas beaucoup plus loin. */
+const SIM_HARD_PCT = 150;
 const simInputs: [string, (s: SimulatedTrainer, v: number) => void][] = [
   ['sim-pct', (s, v) => { s.autoPct = v; }],
   ['sim-power', (s, v) => { s.manualPower = v; }],
@@ -406,7 +414,7 @@ for (const [id, set] of simInputs) {
   $<HTMLInputElement>(id).oninput = (e) => {
     if (!(trainer instanceof SimulatedTrainer)) return;
     set(trainer, Number((e.target as HTMLInputElement).value));
-    trainer.save(); renderSim();
+    renderSim();
   };
 }
 function renderSim() {
@@ -423,7 +431,7 @@ function renderSim() {
   document.querySelectorAll<HTMLButtonElement>('.sim-toggle button').forEach((b) => b.classList.toggle('on', b.dataset.sm === s.simMode));
   $('sim-auto').classList.toggle('hidden', s.simMode !== 'auto');
   $('sim-manual').classList.toggle('hidden', s.simMode !== 'manual');
-  $<HTMLInputElement>('sim-pct').max = String(simMaxPct());
+  $<HTMLInputElement>('sim-pct').max = String(Math.max(SIM_HARD_PCT, s.autoPct));
   $<HTMLInputElement>('sim-pct').value = String(s.autoPct);
   $<HTMLInputElement>('sim-power').value = String(s.manualPower);
   $<HTMLInputElement>('sim-cad').value = String(s.manualCadence);
@@ -1009,7 +1017,8 @@ $('btn-start').addEventListener('click', () => { syncKeep(); keepAlive.state(run
 // ---- Séance gardée en vie quand on change d'appli ----
 const rideTitle = () => (mode === 'route' && route ? route.name : currentWk()?.w.name ?? 'Séance en cours');
 const keepOn = () => localStorage.getItem('keepAlive') !== '0' && isAndroid;
-const keepAlive = new KeepAlive(() => { if (startedAt) $('btn-start').click(); }, diag);
+// « pause » reçue alors qu'on est déjà en pause (écouteurs retirés, appel) : surtout ne pas repartir
+const keepAlive = new KeepAlive((a) => { if (startedAt && running === (a === 'pause')) $('btn-start').click(); }, diag);
 /** Utile dès que la télé ou le home trainer est branché, pas seulement une fois parti. */
 function syncKeep() {
   // rien ne roule et l'appli est quittée depuis une demi-heure : on laisse le téléphone se reposer
@@ -1149,6 +1158,8 @@ setTimeout(() => void findDraft().then((d) => {
 
 let autoStart = localStorage.getItem('autoStart') === '1';
 let activeS = 0, idleS = 0;
+/** Pause ou fin demandée pendant qu'on pédale : pas de départ automatique tant qu'on n'a pas cessé de pédaler. */
+let restFirst = false, wasRunning = false;
 function renderAuto() {
   $('btn-auto').querySelector('em')!.textContent = autoStart ? 'Oui' : 'Non';
   $('btn-auto').classList.toggle('on', autoStart);
@@ -1157,18 +1168,43 @@ function renderAuto() {
 $('btn-auto').onclick = () => { autoStart = !autoStart; localStorage.setItem('autoStart', autoStart ? '1' : '0'); renderAuto(); };
 every(1000, () => {
   renderAuto();
-  if (!autoStart || !trainer?.connected) return;
+  if (wasRunning && !running) restFirst = true;
+  wasRunning = running;
+  if (!autoStart || !trainer?.connected || isSim()) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
   const pedaling = (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
   activeS = pedaling ? activeS + 1 : 0;
   idleS = pedaling ? 0 : idleS + 1;
-  if (!running && activeS >= 2) $('btn-start').click(); // on repart dès 2 s de pédalage
+  if (idleS >= 2) restFirst = false;
+  if (!running && !restFirst && activeS >= 2) $('btn-start').click(); // on repart dès 2 s de pédalage
   if (running && idleS >= 5) $('btn-start').click(); // pause après 5 s sans pédaler
 });
 renderAuto();
 
 let lastRide: Ride | undefined;
 $('sum-fit').onclick = () => { if (lastRide) import('./fit').then((m) => m.shareOrDownloadFit(lastRide!)).catch((e) => alert(`Export impossible : ${e.message}`)); };
-$('btn-stop').onclick = () => void stopRide();
+$('btn-stop').onclick = $('menu-stop').onclick = () => {
+  $('menu-sheet').classList.add('hidden');
+  if (running) askStop(); else void stopRide();
+};
+/**
+ * « Terminer ? » : la sortie se met en pause pendant la question.
+ * `menus` propose de laisser rouler et de sortir de l'écran, `solo` de quitter le groupe sans terminer, `then` suit la fin.
+ */
+function askStop(o: { menus?: () => void; solo?: () => void; then?: () => void } = {}) {
+  const was = running, sheet = $('stop-sheet');
+  if (was) $('btn-start').click();
+  const close = (resume: boolean) => { sheet.classList.add('hidden'); if (resume && was && !running && startedAt) $('btn-start').click(); };
+  $('stop-title').textContent = o.solo ? 'Quitter le groupe ?' : 'Terminer la séance ?';
+  $('stop-info').textContent = `${fmtTime(elapsed)} · ${(distance / 1000).toFixed(2).replace('.', ',')} km`;
+  $('stop-yes').onclick = () => { close(false); void stopRide().then(o.then); };
+  $('stop-no').textContent = o.solo ? 'Rester dans le groupe' : was ? 'Continuer à rouler' : 'Revenir';
+  $('stop-no').onclick = () => close(true);
+  $('stop-other').classList.toggle('hidden', !o.menus && !o.solo);
+  $('stop-other').textContent = o.solo ? 'Quitter le groupe et continuer seul' : was ? 'Laisser rouler et voir les menus' : 'Rester en pause et voir les menus';
+  $('stop-other').onclick = () => { close(true); (o.solo ?? o.menus)?.(); };
+  sheet.onclick = (e) => { if (e.target === sheet) close(true); };
+  sheet.classList.remove('hidden');
+}
 /** `quiet` : enregistre sans montrer le bilan (une autre sortie commence aussitôt). */
 async function stopRide(quiet = false) {
   running = false;
@@ -1233,6 +1269,15 @@ async function stopRide(quiet = false) {
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
+  if (trainer instanceof SimulatedTrainer) { trainer.calm(); powerHist.length = 0; Object.assign(live, { powerW: 0, cadenceRpm: 0 }); }
+  if (mode !== 'ftp') { // le test FTP garde son résultat à l'écran
+    const kept = !!lastRide, short = elapsed < 60;
+    resetRide(); // plus de watts ni de vitesse figés d'une sortie finie
+    if (!quiet) {
+      if (currentPage === 'ride') showPage('home');
+      if (short) toast(kept ? 'Séance terminée et enregistrée.' : 'Séance terminée.');
+    }
+  }
   renderHistory();
 }
 
@@ -1284,7 +1329,8 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
   if (trainer instanceof SimulatedTrainer && trainer.simMode === 'manual' && gearUsed()) {
     // simulation manuelle : la puissance découle de la cadence, du rapport et de la pente
     const v = gearSpeed(gear, trainer.manualCadence);
-    trainer.manualPower = Math.max(0, Math.round((roadForce(v, grade, mass, cda, env.crr, env.rho, env.wind) * v) / env.eta));
+    // un gros braquet en pleine côte demanderait 1500 W : personne ne tient cette cadence, l'effort est plafonné
+    trainer.manualPower = Math.max(0, Math.min(Math.round((SIM_HARD_PCT / 100) * ftp), Math.round((roadForce(v, grade, mass, cda, env.crr, env.rho, env.wind) * v) / env.eta)));
   }
   return dist;
 }
@@ -1443,7 +1489,7 @@ function render() {
   $('hud-grade-bar').style.transform = `rotate(${-Math.max(-15, Math.min(15, g)) * 2}deg)`;
   $('m-cadence').textContent = live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm).toString() : '--';
   // vitesse = celle du cycliste virtuel, calculée depuis la puissance (aussi en ERG, comme sur une route plate)
-  const speed = virtSpeed * 3.6;
+  const speed = running ? virtSpeed * 3.6 : 0; // en pause, on est arrêté
   scenery.setGrade(g);
   scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1).replace('.', ',') : '--';
@@ -2132,6 +2178,7 @@ const group = setupGroup({
   openDevices: () => $('devices').classList.remove('hidden'),
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   finishRide: () => stopRide(true),
+  askLeave: (solo) => askStop({ solo }),
   standDown() {
     if (running) $('btn-start').click();
     // le home trainer ne parle qu'à une page à la fois
@@ -2375,19 +2422,26 @@ function changeEffort(k: number, step = 1) {
   if (!(trainer instanceof SimulatedTrainer)) return;
   if (trainer.simMode === 'auto') trainer.autoPct = Math.max(40, Math.min(simMaxPct(), trainer.autoPct + k * 5 * step));
   else trainer.manualPower = Math.max(0, Math.min(SIM_MAX_W, trainer.manualPower + k * 10 * step));
-  if (!race) trainer.save();
   renderSim(); renderEffort();
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('#sim-effort button')) {
   const k = Number(b.dataset.e);
   let timer = 0, held = false;
+  const effortPct = () => (trainer instanceof SimulatedTrainer ? (trainer.simMode === 'auto' ? trainer.autoPct : (trainer.manualPower / ftp) * 100) : 0);
   const release = () => { clearTimeout(timer); timer = 0; };
-  // bouton maintenu : l'effort défile, de plus en plus vite, pour atteindre un sprint sans cent appuis
+  // bouton maintenu : l'effort défile jusqu'à un effort dur ; pour un sprint au-delà, il faut relâcher et appuyer encore
   b.onpointerdown = (e) => {
     if (e.button) return;
     release(); held = false;
+    const sprint = effortPct() >= SIM_HARD_PCT;
     let n = 0;
-    const repeat = () => { if (!b.offsetParent) return release(); held = true; changeEffort(k, ++n > 12 ? 3 : 1); timer = window.setTimeout(repeat, 100); };
+    const repeat = () => {
+      if (!b.offsetParent) return release();
+      held = true;
+      if (k > 0 && !sprint && effortPct() >= SIM_HARD_PCT) return release();
+      changeEffort(k, sprint && ++n > 12 ? 3 : 1);
+      timer = window.setTimeout(repeat, 100);
+    };
     timer = window.setTimeout(repeat, 450);
   };
   b.onpointerup = release;

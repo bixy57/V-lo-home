@@ -5,6 +5,7 @@ import type { TvLink, TvCall } from './tvlink';
 import { every, onWake } from './background';
 import { $, esc, ico, show, toast } from './ui';
 import { ringTone } from './coach';
+import type { CallRoute } from './callroute';
 import { diag } from './devices';
 
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
@@ -48,6 +49,32 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     t.querySelector('b')!.textContent = initials(name);
     t.querySelector('span')!.innerHTML = esc(name) + note;
   }
+  // ---- Sortie du son : haut-parleur, téléphone à l'oreille ou écouteurs ----
+  const OUT: Record<CallRoute, [icon: string, name: string]> = { speaker: ['volume', 'Haut-parleur'], phone: ['phone', 'Téléphone à l’oreille'], headset: ['headset', 'Écouteurs'] };
+  let picking = false;
+  function renderRoutes() {
+    const can = !!call.me?.sid && !!call.routes.speaker;
+    if (!can) picking = false;
+    show('call-out', can);
+    show('call-routes', picking);
+    if (!can) return;
+    $('call-out').innerHTML = ico(OUT[call.route][0]);
+    $('call-out').setAttribute('aria-label', `Son : ${OUT[call.route][1]}. Changer`);
+    $('call-out').setAttribute('aria-expanded', String(picking));
+    if (!picking) return;
+    $('call-routes').innerHTML = (Object.keys(OUT) as CallRoute[]).map((r) => {
+      const on = call.route === r, ok = !!call.routes[r];
+      return ok || r === 'headset' ? `<button data-r="${r}" class="${on ? 'on' : ''}" aria-pressed="${on}"${ok ? '' : ' disabled'}>${ico(OUT[r][0])}<span>${OUT[r][1]}${ok ? '' : '<small>Branche-les ou connecte-les</small>'}</span></button>` : '';
+    }).join('');
+  }
+  $('call-out').onclick = () => { picking = !picking; renderRoutes(); };
+  $('call-routes').onclick = (e) => {
+    const r = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r as CallRoute | undefined;
+    if (!r) return;
+    picking = false;
+    renderRoutes();
+    void call.setRoute(r);
+  };
   let askedAt = 0;
   /** appels déjà annoncés : une coupure de réseau ne refait pas sonner */
   const seen = new Set<string>();
@@ -84,6 +111,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
       $('call-cam').innerHTML = ico(call.cam ? 'camera' : 'camoff');
       $('call-cam').setAttribute('aria-label', call.cam ? 'Couper ma caméra' : 'Allumer ma caméra');
     } else { for (const t of tiles.values()) t.remove(); tiles.clear(); }
+    renderRoutes();
     // entrer dans l'appel : depuis le salon ou la route
     const can = mp.joined && callSupported();
     show('ride-call', can && !inCall);
@@ -91,7 +119,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     show('lob-call', can && !inCall);
     const who = others.map((m) => m.name).join(', ');
     $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Autorise le micro et la caméra…' : others.length ? 'Rejoindre l’appel' : wantCam() ? 'Appeler en visio' : 'Appeler'}`;
-    $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Vous vous parlez et vous vous voyez en roulant. Mets des écouteurs pour éviter l’écho.';
+    $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Vous vous parlez et vous vous voyez en roulant. Le son sort sur le haut-parleur ; pendant l’appel, tu peux passer au téléphone ou aux écouteurs.';
     const fresh = others.find((m) => !seen.has(m.call!.sid));
     if (!can || inCall || call.joining || !others.length) unring();
     else if (fresh || stopRing) ring(who);
@@ -134,7 +162,8 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
 
   every(250, () => call.relayTick());
   every(500, () => { call.tick(); for (const r of relays.values()) r.link.check(); });
-  every(3000, () => { toTv(true); if (call.me) render(); });
+  every(3000, () => { toTv(true); if (call.me) render(); void call.checkRoutes(); });
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => void call.checkRoutes());
   onWake(() => void call.revive());
   document.addEventListener('visibilitychange', () => void call.revive());
   addEventListener('online', () => void call.revive());
