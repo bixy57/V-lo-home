@@ -7,9 +7,6 @@ const TILE = 256, GRID = 8, JOBS = 10;
 const url = (z: number, x: number, y: number) =>
   `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`;
 
-/** Hors de France il n'y a pas de photo : on ne demande rien. */
-export const covered = (lat: number, lon: number) => lat > 41.2 && lat < 51.2 && lon > -5.3 && lon < 9.7;
-
 const blank = (n: number) => {
   const t = new THREE.DataTexture(new Uint8Array(n * n * 4), n, n);
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;

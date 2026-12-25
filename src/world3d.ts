@@ -12,12 +12,12 @@ import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
 import { Landmarks } from './landmarks';
-import { Ortho, covered } from './ortho';
+import { Ortho } from './ortho';
 import type { HouseLook } from './house';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
 import type { LiveSky } from './weather';
-import { AREA, type Dem, type RealData } from './real';
+import { AREA, covered, type Dem, type RealData } from './real';
 
 export type { TimeOfDay, Weather } from './sky';
 

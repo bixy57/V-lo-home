@@ -161,7 +161,7 @@ const paveTex = () => smallTex((x) => {
 
 export interface Bld { k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
 interface Piece { k: number; ax: number; az: number; bx: number; bz: number; nax: number; naz: number; nbx: number; nbz: number; w: number; s: number }
-interface Area { y?: number; k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
+interface Area { y?: number; /** part de sapins, si on la connaît */ con?: number; k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
 interface Line { k: string; pts: number[] }
 interface Spot { k: string; x: number; z: number; n: Near; name?: string }
 interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' }
@@ -357,10 +357,11 @@ export class Town {
 
     const water: Area[] = [];
     for (const [k, name, ring] of D.w) this.way(k, name, dec(ring), once, touched);
-    for (const [k, ...rs] of D.a) {
+    for (const [k0, ...rs] of D.a) {
+      const k = k0 === AREA.pine || k0 === AREA.mixed ? AREA.forest : k0;
       const rings = rs.map(dec).filter((r) => r.length >= 6);
       if (!rings.length || !once(2, rings[0][0] + rings[0][2], rings[0][1] + areaOf(rings[0]) * 0.01)) continue;
-      const a: Area = { k, rings, size: Math.abs(areaOf(rings[0])), x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 };
+      const a: Area = { k, con: k0 === AREA.pine ? 0.92 : k0 === AREA.mixed ? 0.5 : undefined, rings, size: Math.abs(areaOf(rings[0])), x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 };
       for (let i = 0; i < rings[0].length; i += 2) { a.x0 = Math.min(a.x0, rings[0][i]); a.x1 = Math.max(a.x1, rings[0][i]); a.z0 = Math.min(a.z0, rings[0][i + 1]); a.z1 = Math.max(a.z1, rings[0][i + 1]); }
       if (k === AREA.water) water.push(a);
       this.overlap(a.x0, a.x1, a.z0, a.z1, (c) => { c.a.push(a); c.a.sort((p, q) => p.size - q.size); touched.add(c); });
@@ -512,9 +513,12 @@ export class Town {
   /** Nature du sol à cet endroit. */
   area(x: number, z: number) {
     const c = this.cells.get(key(x, z));
-    if (c) for (const a of c.a) if (inArea(a, x, z)) return a.k;
+    if (c) for (const a of c.a) if (inArea(a, x, z)) { this.con = a.con; return a.k; }
+    this.con = undefined;
     return -1;
   }
+  /** part de sapins de la dernière surface lue */
+  private con?: number;
 
   /** Niveau de l'eau à cet endroit, s'il y en a. */
   waterAt(x: number, z: number) {
@@ -612,7 +616,8 @@ export class Town {
     const trees: { k: number; x: number; z: number; s: number; o: number }[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
     const heads: { d: number; x: number; z: number; p: THREE.Vector3[]; rot: number }[] = [];
     const gy = (x: number, z: number, n?: Near) => g.y(x, z, n);
-    const alsace = g.lon + ((c.ix + 0.5) * CELL) / this.sx > 7.05;
+    // limite de l'Alsace : la Moselle avance vers l'est au nord (Phalsbourg, Bitche)
+    const lat = g.lat - ((c.iz + 0.5) * CELL) / KZ, alsace = g.lon + ((c.ix + 0.5) * CELL) / this.sx > (lat > 48.95 ? 7.55 : lat > 48.6 ? 7.31 : 7.05);
     const lift = (n?: Near) => (n ? Math.min(0.22, Math.max(0, Math.abs(n.o) - 8) * 0.005) : 0);
 
     // -- voies --
@@ -816,7 +821,7 @@ export class Town {
         const n = g.near(x, z); if (!n || !this.covered[n.i]) continue;
         const ao = Math.abs(n.o);
         if (ao < 6.2 || ao > 330) continue;
-        const kind = this.area(x, z), high = g.alt(n.i) > 560;
+        const kind = this.area(x, z), pines = this.con, high = g.alt(n.i) > 560;
         if (kind === AREA.vineyard) {
           if (ao > 70) continue;
           for (let e = 0; e < 4; e++) { const vx = Math.floor(x / 2.4) * 2.4 + (e % 2) * 2.4, vz = z + (e >> 1) * 3.6; if (!this.blocked(vx, vz) && this.area(vx, vz) === AREA.vineyard) prop.color('#6f8f3c', 0.7 + rnd(vx + vz) * 0.4).box(vx, gy(vx, vz) + 0.35, vz, 1.9, 1.0, 0.22, 0, 1); }
@@ -824,7 +829,7 @@ export class Town {
         }
         const p = kind === AREA.forest ? (ao < 45 ? 0.95 : ao < 120 ? 0.46 : 0.24) : kind === AREA.orchard ? 0.45 : kind === AREA.scrub ? 0.16 : kind === AREA.built ? 0.035 : kind === AREA.city ? 0.012 : kind === AREA.grass || kind === AREA.cemetery ? 0.05 : kind === AREA.field ? 0.0015 : kind === AREA.meadow ? 0.014 : kind === -1 ? 0.045 : 0;
         if (rnd(seed + 9) > p || this.blocked(x, z)) continue;
-        const con = kind === AREA.cemetery || (kind === AREA.forest && rnd(seed + 13) < (high ? 0.78 : alsace ? 0.35 : 0.12)) ? 2 : rnd(seed + 17) < 0.55 ? 0 : 1;
+        const con = kind === AREA.cemetery || (kind === AREA.forest && rnd(seed + 13) < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.12))) ? 2 : rnd(seed + 17) < 0.55 ? 0 : 1;
         trees.push({ k: con, x, z, s: (kind === AREA.forest ? 1.25 : kind === AREA.orchard ? 0.55 : 0.8) * (0.8 + rnd(seed + 21) * 0.5), o: ao });
         if (kind === AREA.forest && ao < 24 || kind === AREA.scrub) bushes.push({ x: x + 2, z: z + 1.5, s: 0.9 + rnd(seed) * 0.8 });
       }
@@ -952,7 +957,7 @@ export class Town {
     let floors = b.h ? Math.max(1, Math.round((b.h - (k === 'h' ? 2.2 : 0.4)) / 3)) : k === 'h' ? (b.area < 62 ? 1 : r(1) < 0.22 && !town ? 1 : b.min < 9 && r(2) < 0.25 ? 3 : 2) : k === 'a' ? 3 + Math.floor(r(1) * 2) : k === 'p' || k === 'e' || k === 'g' ? 2 : k === 'f' ? 2 : 1;
     floors = Math.min(k === 'a' ? 18 : k === 'i' || k === 's' ? 5 : 6, floors);
     if (known && k !== 'i') floors = b.fl && b.h / b.fl > 2.3 && b.h / b.fl < 4.8 ? b.fl : Math.max(1, Math.round((b.h - 0.2) / 2.9));
-    const timber = alsace && k === 'h' && !high && b.min < 40 && floors >= 2 && r(4) < (b.min < 12 ? 0.6 : 0.3);
+    const timber = k === 'h' && (b.st === STYLE.timber || (alsace && b.st !== STYLE.plain && !high && b.min < 40 && floors >= 2 && r(4) < (b.min < 12 ? 0.6 : 0.3)));
     let row: number[] = [ROW.houseG, ROW.houseU], fh = 2.85, wall = String(b.wc || (alsace ? WALLS_ALSACE : WALLS)[Math.floor(r(6) * 8)]);
     let tile = String(b.rc || (high || (k !== 'h' && r(7) < 0.4) ? SLATE : TILES)[Math.floor(r(8) * 5)]);
     if (timber) { row = [r(5) < 0.5 ? ROW.stoneG : ROW.timberG, ROW.timberU]; }
