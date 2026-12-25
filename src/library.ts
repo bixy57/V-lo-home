@@ -23,6 +23,7 @@ export interface LibraryRoute {
 
 const DEPT: Record<string, string> = {
   'nocti-run': 'Moselle (57)', 'demo-michael': 'Moselle (57)', 'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
+  'gand-1': 'Flandre (Belgique)', 'gand-2': 'Flandre (Belgique)', 'gand-3': 'Flandre (Belgique)', 'gand-4': 'Flandre (Belgique)',
   'nancy-10km': 'Meurthe-et-Moselle (54)', 'nancy-places': 'Meurthe-et-Moselle (54)',
   planche: 'Haute-Saône (70)', 'nancy-toul': 'Meurthe-et-Moselle (54)', 'metz-pam': 'Moselle (57)', 'cotes-meuse': 'Meuse (55)',
   'b-malzeville': 'Meurthe-et-Moselle (54)', 'b-sion': 'Meurthe-et-Moselle (54)', 'b-cotes-toul': 'Meurthe-et-Moselle (54)', 'b-luneville': 'Meurthe-et-Moselle (54)',
@@ -143,6 +144,14 @@ const cuvry = (slot: number, km: number, terrain: 'plat' | 'vallonné', descript
 
 /** Boucles au départ de Cuvry et de Freyming-Merlebach (centres des communes). */
 const TOWNS: LibraryRoute[] = [
+  { id: 'gand-1', name: 'Marathon de Gand 1/4 · le centre et le port', region: 'Flandre', terrain: 'plat', lengthKm: 10.5,
+    description: 'Du Topsporthal au Korenmarkt, le beffroi, l’hôtel de ville, Saint-Jacques, puis le tour des Nieuwe Dokken.', via: [[51.0502, 3.6872], [51.0542, 3.7223], [51.0708, 3.7328], [51.0508, 3.7372]] },
+  { id: 'gand-2', name: 'Marathon de Gand 2/4 · l’Escaut et les Meersen', region: 'Flandre', terrain: 'plat', lengthKm: 10.5,
+    description: 'La Visserij, la digue de l’Escaut et la réserve des Gentbrugse Meersen, tout plat et vert.', via: [[51.0508, 3.7372], [51.0466, 3.764], [51.0395, 3.792], [51.0435, 3.7613]] },
+  { id: 'gand-3', name: 'Marathon de Gand 3/4 · Keizerpark et Liedermeers', region: 'Flandre', terrain: 'plat', lengthKm: 10.5,
+    description: 'Retour par le Keizerpark, l’Escaut jusqu’au Ringvaart, le Liedermeerspark et l’hôpital universitaire.', via: [[51.0435, 3.7613], [51.037, 3.7375], [51.0125, 3.7405], [51.0246, 3.734]] },
+  { id: 'gand-4', name: 'Marathon de Gand 4/4 · le stade et l’arrivée', region: 'Flandre', terrain: 'plat', lengthKm: 10.5,
+    description: 'Le tour de pelouse au stade de La Gantoise, De Krook, Vooruit, la Bijloke et les quais jusqu’au Topsporthal.', via: [[51.0246, 3.734], [51.0161, 3.7338], [51.0484, 3.7288], [51.0494, 3.687]] },
   { id: 'nancy-10km', name: '10 km de Nancy', region: 'Meurthe-et-Moselle', terrain: 'vallonné', lengthKm: 10.2,
     description: 'La course de la Saint-Nicolas : rue Saint-Jean, parc Sainte-Marie, Artem, la Pépinière et l’arrivée place Stanislas.', via: [[48.6912, 6.1838], [48.6815, 6.1717], [48.6735, 6.1695], [48.6981, 6.1862], [48.6936, 6.1833]] },
   { id: 'nancy-places', name: 'Nancy, tour des places', region: 'Meurthe-et-Moselle', terrain: 'vallonné', lengthKm: 9.7, loop: true,
@@ -263,7 +272,7 @@ function virtualGpx(r: LibraryRoute) {
 }
 
 /** Tracés livrés avec l'appli. */
-const SHIPPED = new Set(['nocti-run', 'demo-michael', 'nancy-10km', 'nancy-places', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+const SHIPPED = new Set(['gand-1', 'gand-2', 'gand-3', 'gand-4', 'nocti-run', 'demo-michael', 'nancy-10km', 'nancy-places', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
   'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
 const CACHE = 'route-cache2:';

@@ -34,6 +34,20 @@ const STOPS: Record<string, Stop[]> = {
     { name: 'Sommet de la côte', lat: 48.99169, lon: 6.0648 },
     { name: 'Place Duroc', lat: 48.90311, lon: 6.05552, look: { lat: 48.9027, lon: 6.0549, r: 95, up: 46, aim: 2, a0: 120, a1: 20 } },
   ],
+  'gand-1': [
+    { name: 'Graslei et Korenlei', lat: 51.05388, lon: 3.7206, look: { lat: 51.0547, lon: 3.7209, r: 95, up: 34, aim: 9, a0: 215, a1: 130 } },
+    { name: 'Église Saint-Nicolas', lat: 51.0542, lon: 3.7223, look: { lat: 51.05397, lon: 3.7229, r: 120, up: 60, aim: 26, a0: 200, a1: 290 } },
+    { name: 'Beffroi', lat: 51.0542, lon: 3.7250, look: { lat: 51.05366, lon: 3.72479, r: 130, up: 70, aim: 38, a0: 200, a1: 320 } },
+    { name: 'Hôtel de ville', lat: 51.0548, lon: 3.7258, look: { lat: 51.05451, lon: 3.72489, r: 95, up: 45, aim: 8, a0: 30, a1: -70 } },
+    { name: 'Église Saint-Jacques', lat: 51.0561, lon: 3.7279, look: { lat: 51.05655, lon: 3.72765, r: 95, up: 45, aim: 14, a0: 150, a1: 40 } },
+    { name: 'Nieuwe Dokken', lat: 51.0652, lon: 3.7364 },
+  ],
+  'gand-4': [
+    { name: 'Stade de La Gantoise', lat: 51.0161, lon: 3.7338, look: { lat: 51.01607, lon: 3.73382, r: 190, up: 95, aim: 0, a0: -60, a1: 40 } },
+    { name: 'Bibliothèque De Krook', lat: 51.0484, lon: 3.7288, look: { lat: 51.04907, lon: 3.72879, r: 100, up: 45, aim: 8, a0: 100, a1: 10 } },
+    { name: 'La Bijloke', lat: 51.0436, lon: 3.7193 },
+    { name: 'Topsporthal', lat: 51.0494, lon: 3.6870, look: { lat: 51.04897, lon: 3.68501, r: 150, up: 60, aim: 0, a0: -40, a1: 60 } },
+  ],
   'nancy-10km': [
     { name: 'Rue Saint-Jean', lat: 48.6903, lon: 6.1812, look: { lat: 48.68994, lon: 6.1802, r: 62, up: 19, aim: 4, a0: -33, a1: -23 } },
     { name: 'Parc Sainte-Marie', lat: 48.6806, lon: 6.1711, look: { lat: 48.6806, lon: 6.1705, r: 115, up: 52, aim: 0, a0: 10, a1: 80 } },

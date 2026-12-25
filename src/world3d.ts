@@ -11,6 +11,7 @@ import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
+import { flemish } from './flandre';
 import { KNOWN, Landmarks } from './landmarks';
 import { Ortho } from './ortho';
 import type { Spans, Way3 } from './spans';
@@ -20,7 +21,7 @@ import { enrich, photo, Post, sky as look } from './look';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
 import type { LiveSky } from './weather';
-import { AREA, covered, KZ, kxAt, type Dem, type RealData } from './real';
+import { plain, AREA, covered, KZ, kxAt, type Dem, type RealData } from './real';
 
 export type { TimeOfDay, Weather } from './sky';
 
@@ -462,7 +463,7 @@ export class World3D {
     // découpé en tronçons d'environ 500 m : ceux qui sont hors champ ne coûtent rien
     const groundMat = enrich(breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide })), 'grass', { flat: true, rock: true });
     // vraies photos aériennes, sauf sans carte graphique ou si l'appareil demande d'économiser les données
-    if (real && !this.soft && covered(lat0, lon0) && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
+    if (real && !this.soft && (covered(lat0, lon0) || flemish(lat0, lon0)) && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
       this.ortho = new Ortho(this.renderer, lat0, lon0, this.quality === 'light' || Math.min(screen.width, screen.height) < 600);
       this.ortho.drape(groundMat);
       if (dem) {
@@ -707,7 +708,7 @@ export class World3D {
     // ---- Montagnes à l'horizon et nuages ----
     this.ridges = [];
     // pas de montagnes derrière une ville de plaine
-    const hs = S.map((s) => s.y), tall = this.ortho ? Math.min(1, Math.max(0.15, (hs.reduce((m, y) => Math.max(m, y), -1e9) - hs.reduce((m, y) => Math.min(m, y), 1e9)) / 260)) : 1;
+    const hs = S.map((s) => s.y), tall = plain(this.origin.lat, this.origin.lon) ? 0.04 : this.ortho ? Math.min(1, Math.max(0.15, (hs.reduce((m, y) => Math.max(m, y), -1e9) - hs.reduce((m, y) => Math.min(m, y), 1e9)) / 260)) : 1;
     let cx = 0, cz = 0, rMax = 0;
     S.forEach((s) => { cx += s.x; cz += s.z; }); cx /= S.length; cz /= S.length;
     S.forEach((s) => { rMax = Math.max(rMax, Math.hypot(s.x - cx, s.z - cz)); });

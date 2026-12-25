@@ -2,6 +2,7 @@
 // Des cartes carrées suivent le vélo : une fine toute proche, puis de plus en plus larges pour le lointain. Chaque carte est un
 // damier qui se replie sur lui-même : en avançant, seules les nouvelles cases sont chargées et envoyées à la carte graphique.
 import * as THREE from 'three';
+import { flemish, orthoUrl } from './flandre';
 
 const TILE = 256, GRID = 8, JOBS = 10;
 const url = (z: number, x: number, y: number) =>
@@ -109,7 +110,7 @@ export class Ortho {
     const id = `${l.z}/${k.slice(1)}`, [X, Y] = k.slice(1).split(',').map(Number);
     this.busy++; this.wait.set(id, performance.now() + 20000);
     try {
-      const r = await fetch(url(l.z, X, Y), { signal: AbortSignal.timeout(15000) });
+      const r = await fetch((flemish(this.lat, this.lon) ? orthoUrl : url)(l.z, X, Y), { signal: AbortSignal.timeout(15000) });
       if (!r.ok) throw new Error(`photo ${r.status}`);
       const bmp = await createImageBitmap(await r.blob());
       if (!this.dead && l.slots.get(s) === k) {

@@ -12,7 +12,7 @@ export type Path = (every: number, off: number, same?: boolean) => Pt[];
 interface Ground { y: (x: number, z: number) => number; route: (x: number, z: number) => number }
 
 /** Repère d'un mur : t le long du mur (m), y en hauteur, d vers l'extérieur. */
-class Wall {
+export class Wall {
   readonly L: number; readonly t: Pt; readonly N: [number, number, number];
   constructor(readonly s: Site, readonly a: Pt, readonly b: Pt, readonly o: Out) { this.L = Math.hypot(b[0] - a[0], b[1] - a[1]); this.t = [(b[0] - a[0]) / this.L, (b[1] - a[1]) / this.L]; this.N = s.dir(o[0], o[1]); }
   p(t: number, y: number, d = 0) { return this.s.p(this.a[0] + this.t[0] * t + this.o[0] * d, this.a[1] + this.t[1] * t + this.o[1] * d, y); }
@@ -51,11 +51,11 @@ function balustrade(w: Wall, y: number, step: number, col: string, d = 0.1, vase
 }
 function urn(s: Site, u: number, v: number, y: number, k: number, col: string) { s.cone(u, v, 0.2 * k, 0.12 * k, y, y + 0.35 * k, 7, col); s.cone(u, v, 0.14 * k, 0.46 * k, y + 0.35 * k, y + 0.9 * k, 7, col); s.cone(u, v, 0.46 * k, 0.34 * k, y + 0.9 * k, y + 1.15 * k, 7, col); s.cone(u, v, 0.26 * k, 0.05 * k, y + 1.15 * k, y + 1.75 * k, 7, col); }
 /** Côtés d'un contour (u, v), avec la normale vers l'extérieur. */
-function edges(r: Pt[]): { a: Pt; b: Pt; o: Out; l: number }[] {
+export function edges(r: Pt[]): { a: Pt; b: Pt; o: Out; l: number }[] {
   let A = 0; r.forEach((p, i) => { const q = r[(i + 1) % r.length]; A += p[0] * q[1] - q[0] * p[1]; }); const k = A > 0 ? 1 : -1;
   return r.map((a, i) => { const b = r[(i + 1) % r.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { a, b, l, o: [(k * (b[1] - a[1])) / l, (-k * (b[0] - a[0])) / l] as Out }; });
 }
-const inset = (r: Pt[], d: number): Pt[] => { const E = edges(r), n = r.length; return r.map((p, i) => { const e = E[(i + n - 1) % n].o, f = E[i].o, k = 1 + e[0] * f[0] + e[1] * f[1]; const q = d / Math.max(0.35, k); return [p[0] - (e[0] + f[0]) * q, p[1] - (e[1] + f[1]) * q]; }); };
+export const inset = (r: Pt[], d: number): Pt[] => { const E = edges(r), n = r.length; return r.map((p, i) => { const e = E[(i + n - 1) % n].o, f = E[i].o, k = 1 + e[0] * f[0] + e[1] * f[1]; const q = d / Math.max(0.35, k); return [p[0] - (e[0] + f[0]) * q, p[1] - (e[1] + f[1]) * q]; }); };
 /** Toit à brisis : pente raide puis dessus presque plat. */
 function mansard(s: Site, r: Pt[], y: number, h: number, d: number, col: string, flat = ZINC) {
   const q = inset(r, d); r.forEach((a, i) => { const j = (i + 1) % r.length, o = edges(r)[i].o; s.plain.color(col, 0.92 + 0.08 * (i % 2)).quad(s.p(...a, y), s.p(...r[j], y), s.p(...q[j], y + h), s.p(...q[i], y + h), s.dir(o[0] * h, o[1] * h, d)); }); s.poly(q, y + h, flat);
