@@ -2,7 +2,8 @@
 // Le canal du groupe transporte la mise en relation et, si le réseau interdit la liaison directe, la voix et l'image (relay.ts).
 // Rien n'est enregistré.
 import { ICE_SERVERS } from './config';
-import { Kind, RelayIn, RelayOut, pack, relayAudio, unpack } from './relay';
+import { Kind, RelayIn, RelayOut, pack, relayAudio, relayReroute, unpack } from './relay';
+import { callRoutes, saveRoute, wantedRoute, type CallRoute, type CallRoutes } from './callroute';
 
 /** Ce que chacun annonce dans sa fiche quand il est en appel. `sid` change à chaque entrée dans l'appel. */
 export interface CallInfo { sid: string; mic: boolean; cam: boolean }
@@ -172,6 +173,9 @@ export class Call {
   private mic?: MediaStreamTrack;
   cam?: MediaStreamTrack;
   joining = false;
+  /** sorties de son possibles sur ce téléphone, et celle en service */
+  routes: CallRoutes = {};
+  route: CallRoute = 'speaker';
   /** mises en relation reçues avant la fiche de leur auteur */
   private waiting: CallMsg[] = [];
   private out = new RelayOut((k, d) => { if (this.me) this.h.sendAv(pack(k, this.me.sid, d)); });
@@ -189,6 +193,8 @@ export class Call {
       [mic, cam] = [s.getAudioTracks()[0], s.getVideoTracks()[0]];
     } catch { /* l'un des deux manque ou est refusé : on les demande séparément */ }
     if (mic) this.watchMic(mic); else mic = await this.openMic();
+    this.routes = await callRoutes();
+    mic = await this.through(wantedRoute(this.routes), mic);
     if (!this.joining) { mic?.stop(); cam?.stop(); return; } // raccroché pendant la demande d'autorisation
     this.joining = false;
     this.mic = mic;
@@ -211,13 +217,62 @@ export class Call {
       return t;
     } catch (e) { this.h.onError(`${why(e, 'Micro')} Tu peux écouter les autres.`); return undefined; }
   }
+  /** Fait sortir l'appel par `r` : rend le micro qui va avec, ou celui d'avant si le téléphone refuse. */
+  private async through(r: CallRoute, mic: MediaStreamTrack | undefined) {
+    const id = this.routes[r]?.id;
+    if (!mic || !id) return mic;
+    if (mic.getSettings().deviceId !== id) {
+      const open = async (deviceId?: string) => (await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { ...AUDIO, deviceId: { exact: deviceId } } : AUDIO })).getAudioTracks()[0];
+      const { enabled } = mic, drop = () => { mic!.onended = null; mic!.stop(); };
+      let t = await open(id).catch(() => undefined);
+      drop();
+      // certains téléphones n'ouvrent pas deux micros à la fois : on réessaie une fois l'ancien fermé
+      if (!t) t = await open(id).catch(() => undefined);
+      if (!t) {
+        this.h.log(`✗ Son de l’appel : ${r} refusé par le téléphone`);
+        t = await open().catch(() => undefined);
+        if (t) { t.enabled = enabled; this.watchMic(t); }
+        return t;
+      }
+      t.enabled = enabled;
+      this.watchMic(t);
+      mic = t;
+      void relayReroute();
+    }
+    this.route = r;
+    this.h.log(`Son de l’appel : ${r}, possibles : ${Object.keys(this.routes).join(', ')}`);
+    return mic;
+  }
+  private rerouting = false;
+  /** Change la sortie du son pendant l'appel. */
+  async setRoute(r: CallRoute, keep = true) {
+    if (!this.me || !this.mic || this.rerouting) return;
+    if (keep) saveRoute(r);
+    const { sid } = this.me;
+    this.rerouting = true;
+    const t = await this.through(r, this.mic).finally(() => { this.rerouting = false; });
+    if (this.me?.sid !== sid) { t?.stop(); return; }
+    this.mic = t;
+    this.refresh();
+    if (!t) this.set({ mic: false }); else this.h.onChange();
+  }
+  /** Écouteurs branchés ou retirés pendant l'appel : le son suit. */
+  async checkRoutes() {
+    if (!this.me || this.rerouting) return;
+    const had = this.routes, can = await callRoutes();
+    if (!this.me || this.rerouting || !can.speaker) return;
+    this.routes = can;
+    if (can.headset && !had.headset && this.route !== 'headset') await this.setRoute('headset', false);
+    else if (!can[this.route]) await this.setRoute('speaker', false);
+    else if (!!can.headset !== !!had.headset) this.h.onChange();
+  }
   /** Le téléphone coupe parfois le micro ou la caméra pendant une absence : on les reprend au retour. */
   async revive() {
     if (!this.me || document.visibilityState !== 'visible') return;
     const sid = this.me.sid;
     if (this.mic?.readyState === 'ended') {
       this.mic = undefined;
-      const t = await this.openMic();
+      const t = await this.through(this.route, await this.openMic());
       if (this.me?.sid !== sid) { t?.stop(); return; }
       this.mic = t;
       if (t) t.enabled = this.me.mic; else this.set({ mic: false });
@@ -235,8 +290,10 @@ export class Call {
   async toggleMic() {
     if (!this.me) return;
     if (!this.mic) {
-      const t = await this.openMic();
+      let t = await this.openMic();
       if (!t) return;
+      this.routes = await callRoutes();
+      t = (await this.through(wantedRoute(this.routes), t))!;
       if (!this.me) { t.stop(); return; }
       this.mic = t;
       this.refresh();

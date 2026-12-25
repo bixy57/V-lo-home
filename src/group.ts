@@ -37,6 +37,8 @@ export interface GroupHost {
   simulate(): Promise<void>;
   /** enregistre et termine la sortie en cours, sans bilan */
   finishRide(): Promise<void>;
+  /** quitter pendant la sortie : la terminer, ou `solo` pour continuer sans le groupe */
+  askLeave(solo: () => void): void;
   /** l'appli est ouverte dans un autre onglet, qui prend la suite */
   standDown(): void;
   kit(): Kit;
@@ -127,7 +129,7 @@ export function setupGroup(h: GroupHost) {
     show('ev-banner', false); show('countdown', false);
     if (refresh) { render(); void renderList(); }
   }
-  $('lob-leave').onclick = () => { if (!started || finished || confirm('Quitter le groupe ? Ta sortie continue en solo.')) leave(); };
+  $('lob-leave').onclick = () => { if (started && h.riding()) h.askLeave(leave); else leave(); };
 
   mp.onMsg = (m: GroupMsg) => {
     if (m.type === 'start' && ev && !started) { const at = now() + m.in; setStart(Math.abs(m.at - at) > 1500 ? at : m.at); } // l'heure n'a pas pu être vérifiée : on se fie au délai

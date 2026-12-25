@@ -305,34 +305,39 @@ export class PowerMeter extends SteadyDevice {
   protected probe() { return this.meter!.startNotifications(); }
 }
 
-/** Faux home trainer pour tester l'interface sans matériel. */
+/** Allure tranquille du pilote, en % de la FTP : chaque simulation et chaque sortie repartent de là. */
+const CALM_PCT = 65;
 /**
  * Mode simulation : remplace le home trainer pour tester l'appli sans pédaler.
  * - « auto » : le pilote roule à un pourcentage de la FTP (un peu plus fort en montée, roue libre en descente) ;
  * - « manuel » : puissance et cadence réglées au curseur.
  * Comme un vrai home trainer en ERG, une puissance cible imposée (ERG, séance) est respectée.
+ * Le pilote ne pédale que pendant la sortie : en pause ou une fois terminé, il pose le pied.
+ * L'effort choisi n'est pas gardé d'une sortie à l'autre : un sprint à 1500 W ne doit pas revenir au départ suivant.
  */
 export class SimulatedTrainer {
   name = 'Simulation';
   connected = false;
-  simMode: 'auto' | 'manual' = (localStorage.getItem('simMode') as 'auto' | 'manual') || 'auto';
-  autoPct = Number(localStorage.getItem('simPct') ?? 75);
-  manualPower = Number(localStorage.getItem('simPower') ?? 180);
-  manualCadence = Number(localStorage.getItem('simCadence') ?? 88);
+  simMode: 'auto' | 'manual' = 'auto';
+  autoPct = CALM_PCT;
+  manualPower = 0;
+  manualCadence = 0;
   private ergTarget?: number;
   private grade = 0;
   private hr = 85;
   private stop?: () => void;
   private dist = 0;
-  constructor(private onData: DataListener, private ftp: () => number = () => 200) {}
-  save() {
-    localStorage.setItem('simMode', this.simMode);
-    localStorage.setItem('simPct', String(this.autoPct));
-    localStorage.setItem('simPower', String(this.manualPower));
-    localStorage.setItem('simCadence', String(this.manualCadence));
+  constructor(private onData: DataListener, private ftp: () => number = () => 200, private riding: () => boolean = () => true) { this.calm(); }
+  /** Retour à l'allure tranquille. */
+  calm() {
+    this.simMode = 'auto';
+    this.autoPct = CALM_PCT;
+    this.manualPower = Math.round((CALM_PCT / 100) * this.ftp());
+    this.manualCadence = 85;
   }
-  /** Puissance que le pilote produirait maintenant. */
+  /** Puissance que le pilote produit maintenant. */
   wanted() {
+    if (!this.riding()) return 0;
     if (this.ergTarget !== undefined) return this.ergTarget;
     if (this.simMode === 'manual') return this.manualPower;
     const g = this.grade;
@@ -343,7 +348,7 @@ export class SimulatedTrainer {
     this.stop = every(1000, () => {
       const want = this.wanted();
       const power = Math.max(0, want + (want > 0 ? (Math.random() - 0.5) * Math.min(16, want * 0.08) : 0));
-      const cadence = this.simMode === 'manual' ? this.manualCadence
+      const cadence = !this.riding() ? 0 : this.simMode === 'manual' ? this.manualCadence
         : power < 20 ? 0 : (this.grade > 6 ? 74 : this.grade > 3 ? 81 : 89) + Math.round(Math.random() * 4);
       const speed = power < 5 ? 0 : 10 + Math.cbrt(power) * 3.2;
       this.dist += speed / 3.6;
