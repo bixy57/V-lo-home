@@ -1,5 +1,6 @@
 // Vraies rues en 3D : à partir des données de real.ts, monte bâtiments, voies, trottoirs, feux, commerces et arbres
 // autour du cycliste, par carrés de 200 m construits petit à petit (jamais plus de quelques millisecondes par image).
+import { rect } from './rect';
 import { weatherize } from './sky';
 import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
@@ -7,6 +8,10 @@ import { ownHouse } from './house';
 import { broadleaf, conifer, shrub } from './flora';
 import { AREA, KZ, STYLE, kxAt, type PlaceKind, type RealData } from './real';
 import type { HouseLook } from './house';
+import { LIDAR_REACH } from './lidar';
+
+/** arbre à planter : essence, place, largeur, écart à la route, et étirement en hauteur s'il est connu */
+interface Tree { k: number; x: number; z: number; s: number; o: number; h?: number }
 
 const CELL = 200, HALF = 3.1; // demi-largeur de la route du parcours
 const CURB = 0.13;
@@ -159,11 +164,11 @@ const paveTex = () => smallTex((x) => {
 
 // ---------- Contenu d'un carré ----------
 
-export interface Bld { k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
+export interface Bld { /** faîte ou pente relevés (radians), clocher, toit point par point et son origine */ ang?: number; tw?: { x: number; z: number; h: number }; cloud?: number[]; ox?: number; oz?: number; k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
 interface Piece { k: number; ax: number; az: number; bx: number; bz: number; nax: number; naz: number; nbx: number; nbz: number; w: number; s: number }
 interface Area { y?: number; /** part de sapins, si on la connaît */ con?: number; k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
 interface Line { k: string; pts: number[] }
-interface Spot { k: string; x: number; z: number; n: Near; name?: string }
+interface Spot { k: string; x: number; z: number; n: Near; name?: string; h?: number }
 interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' }
 interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; job?: Generator<void>; dirty?: boolean }
 
@@ -175,23 +180,6 @@ const inside = (r: number[], x: number, z: number) => {
 const inArea = (a: Area, x: number, z: number) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1 && inside(a.rings[0], x, z) && !a.rings.some((r, i) => i > 0 && inside(r, x, z));
 const areaOf = (r: number[]) => { let s = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };
 
-/** Plus petit rectangle orienté qui contient le contour : centre, axe long, demi-côtés. */
-export function rect(p: number[]) {
-  let best = { a: Infinity, cx: 0, cz: 0, ux: 1, uz: 0, l: 1, w: 1 };
-  for (let i = 0; i < p.length; i += 2) {
-    const j = (i + 2) % p.length, dx = p[j] - p[i], dz = p[j + 1] - p[i + 1], len = Math.hypot(dx, dz);
-    if (len < 0.8) continue;
-    const ux = dx / len, uz = dz / len;
-    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-    for (let k = 0; k < p.length; k += 2) { const a = p[k] * ux + p[k + 1] * uz, b = -p[k] * uz + p[k + 1] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
-    const s = (a1 - a0) * (b1 - b0);
-    if (s < best.a) {
-      const a = (a0 + a1) / 2, b = (b0 + b1) / 2, long = a1 - a0 >= b1 - b0;
-      best = { a: s, cx: a * ux - b * uz, cz: a * uz + b * ux, ux: long ? ux : -uz, uz: long ? uz : ux, l: Math.max(a1 - a0, b1 - b0) / 2, w: Math.min(a1 - a0, b1 - b0) / 2 };
-    }
-  }
-  return best;
-}
 /** Contour rétréci de t mètres, ou rien s'il se replie. */
 function inset(p: number[], t: number) {
   const n = p.length / 2, out: number[] = [];
@@ -279,6 +267,10 @@ export class Town {
   private signals: { mesh: THREE.Mesh; d: number; x: number; z: number; cell: Cell; phase: number; heads: { p: THREE.Vector3[]; m: THREE.Mesh }[] }[] = [];
   private t = 0;
   private sortT = 0;
+  /** bâtiments par premier point de contour (dm), pour les couleurs de façade qui arrivent après coup */
+  private byCorner = new Map<string, Bld>();
+  /** route dont les abords ont été relevés au laser */
+  private scanned: Uint8Array;
   private want: Cell[] = [];
   private night = false;
   private detail = 1;
@@ -294,6 +286,7 @@ export class Town {
     for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
     this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
+    this.scanned = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;
     this.own = new Array<string | undefined>(g.n);
     this.gaps = [new Uint8Array(m), new Uint8Array(m)];
@@ -315,13 +308,13 @@ export class Town {
     const dec = (r: number[]) => { const o = new Array<number>(r.length); let a = 0, b = 0; for (let i = 0; i < r.length; i += 2) { a += r[i]; b += r[i + 1]; o[i] = X0 + a * sx; o[i + 1] = Z0 - b / 10; } return o; };
     const pt = (x: number, y: number): [number, number] => [X0 + x * sx, Z0 - y / 10];
     const from = Math.floor((D.from ?? 0) / g.step), to = D.to === undefined ? g.n - 1 : Math.min(g.n - 1, Math.ceil(D.to / g.step));
-    for (let i = from; i <= to; i++) this.covered[i] = 1;
+    for (let i = from; i <= to; i++) { this.covered[i] = 1; if (D.scan) this.scanned[i] = 1; }
     // deux morceaux voisins contiennent les mêmes objets à leur frontière
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
     const touched = new Set<Cell>();
 
     const fresh: Bld[] = [];
-    for (const [k, hd, roof, rc, wc, ring, rise, fl, st] of D.b) {
+    for (const [k, hd, roof, rc, wc, ring, rise, fl, st, ang, tw, cloud] of D.b) {
       let pts = dec(ring);
       if (pts.length < 6) continue;
       let area = areaOf(pts);
@@ -348,8 +341,9 @@ export class Town {
       }
       for (const p of probes) { const f = this.front[p.o > 0 ? 1 : 0], a = Math.abs(p.o); if (a < f[p.i]) f[p.i] = a; }
       if (area > 35 && min < 32) this.dens[n.i]++;
-      const b: Bld = { k: String(k || ''), h: hd / 10, roof, rc, wc, pts, area, cx, cz, n, min, seed: Math.abs(cx * 3.7 + cz * 1.3) % 9973, rise: rise === undefined ? undefined : rise / 10, fl, st };
-      fresh.push(b);
+      const b: Bld = { k: String(k || ''), h: hd / 10, roof, rc, wc, pts, area, cx, cz, n, min, seed: Math.abs(cx * 3.7 + cz * 1.3) % 9973, rise: rise === undefined ? undefined : rise / 10, fl, st, ang: ang === undefined || ang === null ? undefined : (ang * Math.PI) / 180,
+        tw: tw ? { x: X0 + tw[0] * sx, z: Z0 + tw[1] / 10, h: tw[2] / 10 } : undefined, cloud, ox: X0, oz: Z0 };
+      fresh.push(b); this.byCorner.set(`${ring[0]},${ring[1]}`, b);
       const c = this.cell(key(cx, cz)); c.b.push(b); touched.add(c);
       let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); z0 = Math.min(z0, pts[i + 1]); z1 = Math.max(z1, pts[i + 1]); }
       this.overlap(x0, x1, z0, z1, (q) => { q.over.push(b); q.occ = undefined; });
@@ -390,11 +384,11 @@ export class Town {
         }
       }
     }
-    for (const [k, x, y] of D.n) {
+    for (const [k, x, y, high] of D.n) {
       const [px, pz] = pt(x, y);
       if (!once(k === 'traffic_signals' ? 5 : 4, px, pz)) continue;
       const n = g.near(px, pz); if (!n) continue;
-      const c = this.cell(key(px, pz)); c.s.push({ k, x: px, z: pz, n }); touched.add(c);
+      const c = this.cell(key(px, pz)); c.s.push({ k, x: px, z: pz, n, h: high ? high / 10 : undefined }); touched.add(c);
     }
     for (const [k, name, x, y] of D.p) {
       const [px, pz] = pt(x, y);
@@ -427,6 +421,15 @@ export class Town {
   }
   private *around(x: number, z: number) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = this.cells.get(key(x + i * CELL, z + j * CELL)); if (c) yield* c.b; }
+  }
+
+  /** Couleurs de façade trouvées dans les photos de rue : les carrés concernés sont redessinés. */
+  paint(D: RealData) {
+    for (const [x, y, hue] of D.tint ?? []) {
+      const b = this.byCorner.get(`${x},${y}`); if (!b || b.wc === hue) continue;
+      b.wc = hue; const c = this.cell(((Math.floor(b.cx / CELL) + 32768) * 65536) + Math.floor(b.cz / CELL) + 32768);
+      if (c.group) c.dirty = true; else c.job = undefined;
+    }
   }
 
   /** Découpe une voie en morceaux de 6 m ; celle du parcours est déjà dessinée, on la saute. */
@@ -613,7 +616,7 @@ export class Town {
     const walls = new Buf(), roof = new Buf(), pave = new Buf(), asph = new Buf(), over = new Buf(), mark = new Buf(), prop = new Buf(), glow = new Buf(), pool = new Buf(), water = new Buf();
     const labels: Label[] = [];
     const at = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number): V3 => [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o];
-    const trees: { k: number; x: number; z: number; s: number; o: number }[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
+    const trees: Tree[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
     const heads: { d: number; x: number; z: number; p: THREE.Vector3[]; rot: number }[] = [];
     const gy = (x: number, z: number, n?: Near) => g.y(x, z, n);
     // limite de l'Alsace : la Moselle avance vers l'est au nord (Phalsbourg, Bitche)
@@ -797,7 +800,12 @@ export class Town {
           heads.push({ d: n.d + f, x: a[0], z: a[2], p: face.map((v) => new THREE.Vector3(v.x - p.dirX * 0.012, v.y, v.z - p.dirZ * 0.012)), rot });
         }
       } else if (s.k === 'street_lamp') lamp(s.x, s.z, n);
-      else if (s.k === 'tree') { if (ao > 4.4 && !this.blocked(s.x, s.z)) trees.push({ k: rnd(s.x) < 0.6 ? 0 : 1, x: s.x, z: s.z, s: 0.7 + rnd(s.z) * 0.45, o: ao }); }
+      else if (s.k === 'tree' && s.h) { // arbre relevé au laser : à sa place et à sa taille
+        if (ao < 4.6 || this.blocked(s.x, s.z)) continue;
+        const kind = this.area(s.x, s.z), pines = this.con, high = g.alt(n.i) > 560, r = rnd(s.x * 1.7 + s.z);
+        const k = kind === AREA.forest && r < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.12)) ? 2 : r < 0.55 ? 0 : 1, own = [6.8, 8.2, 9.3][k], w = Math.min(2, 0.35 + (0.62 * s.h) / own);
+        trees.push({ k, x: s.x, z: s.z, s: w, o: ao, h: s.h / own / w });
+      } else if (s.k === 'tree') { if (!this.scanned[n.i] && ao > 4.4 && !this.blocked(s.x, s.z)) trees.push({ k: rnd(s.x) < 0.6 ? 0 : 1, x: s.x, z: s.z, s: 0.7 + rnd(s.z) * 0.45, o: ao }); }
       else if (s.k === 'bus_stop') {
         const a = q(0, sg * (HALF + 1.7), CURB);
         prop.color('#8fa3b0').box(a[0] - p.dirZ * sg * 0.6, a[1], a[2] + p.dirX * sg * 0.6, 1.7, 2.3, 0.04, p.dirX, p.dirZ); prop.color('#3b444b').box(a[0], a[1] + 2.3, a[2], 1.9, 0.09, 0.75, p.dirX, p.dirZ);
@@ -828,6 +836,9 @@ export class Town {
           continue;
         }
         const p = kind === AREA.forest ? (ao < 45 ? 0.95 : ao < 120 ? 0.46 : 0.24) : kind === AREA.orchard ? 0.45 : kind === AREA.scrub ? 0.16 : kind === AREA.built ? 0.035 : kind === AREA.city ? 0.012 : kind === AREA.grass || kind === AREA.cemetery ? 0.05 : kind === AREA.field ? 0.0015 : kind === AREA.meadow ? 0.014 : kind === -1 ? 0.045 : 0;
+        // là où le relevé donne les vrais arbres, on n'en invente pas
+        const real = this.scanned[n.i] && ao < LIDAR_REACH;
+        if (real) { if ((kind === AREA.forest && ao < 24 || kind === AREA.scrub) && rnd(seed + 9) < p * 0.7 && !this.blocked(x, z)) bushes.push({ x, z, s: 0.8 + rnd(seed) * 0.7 }); continue; }
         if (rnd(seed + 9) > p || this.blocked(x, z)) continue;
         const con = kind === AREA.cemetery || (kind === AREA.forest && rnd(seed + 13) < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.12))) ? 2 : rnd(seed + 17) < 0.55 ? 0 : 1;
         trees.push({ k: con, x, z, s: (kind === AREA.forest ? 1.25 : kind === AREA.orchard ? 0.55 : 0.8) * (0.8 + rnd(seed + 21) * 0.5), o: ao });
@@ -874,7 +885,7 @@ export class Town {
     };
     // du plus proche au plus lointain de la route : un appareil lent n'en dessine que le début
     trees.sort((a, b) => a.o - b.o);
-    M.tree.forEach((geo, i) => { const m = inst(geo, M.flora, trees.filter((e) => e.k === i), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: gy(e.x, e.z) - 0.12, h: 0.92 + rnd(e.z) * 0.25, c: i === 2 ? col.setHSL(0.26 + rnd(e.x + 3) * 0.08, 0.16, 0.56 + rnd(e.z + 1) * 0.2) : col.setHSL(0.2 + rnd(e.x + 3) * 0.12, 0.4, 0.56 + rnd(e.z + 1) * 0.22) })); if (m) { m.userData.full = m.count; m.count = Math.ceil(m.count * this.detail); } });
+    M.tree.forEach((geo, i) => { const m = inst(geo, M.flora, trees.filter((e) => e.k === i), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: gy(e.x, e.z) - 0.12, h: e.h ?? 0.92 + rnd(e.z) * 0.25, c: i === 2 ? col.setHSL(0.26 + rnd(e.x + 3) * 0.08, 0.16, 0.56 + rnd(e.z + 1) * 0.2) : col.setHSL(0.2 + rnd(e.x + 3) * 0.12, 0.4, 0.56 + rnd(e.z + 1) * 0.22) })); if (m) { m.userData.full = m.count; m.count = Math.ceil(m.count * this.detail); } });
     yield;
     inst(M.bush, M.flora, bushes.slice(0, 260), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: e.y ?? gy(e.x, e.z) - 0.05, c: col.setHSL(0.2 + rnd(e.x) * 0.12, 0.38, 0.5 + rnd(e.z) * 0.2) }));
     const paint = ['#e8e9ea', '#2d3136', '#8b9299', '#a3262b', '#2f5d8c', '#c8ccd0', '#56606a', '#d9d2c0'];
@@ -937,7 +948,7 @@ export class Town {
     labels.push({ text: (name || 'STATION-SERVICE').toUpperCase(), bg: '#c8232c', fg: '#fff', at: [x + tx * 3.88, y + 4.76, z + tz * 3.88], ux: tz, uz: -tx, w: 5, h: 0.62 });
   }
 
-  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: { k: number; x: number; z: number; s: number; o: number }[], alsace: boolean) {
+  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: Tree[], alsace: boolean) {
     const g = this.g, p = b.pts, n = p.length / 2, s = b.seed, town = this.urban[b.n.i] === 1, high = g.alt(b.n.i) > 520;
     let lo = 1e9, hi = -1e9;
     for (let i = 0; i < n; i++) { const y = g.y(p[i * 2], p[i * 2 + 1]); lo = Math.min(lo, y); hi = Math.max(hi, y); }
@@ -968,6 +979,12 @@ export class Town {
     if (k === 'i') { row = [ROW.metal, ROW.metal]; fh = b.h ? Math.min(12, b.h) : 4.5 + r(1) * 2.5; floors = 1; wall = ['#d5d9db', '#b9c4c6', '#cfc6b2', '#a9b7a4', '#c9b79a'][Math.floor(r(3) * 5)]; }
     if (k === 's') { row = b.area > 420 ? [ROW.glass, ROW.metal] : [ROW.shop, ROW.houseU]; if (b.area > 420) { floors = 1; fh = 4.6; wall = '#dfe3e5'; } else if (!b.h) floors = 2; }
     if (k === 'd') { row = [ROW.blank, ROW.blank]; fh = 2.4; floors = 1; }
+    const tower = known && !town && g.alt(b.n.i) > 600 && k !== 'c' && b.h > 14 && b.area < 400 && b.h > 1.7 * Math.sqrt(b.area); // tour isolée en montagne : observatoire, relais
+    if (tower) {
+      row = [ROW.blank, ROW.blank]; if (!b.wc) wall = '#ece9e1';
+      const high = b.rise!; b = { ...b, rise: 0, roof: 'flat' };
+      if (high > 3) for (let i = 0; i < 6; i++) prop.color(i % 2 ? '#f4f4f2' : '#c8372d').box(R.cx, lo + b.h + (high * (i + 0.5)) / 6, R.cz, 0.7 - i * 0.08, high / 12, 0.7 - i * 0.08);
+    }
     if (k === 'f') { row = [ROW.blank, ROW.stoneU]; fh = 3.8; wall = '#efe9dd'; }
     if (k === 'c') { row = [ROW.blank, ROW.blank]; fh = Math.min(11, 4 + R.w * 0.65); floors = 1; wall = high ? '#f3eee2' : alsace ? '#e3b7a6' : '#f1e6cd'; tile = known && b.rc ? tile : SLATE[0]; if (known) fh = Math.max(3.5, b.h); }
     if (k === 'r') { // simple auvent
@@ -1002,6 +1019,7 @@ export class Town {
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
 
+    if (b.cloud) { this.cloudRoof(b, lo, top, wall, tile, walls, roof); return; }
     if (k === 'c') this.steeple(b, R, y0, base, fh, wall, tile, high, walls, roof, prop, glow);
 
     // -- toit --
@@ -1012,11 +1030,13 @@ export class Town {
       return;
     }
     const tc = (sh = 1) => roof.color(tile, sh);
+    if (boxy && b.ang !== undefined && (b.roof === 'shed' || b.roof === 'hipped')) { this.sloped(b, R, top, wall, tile, walls, roof); return; }
     if (boxy && b.roof !== 'hipped' && b.roof !== 'pyramidal') {
       let { ux, uz, l, w } = R;
       const { cx, cz } = R;
       // maisons mitoyennes des villages lorrains : le faîte suit la rue
-      if (k === 'h' && !alsace && town && b.min < 14 && l / w < 2.4 && Math.abs(ux * b.n.dirX + uz * b.n.dirZ) < 0.6) { [ux, uz] = [-uz, ux]; [l, w] = [w, l]; }
+      if (b.ang !== undefined) { if (Math.abs(ux * Math.cos(b.ang) + uz * Math.sin(b.ang)) < 0.7) { [ux, uz] = [-uz, ux]; [l, w] = [w, l]; } }
+      else if (k === 'h' && !alsace && town && b.min < 14 && l / w < 2.4 && Math.abs(ux * b.n.dirX + uz * b.n.dirZ) < 0.6) { [ux, uz] = [-uz, ux]; [l, w] = [w, l]; }
       const pitch = k === 'c' ? 1.15 : k === 'i' ? 0.22 : k === 'd' ? 0.45 : alsace ? 1.0 : high ? 0.62 : 0.68;
       const rise = known && b.rise! > 0.8 ? Math.min(b.rise!, w * 1.5) : Math.min(k === 'c' ? 11 : k === 'i' ? 3 : 5.2, w * pitch), sl = rise / w, oh = k === 'd' ? 0.2 : 0.45, eave = k === 'i' ? 0.1 : 0.35;
       const P = (a: number, c: number, y: number): V3 => [cx + ux * a - uz * c, y, cz + uz * a + ux * c];
@@ -1048,6 +1068,49 @@ export class Town {
   }
 
   /** Église : hautes fenêtres en arc, contreforts, clocher avec portail, rosace, horloge et flèche (à bulbe dans la montagne). */
+  /** Toit à quatre pans ou à une seule pente, d'après le relevé. */
+  private sloped(b: Bld, R: ReturnType<typeof rect>, top: number, wall: string, tile: string, walls: Buf, roof: Buf) {
+    const oh = 0.35, rise = b.rise!, dx = Math.cos(b.ang!), dz = Math.sin(b.ang!), along = Math.abs(R.ux * dx + R.uz * dz) > 0.7;
+    const P = (ux: number, uz: number) => (a: number, c: number, y: number): V3 => [R.cx + ux * a - uz * c, y, R.cz + uz * a + ux * c];
+    const face = (B: Buf, a: V3, c: V3, d: V3, e: V3, len: number, run: number) => {
+      const n = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]).cross(new THREE.Vector3(e[0] - a[0], e[1] - a[1], e[2] - a[2])).normalize(); if (n.y < 0) n.negate();
+      B.quad(a, c, d, e, [n.x, n.y, n.z], [0, 0, len / 2.6, 0, len / 2.6, run / 2.6, 0, run / 2.6]);
+    };
+    const v = 1 - 0.5 / ROWS;
+    if (b.roof === 'hipped') {
+      const { l, w } = R, p = P(R.ux, R.uz), sl = rise / w, r = Math.max(0, l - w), low = top - oh * sl, run = Math.hypot(w + oh, rise);
+      for (const d of [-1, 1]) {
+        face(roof.color(tile, d > 0 ? 1 : 0.93), p(-l - oh, d * (w + oh), low), p(l + oh, d * (w + oh), low), p(r, 0, top + rise), p(-r, 0, top + rise), 2 * l, run);
+        face(roof.color(tile, 0.96), p(d * (l + oh), -w - oh, low), p(d * (l + oh), w + oh, low), p(d * r, 0, top + rise), p(d * r, 0, top + rise), 2 * w, run);
+      }
+      return;
+    }
+    const L = along ? R.l : R.w, W = along ? R.w : R.l, p = P(dx, dz), sl = rise / (2 * L);
+    face(roof.color(tile), p(-L - oh, -W - oh, top - oh * sl), p(-L - oh, W + oh, top - oh * sl), p(L + oh, W + oh, top + rise + oh * sl), p(L + oh, -W - oh, top + rise + oh * sl), 2 * W, Math.hypot(2 * L, rise));
+    walls.color(wall).quad(p(L, -W, top), p(L, W, top), p(L, W, top + rise), p(L, -W, top + rise), [dx, 0, dz], [0, v, 0, v, 0, v, 0, v]);
+    for (const d of [-1, 1]) walls.color(wall, 0.96).tri(p(-L, d * W, top), p(L, d * W, top), p(L, d * W, top + rise), [-dz * d, 0, dx * d], 0.03, v);
+  }
+
+  /** Toit compliqué : le relevé laser lui-même, facette par facette ; ce qui est raide est un mur. */
+  private cloudRoof(b: Bld, lo: number, top: number, wall: string, tile: string, walls: Buf, roof: Buf) {
+    const [cx, cz, u0, u1, s0, nu, nv, l0, w0] = b.cloud!, g = b.cloud!.slice(9), ux = u0 / 1e4, uz = u1 / 1e4, s = s0 / 100, l = l0 / 100, w = w0 / 100, v = 1 - 0.5 / ROWS;
+    const X = b.ox! + (cx / 100) * (this.sx / kxAt(this.g.lat)), Z = b.oz! + cz / 100;
+    const at = (i: number, j: number): V3 => { const a = Math.min(l, -l + i * s), c = Math.min(w, -w + j * s); return [X + ux * a - uz * c, Math.max(top - 0.3, lo + g[j * nu + i] / 10), Z + uz * a + ux * c]; };
+    const on = (i: number, j: number) => { if (i < 0 || j < 0 || i >= nu - 1 || j >= nv - 1) return false; const a = at(i, j), c = at(i + 1, j + 1); return inside(b.pts, (a[0] + c[0]) / 2, (a[2] + c[2]) / 2); };
+    for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
+      if (!on(i, j)) continue;
+      const q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      const n = new THREE.Vector3(q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]).cross(new THREE.Vector3(q[3][0] - q[1][0], q[3][1] - q[1][1], q[3][2] - q[1][2])).normalize(); if (n.y < 0) n.negate();
+      const uv = q.flatMap((e) => [(e[0] - X) / 2.6, (e[2] - Z) / 2.6]) as [number, number, number, number, number, number, number, number];
+      if (n.y > 0.42) roof.color(tile).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], uv);
+      else walls.color(wall, 0.95).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], [0, v, 0, v, 0, v, 0, v]);
+      for (const [di, dj, a, c] of [[-1, 0, 0, 3], [1, 0, 1, 2], [0, -1, 0, 1], [0, 1, 3, 2]]) if (!on(i + di, j + dj)) {
+        const A = q[a], C = q[c];
+        walls.color(wall).quad([A[0], top - 0.4, A[2]], [C[0], top - 0.4, C[2]], C, A, [ux * di - uz * dj, 0, uz * di + ux * dj], [0, v, 0, v, 0, v, 0, v]);
+      }
+    }
+  }
+
   private steeple(b: Bld, R: ReturnType<typeof rect>, y0: number, base: number, fh: number, wall: string, tile: string, high: boolean, walls: Buf, roof: Buf, prop: Buf, glow: Buf) {
     const p = b.pts, n = p.length / 2, small = b.area < 95, r = (q: number) => rnd(b.seed + q);
     /** baie en plein cintre posée sur un mur de normale nn, centrée en c */
@@ -1075,9 +1138,9 @@ export class Town {
     const { ux, uz, l } = R, d = ux > 0 ? -1 : 1, q = small ? 0.85 : Math.min(3.1, Math.max(1.7, R.w * 0.42));
     let e = l - q, sd = d;
     find: for (e = l - q; e > 0; e -= 1) for (const f of [d, -d]) if (inside(p, R.cx + ux * f * e, R.cz + uz * f * e)) { sd = f; break find; }
-    const x = R.cx + ux * sd * (e + 0.12), z = R.cz + uz * sd * (e + 0.12), rise = Math.min(11, R.w * 1.15);
-    const spire = small ? 1.8 : high ? 0 : q * (3 + r(5) * 1.6), want = small ? fh + rise + 1.6 : fh + Math.max(rise, 5) + 5 + r(3) * 4;
-    const h = !small && b.h > 16 ? Math.max(fh + 5, Math.min(45, b.h - (spire || q * 3))) : want, v = 1 - 0.5 / ROWS, top = y0 + h;
+    const x = b.tw?.x ?? R.cx + ux * sd * (e + 0.12), z = b.tw?.z ?? R.cz + uz * sd * (e + 0.12), rise = Math.min(11, R.w * 1.15);
+    const spire = b.tw ? Math.max(1, Math.min(q * 4.5, (b.tw.h - fh) * 0.5)) : small ? 1.8 : high ? 0 : q * (3 + r(5) * 1.6), want = small ? fh + rise + 1.6 : fh + Math.max(rise, 5) + 5 + r(3) * 4;
+    const h = b.tw ? Math.max(fh + 1.5, b.tw.h + 1 - (high && !small ? 5.2 * q * 0.62 : spire)) : !small && b.h > 16 ? Math.max(fh + 5, Math.min(45, b.h - (spire || q * 3))) : want, v = 1 - 0.5 / ROWS, top = y0 + h;
     for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nq: V3 = [ux * a - uz * c, 0, uz * a + ux * c], E = (m: number, y: number, o = 1): V3 => [x + nq[0] * q * o - nq[2] * m * q * o, y, z + nq[2] * q * o + nq[0] * m * q * o], on = (y: number): V3 => E(0, y);
       walls.color(wall, 0.97).quad(E(-1, base), E(1, base), E(1, top), E(-1, top), nq, [0, v, 0, v, 0, v, 0, v]);

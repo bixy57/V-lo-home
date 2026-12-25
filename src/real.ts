@@ -3,6 +3,8 @@
 // OpenStreetMap par Overpass pour les commerces et le reste du monde, relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
 import { positionAt, type Route } from './route';
 import { fromIgn } from './ign';
+import { scan } from './lidar';
+import { facades } from './facade';
 
 /** Suite de points en décimètres depuis l'origine (x vers l'est, y vers le nord), codés en écarts successifs. */
 type Ring = number[];
@@ -13,13 +15,22 @@ export interface RealData {
   from?: number; to?: number;
   /** bâtiments : genre, hauteur (dm), toit, couleur du toit, couleur des murs, contour ;
    *  puis, si l'IGN les donne : hauteur du toit au-dessus des murs (dm, -1 inconnue ; la hauteur est alors celle des murs), étages (0 inconnu), style (voir STYLE) */
-  b: [string | 0, number, string | 0, string | 0, string | 0, Ring, number?, number?, number?][];
+  b: [string | 0, number, string | 0, string | 0, string | 0, Ring, number?, number?, number?,
+    /** relevé laser (lidar.ts) : direction du faîte ou de la pente (degrés), clocher (x, z, hauteur en dm), toit relevé point par point */
+    number?, number[]?, number[]?][];
+  /** arbres et toits relevés au laser le long de la route */
+  scan?: boolean;
+  /** façades déjà cherchées dans les photos de rue */
+  seen?: boolean;
+  /** couleurs de murs arrivées après coup : premier point du contour (dm) et couleur */
+  tint?: [number, number, string][];
   /** voies : 2 grande route, 1 rue, 0 desserte, 3 chemin, 4 piste ou trottoir, 5 rail */
   w: [number, string | 0, Ring][];
   /** surfaces : genre (voir AREA), contour puis trous */
   a: [number, ...Ring[]][];
   l: [string, Ring][];
-  n: [string, number, number][];
+  /** objets : genre, position (dm), puis hauteur (dm) d'un arbre relevé */
+  n: [string, number, number, number?][];
   p: [PlaceKind, string, number, number][];
   t: [string, number, number][];
   /** cols : nom, altitude (m, 0 si inconnue) */
@@ -115,7 +126,7 @@ async function shipped(route: Route): Promise<RealData | undefined> {
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const CHUNK = 3000;
-const CACHE = 'vraies-rues-2';
+const CACHE = 'vraies-rues-8';
 
 interface El { type: string; id: number; tags?: Record<string, string>; lat?: number; lon?: number; geometry?: ({ lat: number; lon: number } | null)[]; members?: { type: string; role: string; geometry?: ({ lat: number; lon: number } | null)[] }[] }
 
@@ -294,6 +305,8 @@ function part(all: RealData, route: Route, from: number, to: number, full: boole
 }
 
 /** Charge les vraies rues du parcours, morceau par morceau, en commençant là où l'on roule. */
+const small = () => Math.min(screen.width, screen.height) < 600;
+
 export class RealStream {
   private stop = new AbortController();
   /** null : en cours ; vrai : tout est là ; faux : rien n'a pu être chargé */
@@ -316,6 +329,25 @@ export class RealStream {
   cancel() { this.stop.abort(); this.onChunk = undefined; }
 
   private push(c: RealData) { this.chunks.push(c); this.onChunk?.(c); }
+
+  private path(from: number, to: number) {
+    const o = this.route.points[0], k = kxAt(o.lat), path: [number, number][] = [];
+    for (let d = from; ; d = Math.min(to, d + 15)) { const s = positionAt(this.route, d); path.push([(s.lon - o.lon) * k, (s.lat - o.lat) * KZ]); if (d >= to) return path; }
+  }
+
+  private painting: Promise<void> = Promise.resolve();
+  /** Couleur des façades d'après les photos de rue : un plus, qui arrive une fois le décor en place. */
+  private walls(c: RealData, from: number, to: number, store: Cache | undefined, key: string) {
+    this.painting = this.painting.then(async () => {
+      if (this.stop.signal.aborted) return;
+      const limit = AbortSignal.timeout(90000), found = await facades(c, this.path(from, to), AbortSignal.any([this.stop.signal, limit]), small() ? 8 : 30);
+      if (!found || this.stop.signal.aborted) return;
+      for (const [i, hue] of found) c.b[i][4] = hue;
+      if (!limit.aborted) { c.seen = true; await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
+      if (found.size) this.push({ lat: c.lat, lon: c.lon, from, to, b: [], w: [], a: [], l: [], n: [], p: [], t: [], tint: [...found].map(([i, hue]) => [c.b[i][5][0], c.b[i][5][1], hue]) });
+    }).catch(() => {});
+    return this.painting;
+  }
 
   private queue: Promise<void> = Promise.resolve();
   /** Commerces, passages piétons, arbres isolés : un plus, demandé après coup et sans insister. */
@@ -351,9 +383,14 @@ export class RealStream {
       const from = i * CHUNK, to = Math.min(this.route.lengthM, from + CHUNK), q = query(this.route, from, to);
       const key = `./vraies-rues/${await hash(q)}`;
       try {
-        let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined), fresh = !c;
+        let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined), fresh = !c, whole = false;
         const ign = !c && await fromIgn(this.route, from, to, this.stop.signal).catch(() => undefined);
-        if (ign) { c = ign; fresh = false; await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
+        // relevé laser : quatorze secondes au plus, sinon le décor s'en passe cette fois
+        if (ign) {
+          const path = this.path(from, to);
+          whole = await scan(ign, path, AbortSignal.any([this.stop.signal, AbortSignal.timeout(14000)]), small()).catch(() => false);
+        }
+        if (ign) { c = ign; fresh = false; if (whole) await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
         const p = this.route.points[0];
         if (fresh && all) c = part(all, this.route, from, to, true);
         else if (fresh) {
@@ -365,6 +402,7 @@ export class RealStream {
         if (this.stop.signal.aborted) return;
         todo.delete(i);
         this.push(c);
+        if (!fresh && !c.seen && covered(p.lat, p.lon)) void this.walls(c, from, to, whole || !ign ? store : undefined, key);
         // après les maisons : les commerces s'y accrochent
         if (!fresh && all) this.push(part(all, this.route, from, to, false));
         else if (!fresh && covered(p.lat, p.lon)) void this.extras(from, to, store);
