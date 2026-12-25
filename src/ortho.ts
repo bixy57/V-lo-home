@@ -128,7 +128,7 @@ export class Ortho {
       s.fragmentShader = `uniform float oOn; ${L.map((_, i) => `uniform sampler2D oMap${i}; uniform vec4 oAt${i}; uniform vec2 oSc${i};`).join(' ')} varying vec3 vOrt; varying float vOrtUp;
         vec4 oPick(sampler2D t, vec4 at, vec2 sc) {
           vec2 q = (vOrt.xz - at.xy) * sc; vec4 c = texture2D(t, q + at.zw);
-          return c * (1.0 - smoothstep(0.36, 0.42, max(abs(q.x), abs(q.y))));
+          return c * (1.0 - smoothstep(0.39, 0.43, max(abs(q.x), abs(q.y))));
         }
         ${s.fragmentShader}`.replace('#include <color_fragment>', `${THREE.ShaderChunk.color_fragment}
         #undef USE_COLOR
@@ -137,14 +137,15 @@ export class Ortho {
           ${L.map((_, i) => `oC += oPick(oMap${i}, oAt${i}, oSc${i}) * (1.0 - oC.a);`).join('\n          ')}
           if (oC.a > 0.01) {
             vec3 photo = oC.rgb / oC.a;
-            photo = max(mix(vec3(dot(photo, vec3(0.3, 0.59, 0.11))), photo, 1.25), 0.0) * ${roof ? '0.95' : '0.88'} + 0.006; // lumière déjà dans la photo
+            photo = max(mix(vec3(dot(photo, vec3(0.3, 0.59, 0.11))), photo, 1.25), 0.0) * ${roof ? '0.9' : '0.74'} + 0.006; // lumière déjà dans la photo
             photo /= 1.0 + 0.5 * photo;
             #ifdef USE_MAP
-              float grain = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+              // relief du dessin (brins, tuiles) sans changer la clarté moyenne de la photo
+              float grain = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.6, 0.1)) / max(0.02, dot(textureLod(map, vMapUv, 7.0).rgb, vec3(0.3, 0.6, 0.1)));
               ${roof
-      ? 'photo *= clamp(grain / 0.62, 0.72, 1.25);'
+      ? 'photo *= clamp(grain, 0.7, 1.25);'
       : `float far = smoothstep(12.0, 90.0, distance(cameraPosition, vOrt));
-              photo *= mix(clamp(grain / 0.17, 0.55, 1.6), 1.0, far);
+              photo *= mix(clamp(grain, 0.5, 1.6), 1.0, far);
               // tout près, l'herbe dessinée reprend la main là où la photo est grise (bord de route)
               float dull = 1.0 - smoothstep(0.05, 0.3, (photo.g - photo.b) / (photo.g + 0.02));
               photo = mix(photo, diffuseColor.rgb, mix(0.3, 0.6, dull) * (1.0 - far));`}

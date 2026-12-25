@@ -1420,7 +1420,8 @@ export class World3D {
     // rues : en roulant, on ne prend que quelques millisecondes par image pour en construire de nouvelles
     this.town?.step(p.x, p.z, [380, 560, 760][this.tier], dt, vis < 0.5 ? 14 : 3.5);
     this.marks?.step(p.x, p.z, dt, TIERS[this.tier].far);
-    this.ortho?.step(this.tour?.x ?? p.x, this.tour?.z ?? p.z); // pendant un survol, les photos fines sont celles du monument
+    // pendant un survol, les photos fines sont entre la caméra et le monument
+    if (this.tour) this.ortho?.step((this.tour.x + this.camera.position.x) / 2, (this.tour.z + this.camera.position.z) / 2); else this.ortho?.step(p.x, p.z);
     this.moveBase(p);
 
     this.updateBeam();
