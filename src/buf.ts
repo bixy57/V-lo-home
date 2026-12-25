@@ -5,7 +5,11 @@ const tmpC = new THREE.Color();
 export type V3 = [number, number, number];
 export class Buf {
   pos: number[] = []; nor: number[] = []; uv: number[] = []; col: number[] = []; idx: number[] = [];
+  /** par sommet : milieu du bâtiment (x, z) et rayon où prendre la vraie teinte de son toit */
+  mid?: number[];
   private c: V3 = [1, 1, 1];
+  /** Donne le même milieu à tous les sommets ajoutés depuis le dernier appel. */
+  anchor(x: number, z: number, r: number) { const m = (this.mid ??= []); while (m.length < this.pos.length) m.push(x, z, r); }
   color(c: string | number, k = 1) { tmpC.set(c); this.c = [tmpC.r * k, tmpC.g * k, tmpC.b * k]; return this; }
   private v(p: V3, n: V3, u: number, v: number) { this.pos.push(...p); this.nor.push(...n); this.uv.push(u, v); this.col.push(...this.c); return this.pos.length / 3 - 1; }
   /** Quadrilatère a-b-c-d tourné vers la normale donnée. */
@@ -63,6 +67,7 @@ export class Buf {
     g.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(this.nor, (v) => Math.round(v * 127)), 3, true));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.uv), 2));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3));
+    if (this.mid) { this.anchor(0, 0, 0); g.setAttribute('mid', new THREE.BufferAttribute(new Float32Array(this.mid), 3)); }
     g.setIndex(this.pos.length / 3 > 65535 ? new THREE.BufferAttribute(new Uint32Array(this.idx), 1) : new THREE.BufferAttribute(new Uint16Array(this.idx), 1));
     const m = new THREE.Mesh(g, mat);
     m.renderOrder = order; m.receiveShadow = true;

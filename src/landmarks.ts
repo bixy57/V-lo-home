@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
 import { enrich } from './look';
 import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
-import { allemands, CHURCHES, church, gare, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
+import { allemands, CHURCHES, church, gare, gymnase, halle, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
 import { weatherize } from './sky';
 import { KZ, kxAt, type RealData } from './real';
 
@@ -23,6 +23,7 @@ export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** r
   { id: 'maximin', lat: 49.115844, lon: 6.183741, clear: 1, box: [0.907, -0.42, -22, 22, -14, 14] },
   { id: 'eucaire', lat: 49.118016, lon: 6.184088, clear: 1, box: [0.979, -0.204, -26, 26, -14, 14] },
   { id: 'stade', lat: 49.109774, lon: 6.159522, clear: 1, box: [0.829, 0.559, -125, 92, -70, 90] }, { id: 'saintlouis', lat: 49.1166, lon: 6.1793, clear: 1, box: [1, 0, -62, -30, -21, 44] }, { id: 'saintlouis-nord', lat: 49.1166, lon: 6.1793, clear: 1, box: [0.985, -0.17, -48, -18, -72, -28] },
+  { id: 'gymnase-cuvry', lat: 49.038014, lon: 6.161798, clear: 60, any: 2000 }, { id: 'halle-cuvry', lat: 49.039118, lon: 6.16189, clear: 9, any: 350 },
   { id: 'nec', lat: 49.0615, lon: 6.1629, clear: 25, any: 2000 }, { id: 'mairie-marly', lat: 49.05995, lon: 6.1548, clear: 0 }, { id: 'mairie-cuvry', lat: 49.04152, lon: 6.15959, clear: 9, any: 300 },
   // mêmes modèles que dans la démo, posés sur tout parcours voisin
   { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 }];
@@ -661,6 +662,8 @@ export class Landmarks {
     else if (i.id === 'stade') stade((s = new Site(i.x, i.z, at(0, 0), 0.829, 0.559)));
     else if (i.id === 'saintlouis') { const y0 = at(-30, 0); saintLouis((s = new Site(i.x, i.z, y0)), (u, v) => at(u, v) - y0); }
     else if (i.id === 'nec') nec((s = new Site(i.x, i.z, at(-34, 6))));
+    else if (i.id === 'gymnase-cuvry') gymnase((s = new Site(i.x, i.z, at(30, -14), 0.504, 0.864)));
+    else if (i.id === 'halle-cuvry') halle((s = new Site(i.x, i.z, at(0, 0), 0.504, 0.864)));
     else if (i.id === 'mairie-marly') mairie((s = new Site(i.x, i.z, at(-14, 6))), [-25, -7], [-2, 11], [-0.616, 0.788], 5.4);
     else if (i.id === 'mairie-cuvry') mairieCuvry((s = new Site(i.x, i.z, at(0, -14), 0.92, -0.392)));
     else if (i.id === 'muse') muse((s = new Site(i.x, i.z, at(-40, 0), 0.9945, -0.105)));

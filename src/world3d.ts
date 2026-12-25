@@ -13,6 +13,8 @@ import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
 import { KNOWN, Landmarks } from './landmarks';
 import { Ortho } from './ortho';
+import type { Spans, Way3 } from './spans';
+import { Buf, type V3 } from './buf';
 import type { HouseLook } from './house';
 import { enrich, photo, Post, sky as look } from './look';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
@@ -223,6 +225,13 @@ const TIERS = [
   { shadow: 4096, grass: 1, far: 1 }, // ordinateur et télé : ombres jusqu'au bout de la rue, image étalonnée (look.ts)
 ];
 
+/** Distance d'un point à une ligne brisée, et hauteur de la ligne à cet endroit. */
+function away(L: V3[], x: number, z: number) {
+  let d = Infinity, y = 0;
+  for (let i = 0; i + 1 < L.length; i++) { const a = L[i], b = L[i + 1], dx = b[0] - a[0], dz = b[2] - a[2], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz || 1))), e = Math.hypot(a[0] + dx * t - x, a[2] + dz * t - z); if (e < d) { d = e; y = a[1] + (b[1] - a[1]) * t; } }
+  return { d, y };
+}
+
 export class World3D {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -293,6 +302,8 @@ export class World3D {
   private home?: { lat: number; lon: number; look?: HouseLook };
   private origin = { lat: 0, lon: 0, y0: 0 };
   private posts?: THREE.InstancedMesh;
+  /** points où la route passe sur un pont, au-dessus d'une tranchée du terrain (1), et ses abords (2) */
+  private deck = new Uint8Array(0);
   /** sol tel qu'il est dessiné : écarts latéraux des profils, hauteurs par rapport à la route, surface à recolorer */
   private relief!: { off: number[]; eo: Float32Array; h: Float32Array; pos: THREE.BufferAttribute; col: THREE.BufferAttribute };
   /** point de route le plus proche, sur une grille */
@@ -372,6 +383,7 @@ export class World3D {
     for (let d = 0; d <= route.lengthM; d += STEP) raw.push({ ...interp(d), d });
     raw.push({ ...interp(route.lengthM), d: route.lengthM });
     const y0 = raw[0].y;
+    this.origin = { lat: lat0, lon: lon0, y0 };
     // boucle : lissage « circulaire » pour que la fin raccorde exactement le départ (pas de marche ni de trou)
     const n = raw.length - 1;
     const wi = (i: number) => (loop ? ((i % n) + n) % n : Math.max(0, Math.min(raw.length - 1, i)));
@@ -396,7 +408,7 @@ export class World3D {
     const offsets = [-420, -260, -150, -90, -50, -28, -16, -9, -5.5, -ROAD_W / 2 - 0.9, -ROAD_W / 2 - 0.1, ROAD_W / 2 + 0.1, ROAD_W / 2 + 0.9, 5.5, 9, 16, 28, 50, 90, 150, 260, 420];
     if (dem) { offsets.unshift(-1150, -720); offsets.push(720, 1150); } // vrai relief : la vallée se voit de plus loin
     const cols = offsets.length;
-    const heights = this.shapeGround(offsets, dem && ((x: number, z: number) => dem.at(lat0 - z / kz, lon0 + x / kx)));
+    const heights = this.shapeGround(offsets, dem && ((x: number, z: number) => dem.at(lat0 - z / kz, lon0 + x / kx)), dem?.spans);
     const groundH = (d: number, o: number) => this.hAt(d, o);
     // raccords : là où deux tronçons ne se rejoignent pas tout à fait, chacun déborde un peu sous le terrain de l'autre au lieu de laisser un trou
     const tail = new Float32Array(S.length * cols).fill(NaN), tailH = new Float32Array(S.length * cols), half = offsets.findIndex((o) => o > 0);
@@ -476,7 +488,14 @@ export class World3D {
     }
 
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
-    for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
+    // demi-tours : la route s'arrête net au point où l'on fait demi-tour, le sol aussi
+    const turns: Sample[] = [];
+    for (let i = 5; i < S.length - 5; i++) {
+      const a = S[i - 4], b = S[i + 4]; if (a.dirX * b.dirX + a.dirZ * b.dirZ > -0.8 || Math.hypot(a.x - b.x, a.z - b.z) > 14) continue;
+      let far = i; for (let q = i - 4; q <= i + 4; q++) if ((S[q].x - a.x) * a.dirX + (S[q].z - a.z) * a.dirZ > (S[far].x - a.x) * a.dirX + (S[far].z - a.z) * a.dirZ) far = q;
+      turns.push({ ...S[far], dirX: a.dirX, dirZ: a.dirZ }); i += 12;
+    }
+    for (const e of [...(loop ? [] : [S[0], S[S.length - 1]]), ...turns]) {
       // éventail tourné vers l'extérieur du parcours : il suit le terrain et s'enfonce là où passe une autre partie de la route
       const out = e === S[0] ? -1 : 1, A = 44, R = [0, 4, 8, 14, 24, 36, 50, 66, 84, 105, 130, 160, 195, 240, 300, 360, 420], away: boolean[] = [], P: number[] = [], C: number[] = [], U: number[] = [], I: number[] = [];
       for (const [j, r] of R.entries()) for (let a = 0; a <= A; a++) {
@@ -513,6 +532,7 @@ export class World3D {
     const road = new THREE.Mesh(rg, roadMat);
     road.receiveShadow = true;
     this.worldGroup.add(road);
+    this.bridges(dem?.spans);
 
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
     const placeAt = (s: Sample, o: number, yOff = 0) => new THREE.Vector3(s.x - s.dirZ * o, s.y + groundH(s.d, o) + yOff, s.z + s.dirX * o);
@@ -535,7 +555,7 @@ export class World3D {
       const s = S[Math.min(S.length - 1, Math.round(d / STEP))];
       q.setFromAxisAngle(up, Math.atan2(s.dirX, s.dirZ));
       for (const side of [-1, 1]) {
-        const at = placeAt(s, side * (ROAD_W / 2 + 0.6));
+        const at = placeAt(s, side * (ROAD_W / 2 + 0.6)); if (this.onDeck(d)) continue;
         if (!clear(at, ROAD_W / 2 + 0.3)) continue;
         m4.compose(at, q, new THREE.Vector3(1, 1, 1)); post.setMatrixAt(np++, m4);
       }
@@ -554,7 +574,7 @@ export class World3D {
       const plate = new THREE.PlaneGeometry(0.6, 0.85).translate(0, 0.425, 0);
       for (let km = 1; km <= kms; km++) {
         const s = S[Math.min(S.length - 1, Math.round((km * 1000) / STEP))];
-        const at = placeAt(s, ROAD_W / 2 + 0.95);
+        const at = placeAt(s, ROAD_W / 2 + 0.95); if (this.onDeck(s.d)) at.y = s.y + 0.2;
         if (!clear(at, ROAD_W / 2 + 0.4)) continue;
         const tex = canvasTex(128, 182, (ctx) => {
           ctx.beginPath(); ctx.moveTo(0, 182); ctx.lineTo(0, 64); ctx.arc(64, 64, 64, Math.PI, 0); ctx.lineTo(128, 182); ctx.closePath(); ctx.clip();
@@ -749,7 +769,6 @@ export class World3D {
     this.nearKey = NaN;
     this.buildCrowd();
     this.setMarkers(this.markers);
-    this.origin = { lat: lat0, lon: lon0, y0 };
     for (const c of real?.chunks ?? []) this.addReal(c);
     if (this.soft) this.simplify();
     weatherizeAll(this.worldGroup, road.material as THREE.Material);
@@ -860,6 +879,45 @@ export class World3D {
     return p.y + this.hAt(n.d, n.o);
   }
 
+  /** Ponts de la route du parcours : tablier, garde-corps, culées et pile centrale. */
+  private bridges(spans?: Spans) {
+    const S = this.samples, B = new Buf(), W = ROAD_W / 2 + 0.95, k0 = kxAt(this.origin.lat);
+    // ponts au-dessus du parcours : dalle, rives, garde-corps et appuis de part et d'autre de la route
+    for (const v of spans?.overs ?? []) {
+      const s0 = S[Math.min(S.length - 1, Math.round(v.d / STEP))], base = s0.y + v.up - v.p[0][2], L = v.p.map(([la, lo, z]): V3 => [(lo - this.origin.lon) * k0, base + z, -(la - this.origin.lat) * KZ]);
+      for (let i = 0; i + 1 < L.length; i++) {
+        const [a, b] = [L[i], L[i + 1]], len = Math.hypot(b[0] - a[0], b[2] - a[2]); if (len < 0.3) continue;
+        const ux = (b[0] - a[0]) / len, uz = (b[2] - a[2]) / len, P = (q: V3, o: number, up: number): V3 => [q[0] - uz * o, q[1] + up, q[2] + ux * o], h = v.half + 0.5;
+        B.color('#a9a59b', 0.7).quad(P(a, -h, -1), P(a, h, -1), P(b, h, -1), P(b, -h, -1), [0, -1, 0]); B.color(v.rail ? '#8d857b' : '#62666b').quad(P(a, -h, 0), P(a, h, 0), P(b, h, 0), P(b, -h, 0), [0, 1, 0]);
+        for (const sg of [-1, 1]) { const N: V3 = [-uz * sg, 0, ux * sg]; B.color('#c9c5bb').quad(P(a, h * sg, -1), P(b, h * sg, -1), P(b, h * sg, 0.25), P(a, h * sg, 0.25), N); B.quad(P(a, h * sg - 0.2 * sg, 0), P(b, h * sg - 0.2 * sg, 0), P(b, h * sg - 0.2 * sg, 0.25), P(a, h * sg - 0.2 * sg, 0.25), [-N[0], 0, -N[2]]); const m = P([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], (h - 0.1) * sg, 0.25); B.color('#7f8b90'); for (const y of [0.4, 0.85]) B.box(m[0], m[1] + y, m[2], len / 2, 0.06, 0.03, ux, uz); for (let t = 0; t < len; t += 2) { const f = t / len, q = P([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], (h - 0.1) * sg, 0.2); B.box(q[0], q[1], q[2], 0.03, 0.9, 0.03, ux, uz); } }
+      }
+      for (const [q, r] of [[L[0], L[1]], [L[L.length - 1], L[L.length - 2]]]) { const l = Math.hypot(r[0] - q[0], r[2] - q[2]) || 1, n = this.nearest(q[0], q[2]); if (n && Math.abs(n.o) < ROAD_W / 2 + 1.2) continue; B.color('#b4b0a6').box(q[0], q[1] - v.up - 6, q[2], 0.5, v.up + 5.2, v.half + 0.5, (r[0] - q[0]) / l, (r[2] - q[2]) / l); }
+    }
+    for (let i = 1; i < S.length - 1; i++) {
+      if (this.deck[i] !== 1) continue;
+      let j = i; while (j < S.length - 1 && this.deck[j] === 1) j++;
+      const a = Math.max(0, i - 1), P = (k: number, o: number, up: number): V3 => { const s = S[k]; return [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o]; };
+      for (let k = a; k < j; k++) {
+        const s = S[k], n = S[k + 1], len = Math.hypot(n.x - s.x, n.z - s.z) || 1, ux = (n.x - s.x) / len, uz = (n.z - s.z) / len;
+        B.color('#b9b5ab', 0.72).quad(P(k, -W, -0.85), P(k, W, -0.85), P(k + 1, W, -0.85), P(k + 1, -W, -0.85), [0, -1, 0]);
+        for (const sg of [-1, 1]) {
+          const N: V3 = [-uz * sg, 0, ux * sg], at = (t: number, o: number, up: number): V3 => { const p = P(k, o * sg, up), q = P(k + 1, o * sg, up); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; };
+          B.color('#c9c5bb').quad(at(0, W, -0.85), at(1, W, -0.85), at(1, W, 0.2), at(0, W, 0.2), N);
+          B.color('#bdb9af').quad(at(0, ROAD_W / 2 - 0.02, 0.17), at(1, ROAD_W / 2 - 0.02, 0.17), at(1, W, 0.2), at(0, W, 0.2), [0, 1, 0]); B.quad(at(0, ROAD_W / 2 - 0.02, 0), at(1, ROAD_W / 2 - 0.02, 0), at(1, ROAD_W / 2 - 0.02, 0.17), at(0, ROAD_W / 2 - 0.02, 0.17), [-N[0], 0, -N[2]]);
+          const c = at(0.5, W - 0.12, 0); B.color('#7f8b90'); for (const h of [0.45, 0.72, 0.99, 1.24]) B.box(c[0], c[1] + h, c[2], len / 2, h > 1.2 ? 0.07 : 0.035, h > 1.2 ? 0.04 : 0.02, ux, uz);
+          for (let t = 0; t < len; t += 1.6) { const p = at(t / len, W - 0.12, 0.15); B.box(p[0], p[1], p[2], 0.035, 1.1, 0.035, ux, uz); }
+        }
+      }
+      // culées aux deux bouts, pile au milieu si le pont est long
+      for (const [k, d] of [[a, 1], [j, -1]]) { const s = S[k]; B.color('#aaa69c').quad(P(k, -W, -0.85), P(k, W, -0.85), P(k, W, -9), P(k, -W, -9), [s.dirX * d, 0, s.dirZ * d]); }
+      if ((j - a) * STEP > 26) { const s = S[Math.round((a + j) / 2)]; B.color('#b4b0a6').box(s.x, s.y - 10, s.z, 0.35, 9.2, W - 0.6, s.dirX, s.dirZ); }
+      i = j;
+    }
+    const m = B.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); if (m) { m.castShadow = true; this.worldGroup.add(m); }
+  }
+  /** Sur un pont : rien ne pousse ni ne se pose au bord de la route. */
+  private onDeck(d: number) { return this.deck[Math.round(this.wrap(d) / STEP)] === 1; }
+
   /** Recentre le fond de relief. Il reste toujours sous la route et sous le terrain détaillé. */
   private moveBase(p: { x: number; y: number; z: number }) {
     const b = this.base;
@@ -892,10 +950,10 @@ export class World3D {
   }
 
   /** Hauteurs du terrain : relief réel si on l'a, collines inventées sinon. */
-  private shapeGround(off: number[], alt?: (x: number, z: number) => number) {
+  private shapeGround(off: number[], alt?: (x: number, z: number) => number, spans?: Spans) {
     const S = this.samples, n = off.length, h = new Float32Array(S.length * n), eo = new Float32Array(S.length * n);
     S.forEach((_, i) => eo.set(off, i * n));
-    this.relief = { off, eo, h } as World3D['relief'];
+    this.relief = { off, eo, h } as World3D['relief']; this.deck = new Uint8Array(S.length);
     if (!alt) { S.forEach((s, i) => off.forEach((o, j) => { h[i * n + j] = terrainH(s.d, o); })); return h; }
     // la trace et le relief n'ont pas la même altitude : on ne garde que les différences avec la route
     const raw = S.map((s) => alt(s.x, s.z));
@@ -907,14 +965,28 @@ export class World3D {
     };
     const over = bump((i) => raw[i]), climb = bump((i) => S[i].y);
     raw.forEach((v, i) => { const e = over[i] - climb[i]; if (e > 2.5) raw[i] = v - e; });
+    // la route est sur un pont : le terrain garde dessous la tranchée des voies qu'elle enjambe
+    const k0 = kxAt(this.origin.lat), flat = (w: Way3) => w.p.map(([la, lo, z]): V3 => [(lo - this.origin.lon) * k0, z, -(la - this.origin.lat) * KZ]);
+    const cuts = (spans?.decks ?? []).flatMap(({ line, under }) => {
+      const L = flat(line), m = L[L.length >> 1], c = this.nearest(m[0], m[2]); if (!c || Math.abs(c.o) > 25) return [];
+      S.forEach((s, i) => { if (Math.abs(s.x - m[0]) < 400 && Math.abs(s.z - m[2]) < 400 && away(L, s.x, s.z).d < 7) this.deck[i] = 1; });
+      return under.map((w) => ({ L: flat(w).map(([x, z, y]): V3 => [x, S[c.i].y + z - m[1], y]), half: w.half, x: m[0], z: m[2] }));
+    });
+    if (cuts.length) { const dig = bump((i) => -raw[i]); raw.forEach((v, i) => { for (let q = -5; q <= 5; q++) if (this.deck[i + q] === 1) { raw[i] = v + dig[i]; break; } }); }
+    /** fond de tranchée au point donné, par rapport au terrain v (hauteurs absolues) */
+    const carve = (x: number, z: number, v: number) => {
+      for (const c of cuts) { if (Math.hypot(c.x - x, c.z - z) > 320) continue; const a = away(c.L, x, z), t = Math.max(0, Math.min(1, (c.half + 11 - a.d) / 9)); if (t > 0) v = Math.min(v, v + (a.y - v) * t * t * (3 - 2 * t)); }
+      return v;
+    };
     const road = raw.map((_, i) => { let t = 0, k = 0; for (let q = -5; q <= 5; q++) { const v = raw[i + q]; if (v === v && v !== undefined) { t += v; k++; } } return k ? t / k : NaN; });
     const shape = (i: number, o: number, x: number, z: number) => {
       const ao = Math.abs(o);
-      if (ao < ROAD_W / 2 + 0.95) return -0.06;
+      if (ao < ROAD_W / 2 + 0.95) return this.deck[i] ? Math.min(-0.95, carve(x, z, S[i].y) - S[i].y) : -0.06;
       const e = alt(x, z) - road[i];
       if (e !== e) return terrainH(S[i].d, o);
       const b = Math.min(1, (ao - 4) / 40), lim = (ao - 3) * 0.75; // talus : jamais plus raides que nature au bord de la route
-      return -0.12 + Math.max(-lim, Math.min(lim, e * b * b * (3 - 2 * b))) + Math.sin(S[i].d * 0.21 + o) * 0.05;
+      const v = -0.12 + Math.max(-lim, Math.min(lim, e * b * b * (3 - 2 * b))) + Math.sin(S[i].d * 0.21 + o) * 0.05;
+      return cuts.length ? carve(x, z, S[i].y + v) - S[i].y : v;
     };
     // chaque tronçon s'arrête à mi-chemin du tronçon voisin (lacet, virage, retour) : le terrain ne recouvre jamais une autre route
     const mine = (i: number, o: number) => { const s = S[i], q = this.nearest(s.x - s.dirZ * o, s.z + s.dirX * o); return !q || Math.abs(q.o) > Math.abs(o) - 1.5; };
@@ -993,7 +1065,7 @@ export class World3D {
     const S = this.samples, { lat, lon, y0 } = this.origin;
     const t = new Town({
       n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.at(d), sample: (i) => S[i],
-      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, bare: (x, z) => !!this.ortho?.bare(x, z),
+      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), deck: (i) => this.deck[i] === 1, floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, bare: (x, z) => !!this.ortho?.bare(x, z),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
     t.setDetail([0.35, 0.65, 1][this.lod]);
@@ -1068,7 +1140,7 @@ export class World3D {
         const o = side * (oMin + n(k, salt + 2) ** 1.6 * (oMax - oMin));
         const p = this.at(d);
         v.set(p.x - p.dirZ * o, p.y + this.hAt(d, o) - 0.02, p.z + p.dirX * o);
-        if ((this.town && !this.grows(v.x, v.z, d, o)) || (mesh !== stones && n(k, salt + 7) > 0.06 && this.ortho?.bare(v.x, v.z))) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return n(k, salt + 6); }
+        if (this.onDeck(d) || (this.town && !this.grows(v.x, v.z, d, o)) || (mesh !== stones && n(k, salt + 7) > 0.06 && this.ortho?.bare(v.x, v.z))) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return n(k, salt + 6); }
         q.setFromAxisAngle(up, n(k, salt + 3) * 6.28);
         const s = size * (0.6 + n(k, salt + 4) * 0.9);
         sc.set(s, s * (0.8 + n(k, salt + 5) * 0.5), s);

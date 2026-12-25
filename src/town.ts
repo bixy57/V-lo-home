@@ -28,6 +28,8 @@ export interface TownGround {
   y: (x: number, z: number, n?: Near) => number;
   /** pose la photo aérienne sur les toits */
   drape?: (m: THREE.Material) => void;
+  /** la route passe ici sur un pont */
+  deck?: (i: number) => boolean;
   /** point de la route */
   at: (d: number) => { x: number; y: number; z: number; dirX: number; dirZ: number };
   sample: (i: number) => { x: number; y: number; z: number; d: number; dirX: number; dirZ: number };
@@ -124,7 +126,7 @@ function facades(size: number, night: boolean) {
     { // maisons récentes : menuiseries sobres, sans volets, porte de garage foncée
       const y = (ROW.newG + 1) * H, cx = (b + 0.5) * W, gray = ['#f2f2ef', '#5b6268'][b >> 2], sill = (row: number, w: number, base: number) => { if (!night) box('#4a4f54', cx - (w * M) / 2 - 12, (row + 1) * H - base * V + 2, w * M + 24, 7); };
       if (b % 4 === 1) door(ROW.newG, b, ['#eef0f0', '#454c52'][b >> 2], 1, 2.2);
-      else if (b % 4 === 3) { if (!night) { box('#3f464c', cx - 1.25 * M, y - 2.2 * V, 2.5 * M, 2.2 * V); for (let k = 1; k < 4; k++) box('rgba(0,0,0,.35)', cx - 1.25 * M, y - 2.2 * V + k * 0.55 * V, 2.5 * M, 3); } }
+      else if (b % 4 === 3) { if (!night) { box(['#d9dbda', '#6a7177'][b >> 2], cx - 1.25 * M, y - 2.2 * V, 2.5 * M, 2.2 * V); for (let k = 1; k < 4; k++) box('rgba(0,0,0,.25)', cx - 1.25 * M, y - 2.2 * V + k * 0.55 * V, 2.5 * M, 3); } }
       else { win(ROW.newG, b, b % 4 ? 1.9 : 1.4, 0.85, 1.3, { frame: '#fbfbf9' }); sill(ROW.newG, 1.6, 0.85); }
       win(ROW.newU, b, [1.4, 0.7, 1.4, 1.0][b % 4], b % 4 === 1 ? 0.4 : 0.95, b % 4 === 1 ? 1.8 : 1.2, { frame: gray, lit: 0.45 }); sill(ROW.newU, 1.3, 0.95);
     }
@@ -171,11 +173,11 @@ const paveTex = () => smallTex((x) => {
 
 // ---------- Contenu d'un carré ----------
 
-export interface Bld { /** faîte ou pente relevés (radians), clocher, toit point par point et son origine */ ang?: number; tw?: { x: number; z: number; h: number }; cloud?: number[]; ox?: number; oz?: number; k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
+export interface Bld { /** garage sur la rue : pied de la porte et sens de la sortie */ gar?: { x: number; z: number; nx: number; nz: number; w: number }; /** faîte ou pente relevés (radians), clocher, toit point par point et son origine */ ang?: number; tw?: { x: number; z: number; h: number }; cloud?: number[]; ox?: number; oz?: number; k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
 interface Piece { k: number; ax: number; az: number; bx: number; bz: number; nax: number; naz: number; nbx: number; nbz: number; w: number; s: number }
 interface Area { y?: number; /** part de sapins, si on la connaît */ con?: number; k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
 interface Line { k: string; pts: number[] }
-interface Spot { k: string; x: number; z: number; n: Near; name?: string; h?: number }
+interface Spot { ring?: number[]; k: string; x: number; z: number; n: Near; name?: string; h?: number }
 interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' }
 interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; job?: Generator<void>; dirty?: boolean }
 
@@ -214,6 +216,8 @@ const SHOPS = new Set<PlaceKind>(['pharmacie', 'banque', 'boulangerie', 'cafe', 
 
 const WALLS = ['#f0e6d2', '#e8d8b8', '#f4efe4', '#ddc9a5', '#ead0b0', '#e6e0d4', '#d9c3a2', '#efdcc4', '#d8d6cf'];
 const WALLS_ALSACE = ['#f6efe0', '#f0d9a8', '#e9b99a', '#cfdcc9', '#e8c879', '#f4e4cf', '#c9d8e2', '#dfa48c'];
+/** Maisons récentes : enduits blancs, crème ou gris clair. */
+const WALLS_NEW = ['#f6f1e6', '#f0e0c0', '#ecebe8', '#f8f5ee', '#e8d3b0', '#d9d4cb', '#f3e6cb', '#ead9c4'];
 const TILES = ['#a5674f', '#935641', '#ad7659', '#844b3c', '#9a6852', '#7b4d40'];
 const SLATE = ['#5a5f66', '#6b5a50', '#4d5157', '#7a4d3e', '#5f646b'];
 
@@ -289,6 +293,10 @@ export class Town {
   private covered: Uint8Array;
   /** débouchés de rues (trottoir coupé), par côté et tous les 2 m */
   private gaps: [Uint8Array, Uint8Array];
+  /** maisons récentes (+) ou anciennes (-) au bord de la route, par point */
+  private fresh: Int8Array;
+  /** importance de la voie suivie : 0 inconnue, 1 rue ou desserte, 2 grande route */
+  private rank: Uint8Array;
   private towns: { name: string; x: number; z: number }[] = [];
   /** noms de rues : celui de la rue suivie en chaque point, plaques à poser aux carrefours et au début de chaque rue */
   private own: (string | undefined)[];
@@ -318,7 +326,7 @@ export class Town {
     for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
     this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)]; this.tall = [new Uint8Array(g.n), new Uint8Array(g.n)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
-    this.scanned = new Uint8Array(g.n);
+    this.scanned = new Uint8Array(g.n); this.fresh = new Int8Array(g.n); this.rank = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;
     this.own = new Array<string | undefined>(g.n);
     this.gaps = [new Uint8Array(m), new Uint8Array(m)];
@@ -384,6 +392,16 @@ export class Town {
       const c = this.cell(key(cx, cz)); c.b.push(b); touched.add(c);
       let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); z0 = Math.min(z0, pts[i + 1]); z1 = Math.max(z1, pts[i + 1]); }
       this.overlap(x0, x1, z0, z1, (q) => { q.over.push(b); q.occ = undefined; });
+    }
+
+    for (const b of fresh) {
+      if (b.min > 32 || b.area < 45 || (b.k && b.k !== 'h' && b.k !== 'a')) continue;
+      for (let i = Math.max(0, b.n.i - 3); i <= Math.min(g.n - 1, b.n.i + 3); i++) this.fresh[i] = Math.max(-100, Math.min(100, this.fresh[i] + (b.st === STYLE.modern ? 1 : -1)));
+      this.garage(b);
+    }
+    for (const [k, ring] of D.f ?? []) {
+      const r = dec(ring), R = rect(r), n = g.near(R.cx, R.cz); if (!n || !once(7, R.cx, R.cz)) continue;
+      const c = this.cell(key(R.cx, R.cz)); c.s.push({ k, x: R.cx, z: R.cz, n, ring: r }); touched.add(c);
     }
 
     const water: Area[] = [];
@@ -456,6 +474,31 @@ export class Town {
     for (const c of touched) { c.occ = undefined; if (c.group) c.dirty = true; }
     this.sortT = 0;
   }
+  /** Côté du bâtiment tourné vers la route, ou -1. */
+  private face(b: Bld) {
+    const p = b.pts, n = p.length / 2, m = this.g.at(b.n.d), D = Math.hypot(m.x - b.cx, m.z - b.cz) || 1;
+    let fe = -1, fs = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz); if (l < 2.2) continue;
+      const f = Math.max(0, ((dz / l) * (m.x - b.cx) - (dx / l) * (m.z - b.cz)) / D) * Math.min(l, 12);
+      if (f > fs) { fs = f; fe = i; }
+    }
+    return fe;
+  }
+  /** Maison récente au bord de la route : une travée de la façade devient une porte de garage, et le trottoir s'abaisse devant. */
+  private garage(b: Bld) {
+    if (b.st !== STYLE.modern || b.k === 'a' || b.role || b.home || b.area < 62 || b.area > 380 || b.min < 5.4 || b.min > 28 || rnd(b.seed + 60) > 0.88) return;
+    const i = this.face(b); if (i < 0) return;
+    const p = b.pts, j = (i + 1) % (p.length / 2), ax = p[i * 2], az = p[i * 2 + 1], dx = p[j * 2] - ax, dz = p[j * 2 + 1] - az, l = Math.hypot(dx, dz), bays = Math.round(l / BAY); if (bays < 2) return;
+    const nx = dz / l, nz = -dx / l, k0 = Math.floor(rnd(b.seed + i * 7) * BAYS), end = rnd(b.seed + 61) < 0.5 ? [0, bays - 1] : [bays - 1, 0];
+    const q = end.find((e) => (k0 + e) % 4 !== 1); if (q === undefined) return;
+    const t = ((q + 0.5) * l) / bays, x = ax + (dx * t) / l, z = az + (dz * t) / l, n = this.g.near(x, z); if (!n) return;
+    const sg = Math.sign(n.o) || 1, out = (nx * n.dirZ - nz * n.dirX) * sg, s = sg > 0 ? 1 : 0; // part de la sortie dirigée vers la route
+    if (out < 0.8 || Math.abs(n.o) < 6 || this.front[s][n.i] < Math.abs(n.o) - 3) return;
+    const go = (Math.abs(n.o) - HALF) / out, e = this.g.near(x + nx * go, z + nz * go); if (!e || Math.abs(Math.abs(e.o) - HALF) > 2.5) return;
+    b.gar = { x, z, nx, nz, w: Math.min(1.35, (l / bays) * 0.44) };
+    const gp = this.gaps[s]; for (let d = Math.floor((e.d - 1.6) / 2); d <= Math.floor((e.d + 1.6) / 2); d++) if (d >= 0 && d < gp.length) gp[d] ||= 2;
+  }
   private *around(x: number, z: number) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = this.cells.get(key(x + i * CELL, z + j * CELL)); if (c) yield* c.b; }
   }
@@ -485,11 +528,13 @@ export class Town {
       if (!r) continue;
       const ao = Math.abs(r.o), par = Math.abs(((bx - ax) * r.dirX + (bz - az) * r.dirZ) / len);
       if (name && k <= 2 && ao < 4 && par > 0.8) this.own[r.i] = name;
+      if (k <= 2 && ao < 4 && par > 0.8) this.rank[r.i] = Math.max(this.rank[r.i], k === 2 ? 2 : 1);
       // au-delà du départ ou de l'arrivée, la rue continue : elle n'est plus recouverte par la route du parcours
       const tip = r.i < 2 ? 0 : r.i > this.g.n - 3 ? this.g.n - 1 : -1, end = tip < 0 ? undefined : this.g.sample(tip), past = end && ((mx - end.x) * end.dirX + (mz - end.z) * end.dirZ) * (tip ? 1 : -1) > -4;
-      if (!past) if ((ao < 7 && par > 0.8 && k !== 5) || (ao < 2.4 && k !== 5) || (k === 4 && ao < 9)) continue; // la route du parcours, ou son propre trottoir
-      if (name && k <= 2 && ao < 8 && par < 0.8) this.corner(r, name, w);
-      if (ao < 8 && k !== 4) for (const e of [[ax, az], [bx, bz], [mx, mz]]) {
+      const below = par < 0.8 && !!this.g.deck?.(r.i); // elle passe sous le pont du parcours
+      if (!past && !below) if ((ao < 7 && par > 0.8 && k !== 5) || (ao < 2.4 && k !== 5) || (k === 4 && ao < 9)) continue; // la route du parcours, ou son propre trottoir
+      if (!below && name && k <= 2 && ao < 8 && par < 0.8) this.corner(r, name, w);
+      if (!below && ao < 8 && k !== 4) for (const e of [[ax, az], [bx, bz], [mx, mz]]) {
         const u = this.g.near(e[0], e[1]);
         if (!u || Math.abs(u.o) < 1.2) continue;
         const gp = this.gaps[u.o > 0 ? 1 : 0], h = w / 2 + 1.2;
@@ -735,7 +780,8 @@ export class Town {
       const at = (d: number) => g.at(d);
       const e = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number): V3 => [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o];
       over.color('#6a6d71'); over.quad(e(a, -HALF, 0.03), e(a, HALF, 0.03), e(b, HALF, 0.03), e(b, -HALF, 0.03), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]);
-      if (Math.floor(a.d / 8) % 2 === 0) { const m = at(a.d + 3); mark.color('#eceae4').quad(e(a, -0.07, 0.045), e(a, 0.07, 0.045), e(m, 0.07, 0.045), e(m, -0.07, 0.045), [0, 1, 0]); }
+      let rank = this.rank[i]; for (let q = 1; !rank && q < 9; q++) rank = this.rank[i - q] || this.rank[i + q];
+      if (rank !== 1 && Math.floor(a.d / 8) % 2 === 0) { const m = at(a.d + 3); mark.color('#eceae4').quad(e(a, -0.07, 0.045), e(a, 0.07, 0.045), e(m, 0.07, 0.045), e(m, -0.07, 0.045), [0, 1, 0]); }
       for (const right of [false, true]) {
         const sg = right ? 1 : -1, gp = this.gaps[right ? 1 : 0], wa = this.walk(i, right), wb = this.walk(i + 1, right) || wa;
         for (let q = 0; q < 4; q++) {
@@ -743,11 +789,12 @@ export class Town {
           if (d1 <= d0) break;
           const low = gp[Math.floor(d0 / 2)], lowN = gp[Math.floor(d0 / 2) + 1], lowP = d0 >= 2 ? gp[Math.floor(d0 / 2) - 1] : 0;
           const p0 = at(d0), p1 = at(d1), w0 = wa + ((wb - wa) * q) / 4, w1 = wa + ((wb - wa) * (q + 1)) / 4;
-          if (low) { asph.color('#66696d').quad(e(p0, sg * HALF, 0.03), e(p0, sg * w0, 0.03), e(p1, sg * w1, 0.03), e(p1, sg * HALF, 0.03), [0, 1, 0], [0, d0 / 3, 0.8, d0 / 3, 0.8, d1 / 3, 0, d1 / 3]); continue; }
+          if (low) { asph.color(low === 2 ? '#a3a4a4' : '#66696d').quad(e(p0, sg * HALF, 0.03), e(p0, sg * w0, 0.03), e(p1, sg * w1, 0.03), e(p1, sg * HALF, 0.03), [0, 1, 0], [0, d0 / 3, 0.8, d0 / 3, 0.8, d1 / 3, 0, d1 / 3]); continue; }
           const y0 = lowP ? 0.03 : CURB, y1 = lowN ? 0.03 : CURB; // bateau au droit des rues
           pave.color('#d9d4ca').quad(e(p0, sg * HALF, y0), e(p0, sg * (HALF + 0.18), y0), e(p1, sg * (HALF + 0.18), y1), e(p1, sg * HALF, y1), [0, 1, 0]);
           pave.color('#b3aca2').quad(e(p0, sg * HALF, -0.05), e(p0, sg * HALF, y0), e(p1, sg * HALF, y1), e(p1, sg * HALF, -0.05), [p0.dirZ * sg, 0, -p0.dirX * sg]);
-          pave.color('#c6b8a4').quad(e(p0, sg * (HALF + 0.18), y0), e(p0, sg * w0, y0), e(p1, sg * w1, y1), e(p1, sg * (HALF + 0.18), y1), [0, 1, 0], [0, d0 / 2.4, (w0 - HALF) / 2.4, d0 / 2.4, (w1 - HALF) / 2.4, d1 / 2.4, 0, d1 / 2.4]);
+          if (this.fresh[i] > 0) asph.color('#a3a4a4').quad(e(p0, sg * (HALF + 0.18), y0), e(p0, sg * w0, y0), e(p1, sg * w1, y1), e(p1, sg * (HALF + 0.18), y1), [0, 1, 0], [0, d0 / 3, (w0 - HALF) / 3, d0 / 3, (w1 - HALF) / 3, d1 / 3, 0, d1 / 3]);
+          else pave.color('#c6b8a4').quad(e(p0, sg * (HALF + 0.18), y0), e(p0, sg * w0, y0), e(p1, sg * w1, y1), e(p1, sg * (HALF + 0.18), y1), [0, 1, 0], [0, d0 / 2.4, (w0 - HALF) / 2.4, d0 / 2.4, (w1 - HALF) / 2.4, d1 / 2.4, 0, d1 / 2.4]);
           pave.color('#8f8a80').quad(e(p0, sg * w0, -0.4), e(p0, sg * w0, y0), e(p1, sg * w1, y1), e(p1, sg * w1, -0.4), [-p0.dirZ * sg, 0, p0.dirX * sg]);
         }
       }
@@ -761,10 +808,13 @@ export class Town {
         const p0 = e(at(d0), o, 0), p1 = e(at(d1), o, 0), len = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), mx = (p0[0] + p1[0]) / 2, mz = (p0[2] + p1[2]) / 2, y = (p0[1] + p1[1]) / 2 - 0.1;
         if (!near || open || this.area(mx, mz) === AREA.city || this.blocked(mx, mz) || this.blocked(p0[0], p0[2]) || this.blocked(p1[0], p1[2]) || len < 1) continue;
         const ux = (p1[0] - p0[0]) / len, uz = (p1[2] - p0[2]) / len, h = 0.2 + CURB;
-        if (kind < 0.3) { hedge(p0[0], p0[2], ux, uz, len, y, h + 0.95, 0.32, 0.85 + rnd(lot) * 0.35); }
+        const neat = this.fresh[i] > 0;
+        if (kind < (neat ? 0.42 : 0.3)) { hedge(p0[0], p0[2], ux, uz, len, y, h + 0.95, 0.32, 0.85 + rnd(lot) * 0.35); }
         else {
-          prop.color(['#d8cfbd', '#c7b89c', '#cfcac0'][lot % 3]).box(mx, y, mz, len / 2 + 0.2, h + 0.5, 0.11, ux, uz); prop.color('#a9a294').box(mx, y + h + 0.5, mz, len / 2 + 0.2, 0.06, 0.15, ux, uz);
-          if (kind < 0.62) { prop.color(['#f1f0ec', '#4c5a52', '#6f4e35'][lot % 3]); for (let q = 0.2; q < len; q += 0.28) prop.box(p0[0] + ux * q, y + h + 0.55, p0[2] + uz * q, 0.045, 0.55, 0.02, ux, uz); prop.box(mx, y + h + 0.95, mz, len / 2, 0.05, 0.02, ux, uz); }
+          prop.color((neat ? ['#e9e6de', '#dedbd4', '#efece4'] : ['#d8cfbd', '#c7b89c', '#cfcac0'])[lot % 3]).box(mx, y, mz, len / 2 + 0.2, h + 0.5, 0.11, ux, uz); prop.color('#a9a294').box(mx, y + h + 0.5, mz, len / 2 + 0.2, 0.06, 0.15, ux, uz);
+          if (neat && kind < 0.7) { // clôture récente : lames horizontales ou panneaux rigides
+            const col = ['#4a5157', '#e8e9e8', '#5b6b60'][lot % 3]; prop.color(col); for (let q = 0; q < 4; q++) prop.box(mx, y + h + 0.6 + q * 0.17, mz, len / 2, 0.12, 0.014, ux, uz); for (let q = 0; q <= len; q += 1.9) prop.box(p0[0] + ux * q, y + h + 0.5, p0[2] + uz * q, 0.035, 0.8, 0.035, ux, uz);
+          } else if (kind < 0.62) { prop.color(['#f1f0ec', '#4c5a52', '#6f4e35'][lot % 3]); for (let q = 0.2; q < len; q += 0.28) prop.box(p0[0] + ux * q, y + h + 0.55, p0[2] + uz * q, 0.045, 0.55, 0.02, ux, uz); prop.box(mx, y + h + 0.95, mz, len / 2, 0.05, 0.02, ux, uz); }
           else for (let q = 0.6; q < len; q += 1.9) bushes.push({ x: p0[0] + ux * q - ux * 0, z: p0[2] + uz * q, s: 0.7, y: y + 0.5 });
         }
       }
@@ -781,9 +831,10 @@ export class Town {
     // -- bâtiments --
     k = 0;
     for (const b of c.b) {
-      this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace);
+      this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace, pave, cars);
+      roof.anchor(b.cx, b.cz, b.area < 450 ? Math.sqrt(b.area) * 0.2 : 0);
       // voiture devant la maison
-      if (!(b.home && g.home?.look) && b.area > 60 && b.area < 400 && (b.st ?? 0) < 2 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
+      if (!b.gar && !(b.home && g.home?.look) && b.area > 60 && b.area < 400 && (b.st ?? 0) < 2 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
         const sg = Math.sign(b.n.o) || 1, p = g.at(b.n.d + (rnd(b.seed + 41) - 0.5) * 9), o = sg * (b.min - 3.2), x = p.x - p.dirZ * o, z = p.z + p.dirX * o;
         if (Math.abs(o) > 8 && !this.blocked(x, z) && !this.blocked(x + 2, z) && !this.blocked(x, z + 2) && !this.blocked(x - 2, z) && !this.blocked(x, z - 2)) cars.push({ x, z, a: Math.atan2(p.dirX, p.dirZ) + 1.57 + (rnd(b.seed) - 0.5) * 0.2, o: Math.abs(o) });
       } if (++k % 6 === 0) yield; }
@@ -858,6 +909,7 @@ export class Town {
         for (const e of [-1.7, 1.7]) prop.pole(a[0] + p.dirX * e + p.dirZ * sg * 0.5, a[1], a[2] + p.dirZ * e - p.dirX * sg * 0.5, 0.04, 2.3);
         prop.color('#7a5a3a').box(a[0] - p.dirZ * sg * 0.3, a[1] + 0.42, a[2] + p.dirX * sg * 0.3, 1.1, 0.06, 0.18, p.dirX, p.dirZ);
       } else if (s.k === 'bench') { if (ao > 4.2 && !this.blocked(s.x, s.z)) { const y = gy(s.x, s.z) + (ao < 5.4 ? CURB : 0); prop.color('#7a5a3a').box(s.x, y + 0.42, s.z, 0.8, 0.06, 0.2, p.dirX, p.dirZ); prop.box(s.x - p.dirZ * sg * 0.2, y + 0.55, s.z + p.dirX * sg * 0.2, 0.8, 0.35, 0.03, p.dirX, p.dirZ); } }
+      else if (s.ring) this.pitch(s, prop, mark);
       else if (s.k === 'essence') this.pumps(s.x, s.z, n, s.name ?? '', prop, glow, labels);
       else if (s.k === 'water_tower') { const y = gy(s.x, s.z); prop.color('#d9d6cd').pole(s.x, y - 2, s.z, 2.4, 26); prop.color('#e6e3da'); prop.box(s.x, y + 23, s.z, 5, 7, 5); prop.box(s.x, y + 23, s.z, 5, 7, 5, 0.707, 0.707); }
       else if (s.k === 'communication_tower') { const y = gy(s.x, s.z); prop.color('#b9443a').pole(s.x, y - 1, s.z, 0.5, 34); }
@@ -998,7 +1050,7 @@ export class Town {
     labels.push({ text: (name || 'STATION-SERVICE').toUpperCase(), bg: '#c8232c', fg: '#fff', at: [x + tx * 3.88, y + 4.76, z + tz * 3.88], ux: tz, uz: -tx, w: 5, h: 0.62 });
   }
 
-  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: Tree[], alsace: boolean) {
+  private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: Tree[], alsace: boolean, pave: Buf, cars: { x: number; z: number; a: number; o: number }[]) {
     const g = this.g, p = b.pts, n = p.length / 2, s = b.seed, town = this.urban[b.n.i] === 1, high = g.alt(b.n.i) > 520;
     let lo = 1e9, hi = -1e9;
     for (let i = 0; i < n; i++) { const y = g.y(p[i * 2], p[i * 2 + 1]); lo = Math.min(lo, y); hi = Math.max(hi, y); }
@@ -1030,7 +1082,7 @@ export class Town {
     if (known && k !== 'i') floors = b.fl && b.h / b.fl > 2.3 && b.h / b.fl < 4.8 ? b.fl : Math.max(1, Math.round((b.h - 0.2) / 2.9));
     if (hall) floors = 3;
     const timber = k === 'h' && (b.st === STYLE.timber || (alsace && b.st !== STYLE.plain && !high && b.min < 40 && floors >= 2 && r(4) < (b.min < 12 ? 0.6 : 0.3)));
-    let row: number[] = [ROW.houseG, ROW.houseU], fh = 2.85, wall = String(b.wc || (alsace ? WALLS_ALSACE : WALLS)[Math.floor(r(6) * 8)]);
+    let row: number[] = [ROW.houseG, ROW.houseU], fh = 2.85, wall = String(b.wc || (b.st === STYLE.modern && !alsace ? WALLS_NEW : alsace ? WALLS_ALSACE : WALLS)[Math.floor(r(6) * 8)]);
     let tile = String(b.rc || (high || (k !== 'h' && r(7) < 0.4) ? SLATE : TILES)[Math.floor(r(8) * 5)]);
     if (timber) { row = [r(5) < 0.5 ? ROW.stoneG : ROW.timberG, ROW.timberU]; }
     if (k === 'a') { row = [ROW.flatG, ROW.flatU]; }
@@ -1060,12 +1112,7 @@ export class Town {
     const top = y0 + floors * fh;
 
     // mur tourné vers la route : porte, vitrine, enseigne
-    let fe = -1, fs = 0;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz); if (l < 2.2) continue;
-      const nx = dz / l, nz = -dx / l, m = g.at(b.n.d), f = Math.max(0, (nx * (m.x - b.cx) + nz * (m.z - b.cz)) / (Math.hypot(m.x - b.cx, m.z - b.cz) || 1)) * Math.min(l, 12);
-      if (f > fs) { fs = f; fe = i; }
-    }
+    const fe = this.face(b);
     const shop = !hall && !!b.role && SHOPS.has(b.role) && b.role !== 'hotel' && k !== 'i';
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, ax = p[i * 2], az = p[i * 2 + 1], bx = p[j * 2], bz = p[j * 2 + 1], l = Math.hypot(bx - ax, bz - az);
@@ -1106,6 +1153,8 @@ export class Town {
       }
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
+
+    if (b.gar) this.drive(b, y0, prop, pave, cars);
 
     if (hall) for (let i = 0; i < n; i++) { // balustrade au bord du toit
       const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz); if (l < 1) continue;
@@ -1292,6 +1341,69 @@ export class Town {
       ['#2b4a9b', '#f5f5f2', '#d2313a'].forEach((c, i) => { const f = (t: number, d: number): V3 => [q[0] + (o[0] - q[0]) * t, q[1] + (o[1] - q[1]) * t - d, q[2] + (o[2] - q[2]) * t]; prop.color(c).quad(f(0.4 + i * 0.2, 0), f(0.6 + i * 0.2, 0), f(0.6 + i * 0.2, 0.75), f(0.4 + i * 0.2, 0.75), [ux, 0, uz]); });
     }
     if (b.role === 'essence') this.pumps(mx + n[0] * 8, mz + n[2] * 8, { ...b.n }, b.name ?? '', prop, new Buf(), []);
+  }
+
+  /** Porte de garage, allée jusqu'à la rue et parfois la voiture devant. */
+  private drive(b: Bld, y: number, prop: Buf, pave: Buf, cars: { x: number; z: number; a: number; o: number }[]) {
+    const { x, z, nx, nz, w } = b.gar!, g = this.g, ux = -nz, uz = nx, r = (q: number) => rnd(b.seed + q);
+    const at = (a: number, out: number, up: number): V3 => [x + ux * a + nx * out, y + up, z + uz * a + nz * out], N: V3 = [nx, 0, nz];
+    const face = (a: number, h0: number, h1: number, out: number, col: string) => prop.color(col).quad(at(-a, out, h0), at(a, out, h0), at(a, out, h1), at(-a, out, h1), N);
+    const col = ['#f1f1ee', '#f1f1ee', '#565d63', '#8a6446', '#dcdedd'][Math.floor(r(62) * 5)];
+    // le mur recouvre la fenêtre de la travée, puis la porte et ses rainures
+    face(w + 0.13, 0, 2.38, 0.05, '#d9d6cf'); face(w, 0, 2.2, 0.075, col);
+    prop.color(col, 0.72); for (let i = 1; i < 5; i++) { const q = at(0, 0.075, i * 0.44); prop.box(q[0], q[1], q[2], w, 0.025, 0.012, ux, uz); }
+    // allée : du seuil au bord de la chaussée, en suivant le terrain
+    let last: [V3, V3, number] | undefined, L = 0; const hue = ['#b8aca0', '#a5a5a3', '#c4bcb0', '#a89a8c'][Math.floor(r(63) * 4)], W = w + 0.35;
+    for (let s = 0; s < 34; s += 1.2) {
+      const m = g.near(x + nx * s, z + nz * s); if (!m) break;
+      const ao = Math.abs(m.o), end = ao < HALF + 0.9, f = (a: number): V3 => { const px = x + ux * a + nx * s, pz = z + uz * a + nz * s; return [px, ao < HALF + 2.4 ? g.at(m.d).y + 0.05 : Math.max(g.y(px, pz) + 0.07, y - 0.02 - s * 0.22), pz]; }, now: [V3, V3, number] = [f(-W), f(W), s];
+      if (last) pave.color(hue).quad(last[0], last[1], now[1], now[0], [0, 1, 0], [0, last[2] / 1.6, (W * 2) / 1.6, last[2] / 1.6, (W * 2) / 1.6, s / 1.6, 0, s / 1.6]);
+      last = now; if (end) break; if (ao > HALF + 2.2) L = s;
+    }
+    if (L > 5 && r(64) < 0.5) { const s = Math.min(L - 2.3, 3.1 + r(65)); cars.push({ x: x + nx * s, z: z + nz * s, a: Math.atan2(nx, nz) + (r(66) < 0.6 ? Math.PI : 0), o: Math.abs(b.n.o) }); }
+  }
+
+  /** Terrain de sport : lignes, buts, filet et clôture, posés dans le vrai contour. */
+  private pitch(s: Spot, prop: Buf, mark: Buf) {
+    const R = rect(s.ring!), g = this.g, far = Math.abs(s.n.o) > 160; let { ux, uz, l, w } = R; if (w > l) { [ux, uz] = [-uz, ux]; [l, w] = [w, l]; }
+    const P = (a: number, c: number): [number, number] => [R.cx + ux * a - uz * c, R.cz + uz * a + ux * c], Y = (a: number, c: number) => g.y(...P(a, c));
+    const line = (a0: number, c0: number, a1: number, c1: number, t = 0.06) => {
+      const L = Math.hypot(a1 - a0, c1 - c0), m = Math.max(1, Math.ceil(L / 5)), da = (-(c1 - c0) / L) * t, dc = ((a1 - a0) / L) * t; mark.color('#eef0ea');
+      const q = (i: number, k: number): V3 => { const a = a0 + ((a1 - a0) * i) / m + da * k, c = c0 + ((c1 - c0) * i) / m + dc * k, [x, z] = P(a, c); return [x, g.y(x, z) + 0.05, z]; };
+      for (let i = 0; i < m; i++) mark.quad(q(i, -1), q(i, 1), q(i + 1, 1), q(i + 1, -1), [0, 1, 0]);
+    };
+    const box = (a: number, c: number, up: number, ha: number, h: number, hc: number, col: string, y = Y(a, c)) => { const [x, z] = P(a, c); prop.color(col).box(x, y + up, z, ha, h, hc, ux, uz); };
+    const ring = (fn: (x: number, z: number, x1: number, z1: number, len: number) => void, step: number) => { const r = s.ring!; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, L = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]), m = Math.max(1, Math.round(L / step)); for (let q = 0; q < m; q++) { const f = (t: number, o: number) => r[i + o] + (r[j + o] - r[i + o]) * t; fn(f(q / m, 0), f(q / m, 1), f((q + 1) / m, 0), f((q + 1) / m, 1), L / m); } } };
+    const rail = (h: number, col: string, step: number, rows: number[]) => ring((x, z, x1, z1, len) => {
+      const n = g.near((x + x1) / 2, (z + z1) / 2); if (!n || Math.abs(n.o) < 6 || this.blocked(x, z)) return;
+      const y = g.y(x, z), y1 = g.y(x1, z1); prop.color(col).pole(x, y - 0.2, z, 0.035, h + 0.2);
+      for (const e of rows) { const t = 0.03; prop.quad([x, y + e - t, z], [x1, y1 + e - t, z1], [x1, y1 + e + t, z1], [x, y + e + t, z], [(z1 - z) / len, 0.3, -(x1 - x) / len]); prop.quad([x, y + e - t, z], [x1, y1 + e - t, z1], [x1, y1 + e + t, z1], [x, y + e + t, z], [-(z1 - z) / len, 0.3, (x1 - x) / len]); }
+    }, step);
+    const goal = (e: number, a: number, W: number, H: number, D: number) => {
+      const y = Y(a * e, 0), k = '#f7f8f6'; for (const c of [-W, W]) { box(a * e, c, 0, 0.06, H, 0.06, k, y); box((a + D) * e, c, 0, 0.03, H * 0.75, 0.03, '#c9cecf', y); } box(a * e, 0, H, 0.06, 0.12, W + 0.06, k, y);
+      if (far || !g.rich) return;
+      for (let c = -W; c <= W + 0.01; c += W / 8) box((a + D) * e, c, 0, 0.008, H * 0.75, 0.008, '#dfe3e2', y); for (let h = 0.3; h < H * 0.75; h += 0.4) box((a + D) * e, 0, h, 0.008, 0.016, W, '#dfe3e2', y);
+    };
+    if (s.k === 'foot') {
+      const big = l > 40, A = l - (big ? 4 : 1.5), B = w - (big ? 4 : 1.5); if (A < 12 || B < 8) return;
+      line(-A, -B, A, -B); line(-A, B, A, B); line(-A, -B, -A, B); line(A, -B, A, B); line(0, -B, 0, B);
+      const rad = Math.min(9.15, B * 0.3); if (!far) for (let i = 0; i < 28; i++) { const t = (i / 28) * 6.2832, u = ((i + 1) / 28) * 6.2832; line(Math.cos(t) * rad, Math.sin(t) * rad, Math.cos(u) * rad, Math.sin(u) * rad); }
+      for (const e of [-1, 1]) {
+        if (big) for (const [d, h] of [[16.5, 20.15], [5.5, 9.16]]) { const c = Math.min(h, B - 2); line(e * A, -c, e * (A - d), -c); line(e * A, c, e * (A - d), c); line(e * (A - d), -c, e * (A - d), c); }
+        goal(e, A, big ? 3.66 : 2.5, big ? 2.44 : 2, 1.8);
+      }
+      if (big) { rail(1.1, '#eff1f0', 2.6, [1.08]); for (const e of [-1, 1]) for (const c of [-1, 1]) { box(e * A, c * B, 0, 0.02, 1.5, 0.02, '#f2c21a'); } }
+    } else if (s.k === 'tennis') {
+      const courts = Math.max(1, Math.round((w * 2) / 18)); for (let q = 0; q < courts; q++) {
+        const c = ((q + 0.5) / courts - 0.5) * w * 2, A = Math.min(11.885, l - 1), k = A / 11.885, B = 5.485 * k, S = 4.115 * k, T = 6.4 * k;
+        line(-A, c - B, A, c - B); line(-A, c + B, A, c + B); line(-A, c - S, A, c - S); line(-A, c + S, A, c + S); line(-A, c - B, -A, c + B); line(A, c - B, A, c + B); line(-T, c - S, -T, c + S); line(T, c - S, T, c + S); line(-T, c, T, c);
+        box(0, c, 0.92, 0.03, 0.08, B + 0.9, '#f5f6f4'); box(0, c, 0.05, 0.012, 0.86, B + 0.9, '#39433f'); for (const e of [-1, 1]) box(0, c + e * (B + 0.9), 0, 0.05, 1.08, 0.05, '#2f5a44');
+      }
+      rail(3, '#3f6a54', 3, far ? [0.1, 3] : [0.1, 0.7, 1.3, 1.9, 2.5, 3]);
+    } else {
+      const A = l - 0.8; for (const e of [-1, 1]) { goal(e, A, 1.5, 2, 0.7); box(e * A, 0, 3.05, 0.05, 1.05, 0.9, '#f0f2f3'); box(e * (A - 0.4), 0, 3.05, 0.25, 0.04, 0.25, '#d8502c'); }
+      line(0, -w + 0.4, 0, w - 0.4); rail(1.1, '#4f7f9e', 2, [0.15, 0.4, 0.65, 0.9, 1.1]);
+    }
   }
 
   /** Enseignes et panneaux d'un carré : une seule image, donc un seul dessin. */

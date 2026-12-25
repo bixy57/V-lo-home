@@ -13,7 +13,7 @@ const LAYERS: Record<string, string> = {
   zone_de_vegetation: 'nature', surface_hydrographique: 'nature,position_par_rapport_au_sol',
   troncon_hydrographique: 'nature,position_par_rapport_au_sol,cpx_toponyme_de_cours_d_eau,fictif,persistance',
   troncon_de_voie_ferree: 'nature,position_par_rapport_au_sol', zone_d_activite_ou_d_interet: 'nature,toponyme,nature_detaillee',
-  equipement_de_transport: 'nature,toponyme', zone_d_habitation: 'nature,toponyme,importance', cimetiere: 'nature', detail_orographique: 'nature,toponyme',
+  equipement_de_transport: 'nature,toponyme', zone_d_habitation: 'nature,toponyme,importance', cimetiere: 'nature', terrain_de_sport: 'nature,nature_detaillee', detail_orographique: 'nature,toponyme',
 };
 
 async function layer(name: string, box: string, signal: AbortSignal): Promise<Feature[]> {
@@ -88,7 +88,15 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
   };
   const dm = (p: XY): XY => [Math.round(p[0] * 10), Math.round(p[1] * 10)];
   const ground = (f: Feature) => { const v = f.properties.position_par_rapport_au_sol; return v === null || v === undefined || String(v) === '0'; };
-  const out: RealData = { lat: o.lat, lon: o.lon, from, to, b: [], w: [], a: [], l: [], n: [], p: [], t: [], c: [] };
+  const out: RealData = { lat: o.lat, lon: o.lon, from, to, b: [], w: [], a: [], l: [], n: [], p: [], t: [], c: [], f: [] };
+
+  // l'année manque pour beaucoup de bâtiments : dans un lotissement, elle se déduit des maisons voisines
+  const dated: [number, number, boolean][] = [];
+  for (const f of L.batiment) { const y = parseInt(String(f.properties.date_d_apparition ?? '')), c = y && String(f.properties.usage_1) === 'Résidentiel' ? mid(f) : undefined; if (c) dated.push([...c, y >= 1978]); }
+  const recent = (c: XY) => {
+    const q = dated.map(([x, y, r]) => ({ r, d: Math.hypot(x - c[0], y - c[1]) })).filter((v) => v.d < 140).sort((a, b) => a.d - b.d).slice(0, 5);
+    return q.length > 1 && q.filter((v) => v.r).length > q.length * 0.7;
+  };
 
   for (const f of L.batiment) {
     const p = f.properties, nat = String(p.nature ?? ''), use = String(p.usage_1 ?? '');
@@ -108,7 +116,7 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
       else if (nat.startsWith('Industriel')) kind = use === 'Commercial et services' ? 's' : 'i';
       else if (use === 'Résidentiel') kind = flats > 5 && h > 7 ? 'a' : 'h';
       const home = kind === 'h' || kind === 'a' || kind === 0;
-      const style = kind === 'p' ? STYLE.stone : home && year >= 1978 ? STYLE.modern : home && wood ? STYLE.timber : home && p.materiaux_des_murs ? STYLE.plain : 0;
+      const style = kind === 'p' ? STYLE.stone : home && (year >= 1978 || (!year && area < 420 && recent(r[0]))) ? STYLE.modern : home && wood ? STYLE.timber : home && p.materiaux_des_murs ? STYLE.plain : 0;
       out.b.push([kind, Math.round(h * 10), 0, 0, 0, enc(r), rise < 0 ? -1 : Math.round(rise * 10), fl, style]);
     }
   }
@@ -132,6 +140,10 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
     area(/conif/i.test(n) ? AREA.pine : /mixte/i.test(n) ? AREA.mixed : /^(Forêt|Bois|Peupleraie)/.test(n) ? AREA.forest : n === 'Haie' ? AREA.scrub : n === 'Vigne' ? AREA.vineyard : n === 'Verger' ? AREA.orchard : AREA.scrub, f, 3);
   }
   for (const f of L.surface_hydrographique) if (ground(f)) area(AREA.water, f, 1);
+  for (const f of L.terrain_de_sport) {
+    const n = `${f.properties.nature ?? ''} ${f.properties.nature_detaillee ?? ''}`, kind = /football|rugby/i.test(n) ? 'foot' : /tennis/i.test(n) ? 'tennis' : /multi|basket|stade$/i.test(n) ? 'multi' : undefined;
+    if (kind) for (const [r] of polys(f)) if (r?.length > 3 && r.some((q) => near(q, 230))) out.f!.push([kind, enc(r)]);
+  }
   for (const f of L.cimetiere) area(AREA.cemetery, f, 1);
   for (const f of L.zone_d_habitation) if (String(f.properties.nature) !== 'Ruines') area(AREA.built, f, 3);
   for (const f of L.equipement_de_transport) {

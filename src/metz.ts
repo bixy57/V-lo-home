@@ -271,3 +271,35 @@ export function mairieCuvry(s: Site) {
   for (let u = -1.6; u < 14; u += 3.1) for (const [v, k] of [[-10.03, -1], [7.63, 1]]) if (k > 0 || u < 3 || u > 7) s.bar(u + 0.6, v, 1, 1, 1.9, 0.04, '#46545e');
   s.bar(5.7, -10.03, 0, 1.9, 3, 0.05, '#33424c'); mairie(s, [1, -10], [11, -10], [0, -1], 4.6);
 }
+/** Gymnase de Cuvry : grande salle bardée de métal, aile basse des vestiaires au nord-est, lanterneaux blancs. u : le long de la salle, vers le parvis. */
+export function gymnase(s: Site) {
+  const B = '#dcdcd6', M = '#8d9da8', R = '#8396a2', D = '#5d6b75', ridge = 10.5, eave = 9, V = -24.7, U = -56;
+  // grande salle : soubassement clair, bardage nervuré, bandeau translucide
+  for (const [a, b, o] of [[[U, 0], [0, 0], [0, 1]], [[U, V], [0, V], [0, -1]], [[U, V], [U, 0], [-1, 0]], [[0, V], [0, 0], [1, 0]]] as [Pt, Pt, Pt][]) { s.wall(a, b, -2, 3, SMOOTH, B, 1, o); s.wall(a, b, 3, eave, SMOOTH, M, 1, o); }
+  for (const u of [U, 0]) s.tri(s.p(u, V, eave), s.p(u, 0, eave), s.p(u, V / 2, ridge), s.dir(u ? -1 : 1, 0), M);
+  for (let u = U + 0.8; u < 0; u += 0.8) { s.bar(u, 0.03, 3, 0.05, eave - 3, 0.03, '#7c8c97'); if (u < -6) s.bar(u, V - 0.03, 5, 0.05, eave - 5, 0.03, '#7c8c97'); }
+  for (let v = V + 0.8; v < 0; v += 0.8) for (const u of [U - 0.03, 0.03]) s.bar(u, v, 3, 0.03, eave - 3, 0.05, '#7c8c97');
+  s.bar(U / 2, 0.06, 6.4, -U / 2 - 2, 1.5, 0.05, '#dfe8ea'); for (let u = U + 5; u < -3; u += 3) s.bar(u, 0.1, 6.4, 0.05, 1.5, 0.05, '#9aa6ad');
+  for (const u of [-50, -28, -6]) s.bar(u, 0.05, 0, 0.95, 2.3, 0.06, D);
+  s.gable(U - 0.4, 0.4, V - 0.3, 0.3, eave, ridge - eave + 0.05, R);
+  for (const v of [V - 0.3, 0.3]) s.bar(U / 2, v, eave - 0.22, -U / 2 + 0.4, 0.26, 0.12, D);
+  // aile basse
+  const W = -37.2, h0 = 3.9, h1 = 4.7, q = (a: Pt, b: Pt, o: Pt) => s.wall(a, b, -2, h0, SMOOTH, B, 1, o);
+  q([-64.6, W], [-6, W], [0, -1]); q([-64.6, W], [-64.6, -12.2], [-1, 0]); q([-64.6, -12.2], [U, -12.2], [0, 1]); q([-6, W], [-6, V], [1, 0]);
+  s.plain.color(R, 0.97).quad(s.p(-65, W - 0.4, h0), s.p(-5.6, W - 0.4, h0), s.p(-5.6, V, h1), s.p(-65, V, h1), s.dir(0, h0 - h1, -V + W));
+  s.plain.quad(s.p(-65, V, h1), s.p(U, V, h1), s.p(U, -11.8, h0), s.p(-65, -11.8, h0), s.dir(0, 0, 1));
+  s.bar(-35.3, W - 0.4, h0 - 0.3, 29.7, 0.36, 0.1, D); s.bar(-5.6, (W + V) / 2, h0 - 0.3, 0.1, 0.5, 6.4, D); s.bar(-65, (W - 12) / 2, h0 - 0.3, 0.1, 0.36, 12.6, D);
+  for (const u of [-46, -27]) s.bar(u, V - 2, h1 - 0.1, 7.5, 0.5, 0.9, '#f2f5f5');
+  // fenêtres hautes des vestiaires, portes côté terrain, entrée vitrée sur le parvis
+  for (let u = -61; u < -9; u += 4.2) { const k = Math.round((u + 61) / 4.2) % 4 === 2; s.bar(u, W - 0.03, k ? 0 : 2, k ? 0.95 : 1.3, k ? 2.25 : 0.85, 0.05, k ? D : '#4b5a64'); if (!k) s.bar(u, W - 0.05, 2, 0.04, 0.85, 0.06, '#e8eaea'); }
+  s.bar(-5.97, -31.3, 0, 0.05, 2.7, 3.6, '#4d626f'); for (let v = -34.9; v < -27.6; v += 1.2) s.bar(-5.9, v, 0, 0.06, 2.75, 0.05, '#eef0f0'); s.bar(-4.9, -31.3, 2.75, 1.2, 0.16, 4.2, '#e9ebea');
+  for (const v of [-35, -27.6]) s.bar(-3.9, v, 0, 0.07, 2.75, 0.07, D);
+  s.sign('GYMNASE', '#e9ebea', '#34424c', [-3.65, -28.6], [-3.65, -34], 2.95, 3.75);
+}
+/** Halle de toile blanche à côté du gymnase : voûte légère sur arceaux, ouverte aux deux bouts. */
+export function halle(s: Site) {
+  const N = 10, A = 8.6, P = (i: number): [number, number] => { const t = -1 + (2 * i) / N; return [1 + t * A, 3 + 2.6 * (1 - t * t)]; };
+  for (let i = 0; i < N; i++) { const [u0, h0] = P(i), [u1, h1] = P(i + 1); s.plain.color('#f5f6f4', 0.94 + 0.06 * Math.sin((i / N) * 3.1)).quad(s.p(u0, -11.5, h0), s.p(u1, -11.5, h1), s.p(u1, 12, h1), s.p(u0, 12, h0), s.dir(h0 - h1, 0, u1 - u0)); }
+  for (let v = -11.5; v < 12.1; v += 4.7) { for (const u of [1 - A, 1 + A]) s.bar(u, v, -1, 0.1, 4, 0.1, '#c9ced0'); for (let i = 0; i < N; i++) { const [u0, h0] = P(i), [u1, h1] = P(i + 1); s.strut([u0, v, h0 - 0.22], [u1, v, h1 - 0.22], 0.06, 0.12, '#c9ced0'); } }
+  for (const u of [1 - A, 1 + A]) s.bar(u, 0.2, 0, 0.04, 1.1, 11.7, '#eceeed');
+}

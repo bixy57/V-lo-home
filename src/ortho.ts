@@ -137,20 +137,28 @@ export class Ortho {
     const hook = (s: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => {
       before.call(m, s, r);
       Object.assign(s.uniforms, { oOn: this.on }, ...L.map((l, i) => ({ [`oMap${i}`]: l.map, [`oAt${i}`]: l.at, [`oSc${i}`]: l.scale })));
-      s.vertexShader = `varying vec3 vOrt; varying float vOrtUp;\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
-        vOrt = (modelMatrix * vec4(transformed, 1.0)).xyz; vOrtUp = normalize(mat3(modelMatrix) * objectNormal).y;`);
-      s.fragmentShader = `uniform float oOn; ${L.map((_, i) => `uniform sampler2D oMap${i}; uniform vec4 oAt${i}; uniform vec2 oSc${i};`).join(' ')} varying vec3 vOrt; varying float vOrtUp;
-        vec4 oPick(sampler2D t, vec4 at, vec2 sc) {
-          vec2 q = (vOrt.xz - at.xy) * sc; vec4 c = texture2D(t, q + at.zw);
+      const maps = `uniform float oOn; ${L.map((_, i) => `uniform sampler2D oMap${i}; uniform vec4 oAt${i}; uniform vec2 oSc${i};`).join(' ')}
+        vec4 oPick(sampler2D t, vec4 at, vec2 sc, vec2 p) {
+          vec2 q = (p - at.xy) * sc; vec4 c = texture2D(t, q + at.zw);
           return c * (1.0 - smoothstep(0.39, 0.43, max(abs(q.x), abs(q.y))));
         }
+        vec4 oGet(vec2 p) { vec4 c = vec4(0.0); ${L.map((_, i) => `c += oPick(oMap${i}, oAt${i}, oSc${i}, p) * (1.0 - c.a);`).join(' ')} return c; }`;
+      s.vertexShader = `varying vec3 vOrt; varying float vOrtUp;${roof ? ` attribute vec3 mid; varying vec4 vMid; ${maps}` : ''}\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+        vOrt = (modelMatrix * vec4(transformed, 1.0)).xyz; vOrtUp = normalize(mat3(modelMatrix) * objectNormal).y;${roof ? `
+        vMid = vec4(0.0); // teinte du milieu du toit : la photo est parfois décalée d'un mètre ou deux, et le jardin déborde sur les tuiles
+        if (mid.z > 0.0 && oOn > 0.0) { vMid = oGet(mid.xy) + oGet(mid.xy + vec2(mid.z)) + oGet(mid.xy - vec2(mid.z)) + oGet(mid.xy + vec2(mid.z, -mid.z)) + oGet(mid.xy + vec2(-mid.z, mid.z)); vMid = vMid.a > 1.0 ? vec4(vMid.rgb / vMid.a, 1.0) : vec4(0.0); }` : ''}`);
+      s.fragmentShader = `varying vec3 vOrt; varying float vOrtUp;${roof ? ' varying vec4 vMid;' : ''} ${maps}
         ${s.fragmentShader}`.replace('#include <color_fragment>', `${THREE.ShaderChunk.color_fragment}
         #undef USE_COLOR
         if (oOn > 0.0) {
-          vec4 oC = vec4(0.0);
-          ${L.map((_, i) => `oC += oPick(oMap${i}, oAt${i}, oSc${i}) * (1.0 - oC.a);`).join('\n          ')}
+          vec4 oC = oGet(vOrt.xz);
           if (oC.a > 0.01) {
-            vec3 photo = oC.rgb / oC.a;
+            vec3 photo = oC.rgb / oC.a;${roof ? `
+            if (vMid.a > 0.5) {
+              vec3 w = vec3(0.3, 0.59, 0.11); float a = dot(photo, w), b = dot(vMid.rgb, w), q = a / max(b, 0.01);
+              float off = max(smoothstep(0.22, 0.5, distance(photo / (a + 0.02), vMid.rgb / (b + 0.02))), smoothstep(1.5, 2.1, q));
+              photo = mix(photo, vMid.rgb * clamp(q, 0.8, 1.12), off * smoothstep(0.3, 0.55, q)); // le sombre reste : fenêtres de toit, panneaux solaires
+            }` : ''}
             { float g0 = dot(photo, vec3(0.3, 0.59, 0.11)), dark = 1.0 - smoothstep(0.02, 0.16, g0); photo.b = min(photo.b, mix(photo.b, max(photo.r, photo.g), ${roof ? 'max(dark, 0.6)' : 'dark'})); photo = mix(vec3(g0), photo, 1.25 - 0.85 * dark);${roof ? ' photo = mix(photo, diffuseColor.rgb, 0.7 * (1.0 - smoothstep(0.03, 0.2, g0)));' : ''} } // les ombres de la photo sont bleues
             photo = max(photo, 0.0) * ${roof ? '0.9' : '0.74'} + 0.006; // lumière déjà dans la photo
             photo /= 1.0 + 0.5 * photo;
@@ -171,7 +179,7 @@ export class Ortho {
         }
         #include <color_fragment>`);
     };
-    hook.toString = () => `ortho2${roof ? 'R' : 'G'}${L.length}|${was}`;
+    hook.toString = () => `ortho3${roof ? 'R' : 'G'}${L.length}|${was}`;
     m.onBeforeCompile = hook; m.customProgramCacheKey = () => hook.toString(); m.needsUpdate = true;
   }
 
