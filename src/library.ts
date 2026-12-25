@@ -41,7 +41,7 @@ const ONE_WAY: LibraryRoute[] = [
     region: 'Moselle',
     terrain: 'vallonné',
     lengthKm: 10,
-    description: 'Le tour de nuit dans Metz : place de la Comédie, quais, porte des Allemands, place Saint-Louis, Arsenal, plan d’eau et cathédrale. La nuit s’allume toute seule.',
+    description: 'Le tour de la course nocturne de Metz : place de la Comédie, quais, porte des Allemands, place Saint-Louis, Arsenal, plan d’eau et cathédrale. De jour, ou de nuit en cochant la case.',
     via: [[49.1215, 6.1738], [49.1179, 6.1847], [49.1133, 6.1671], [49.1192, 6.1546], [49.1204, 6.1762]],
   },
   {
