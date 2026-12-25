@@ -23,6 +23,7 @@ export interface LibraryRoute {
 
 const DEPT: Record<string, string> = {
   'nocti-run': 'Moselle (57)', 'demo-michael': 'Moselle (57)', 'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
+  'nancy-10km': 'Meurthe-et-Moselle (54)', 'nancy-places': 'Meurthe-et-Moselle (54)',
   planche: 'Haute-Saône (70)', 'nancy-toul': 'Meurthe-et-Moselle (54)', 'metz-pam': 'Moselle (57)', 'cotes-meuse': 'Meuse (55)',
   'b-malzeville': 'Meurthe-et-Moselle (54)', 'b-sion': 'Meurthe-et-Moselle (54)', 'b-cotes-toul': 'Meurthe-et-Moselle (54)', 'b-luneville': 'Meurthe-et-Moselle (54)',
   'b-madine': 'Meuse (55)', 'b-gorze': 'Moselle (57)', 'b-trois-frontieres': 'Moselle (57)', 'b-bitche': 'Moselle (57)',
@@ -142,6 +143,10 @@ const cuvry = (slot: number, km: number, terrain: 'plat' | 'vallonné', descript
 
 /** Boucles au départ de Cuvry et de Freyming-Merlebach (centres des communes). */
 const TOWNS: LibraryRoute[] = [
+  { id: 'nancy-10km', name: '10 km de Nancy', region: 'Meurthe-et-Moselle', terrain: 'vallonné', lengthKm: 10.2,
+    description: 'La course de la Saint-Nicolas : rue Saint-Jean, parc Sainte-Marie, Artem, la Pépinière et l’arrivée place Stanislas.', via: [[48.6912, 6.1838], [48.6815, 6.1717], [48.6735, 6.1695], [48.6981, 6.1862], [48.6936, 6.1833]] },
+  { id: 'nancy-places', name: 'Nancy, tour des places', region: 'Meurthe-et-Moselle', terrain: 'vallonné', lengthKm: 9.7, loop: true,
+    description: 'Stanislas, la Carrière, la Pépinière, cours Léopold, place Carnot, Sainte-Marie, Artem et la rue Saint-Jean.', via: [[48.6936, 6.1833], [48.6975, 6.1744], [48.6942, 6.1769], [48.6735, 6.1695], [48.6901, 6.1803]] },
   cuvry(15, 20, 'plat', 'Petit tour par Fleury, Verny et Pournoy-la-Chétive, roulant.', [[49.0425, 6.1705], [49.0415, 6.1925], [49.027, 6.213], [49.008, 6.203], [49.0185, 6.158]]),
   cuvry(25, 23, 'vallonné', 'Vers la Moselle par Féy, Corny, Jouy-aux-Arches et Augny.', [[49.0425, 6.1705], [49.003, 6.16], [49.017, 6.1], [49.035, 6.061], [49.063, 6.08], [49.06, 6.115]]),
   cuvry(40, 44, 'plat', 'Plateau de la Seille par Sillegny, Goin, Orny et Peltre, longues lignes droites.', loopVia(49.0425, 6.1705, 29, 135)),
@@ -258,7 +263,7 @@ function virtualGpx(r: LibraryRoute) {
 }
 
 /** Tracés livrés avec l'appli. */
-const SHIPPED = new Set(['nocti-run', 'demo-michael', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+const SHIPPED = new Set(['nocti-run', 'demo-michael', 'nancy-10km', 'nancy-places', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
   'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
 const CACHE = 'route-cache2:';

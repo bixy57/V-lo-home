@@ -1030,7 +1030,7 @@ export class World3D {
     if (data.tint) { town.paint(data); return; }
     town.add(data);
     if (data.m?.length || KNOWN.some((k) => Math.abs(this.nearest((k.lon - this.origin.lon) * kxAt(this.origin.lat), -(k.lat - this.origin.lat) * KZ)?.o ?? 999) < 900)) {
-      if (!this.marks) { this.marks = new Landmarks({ lat: this.origin.lat, lon: this.origin.lon, y: (x, z) => this.groundY(x, z), route: (x, z) => Math.abs(this.nearest(x, z)?.o ?? 999) }, this.soft || this.quality === 'light'); this.marks.setNight(this.ambience.time); this.scene.add(this.marks.group); }
+      if (!this.marks) { this.marks = new Landmarks({ lat: this.origin.lat, lon: this.origin.lon, y: (x, z) => this.groundY(x, z), route: (x, z) => Math.abs(this.nearest(x, z)?.o ?? 999), line: () => this.samples }, this.soft || this.quality === 'light'); this.marks.setNight(this.ambience.time); this.scene.add(this.marks.group); }
       this.marks.add(data);
     }
     const S = this.samples, { off, eo, h, pos, col } = this.relief, n = off.length, c = new THREE.Color();
@@ -1162,6 +1162,7 @@ export class World3D {
   /** Herbe et cailloux : ni sur un trottoir, ni dans une rue, ni sous une maison. */
   private grows(x: number, z: number, d: number, o: number) {
     const t = this.town!, i = Math.round(this.wrap(d) / STEP);
+    if (Math.abs(o) < 45 && t.stony(i)) return false;
     return Math.abs(o) > t.walk(Math.min(this.samples.length - 1, i), o > 0) && !t.blocked(x, z) && t.area(x, z) !== AREA.city;
   }
 

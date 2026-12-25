@@ -5,10 +5,12 @@ import { Buf, type V3 } from './buf';
 import { enrich } from './look';
 import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
 import { allemands, arsenal, CHURCHES, church, gare, gouverneur, gymnase, halle, justice, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
+import { nancy } from './nancy';
+import { NANCY } from './nancydata';
 import { weatherize } from './sky';
 import { KZ, kxAt, type RealData } from './real';
 
-interface Ground { lat: number; lon: number; y: (x: number, z: number) => number; route: (x: number, z: number) => number }
+interface Ground { lat: number; lon: number; y: (x: number, z: number) => number; route: (x: number, z: number) => number; /** le parcours, point par point */ line: () => { x: number; z: number; dirX: number; dirZ: number }[] }
 export type Pt = [number, number];
 /** Monuments posés sur n'importe quel parcours qui passe à côté ; les bâtiments de la carte sont retirés dans ce rayon (m). */
 export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** retire tout bâtiment d'au moins cette surface, et pas seulement les églises */ any?: number; /** emprise [axe est, axe sud, u0, u1, v0, v1] : tout bâtiment dont le centre est dedans est retiré */ box?: number[] }[] = [{ id: 'sacrecoeur', lat: 48.886645, lon: 2.34301, clear: 66 },
@@ -27,7 +29,8 @@ export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** r
   { id: 'gymnase-cuvry', lat: 49.038014, lon: 6.161798, clear: 60, any: 2000 }, { id: 'halle-cuvry', lat: 49.039118, lon: 6.16189, clear: 9, any: 350 },
   { id: 'nec', lat: 49.0615, lon: 6.1629, clear: 25, any: 2000 }, { id: 'mairie-marly', lat: 49.05995, lon: 6.1548, clear: 0 }, { id: 'mairie-cuvry', lat: 49.04152, lon: 6.15959, clear: 9, any: 300 },
   // mêmes modèles que dans la démo, posés sur tout parcours voisin
-  { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 }];
+  { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 },
+  ...NANCY];
 /** axe de chaque église, de la façade vers le chœur */
 const AXIS: Record<string, Pt> = { segolene: [0.905, -0.426], vincent: [0.798, 0.602], notredame: [-0.881, -0.474], martin: [0.841, 0.541], maximin: [0.907, -0.42], eucaire: [0.979, -0.204], };
 const SEE = 1700; // visible jusqu'à cette distance
@@ -689,7 +692,7 @@ export class Landmarks {
     else if (i.id === 'mairie-cuvry') mairieCuvry((s = new Site(i.x, i.z, at(0, -14), 0.92, -0.392)));
     else if (i.id === 'muse') muse((s = new Site(i.x, i.z, at(-40, 0), 0.9945, -0.105)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
-    else { i.none = true; return; }
+    else { const q = nancy(i.id, i.x, i.z, g); if (!q) { i.none = true; return; } s = q; }
     const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e);
       if (LIT.has(i.id) && !own) { const p = e.geometry.getAttribute('position'); e.geometry.setAttribute('lit', new THREE.BufferAttribute(Float32Array.from({ length: p.count }, (_, k) => Math.max(0, p.getY(k) - s.y) + 1), 1)); }
     };
