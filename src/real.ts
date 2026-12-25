@@ -3,6 +3,7 @@
 // OpenStreetMap par Overpass pour les commerces et le reste du monde, relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
 import { positionAt, type Route } from './route';
 import { fromIgn } from './ign';
+import { flemish, heights } from './flandre';
 import { findSpans, type Spans } from './spans';
 import { scan } from './lidar';
 import { facades } from './facade';
@@ -47,8 +48,10 @@ export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vin
 export const KZ = 110540;
 export const kxAt = (lat: number) => 111320 * Math.cos((lat * Math.PI) / 180);
 
+/** Flandre et grande plaine du Nord, au-delà de Lille : aucun relief à l'horizon, et hors des services de l'IGN. */
+export const plain = (lat: number, lon: number) => lat > 50.82 && lat < 54 && lon > 3 && lon < 9.7;
 /** Zone des services de l'IGN (France métropolitaine, à peu près) : ailleurs on ne demande rien. */
-export const covered = (lat: number, lon: number) => lat > 41.2 && lat < 51.2 && lon > -5.3 && lon < 9.7;
+export const covered = (lat: number, lon: number) => lat > 41.2 && lat < 51.2 && lon > -5.3 && lon < 9.7 && !plain(lat, lon);
 
 export const realOn = () => localStorage.getItem('decor') !== 'invente';
 
@@ -75,7 +78,7 @@ export class Dem {
     const list = [...want];
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
-        for (let key = list.pop(); key; key = list.pop()) dem.tiles.set(key, await tile(key, covered(route.points[0].lat, route.points[0].lon)));
+        for (let key = list.pop(); key; key = list.pop()) dem.tiles.set(key, await tile(key, covered(o.lat, o.lon), flemish(o.lat, o.lon)));
       }));
     } catch { return undefined; }
     await spans;
@@ -99,7 +102,14 @@ async function ignTile(key: string): Promise<Float32Array | undefined> {
   // un carreau à cheval sur la frontière a des trous : on garde alors l'autre source
   return a.length === TILE * TILE && a.every((v) => v > -50 && v < 5000) ? a : undefined;
 }
-async function tile(key: string, france: boolean) {
+/** Même carreau pour la Flandre ; les trous (mer, frontière) font revenir à l'autre source. */
+async function flemishTile(key: string): Promise<Float32Array | undefined> {
+  const [x, y] = key.split('/').map(Number), W = 20037508.342789244, s = (2 * W) / 2 ** Z, x0 = x * s - W, y1 = W - y * s;
+  const a = await heights('DTM', 'EPSG:3857', [x0, y1 - s, x0 + s, y1], TILE, TILE, AbortSignal.timeout(12000));
+  return a?.every((v) => v > -50) ? a : undefined;
+}
+async function tile(key: string, france: boolean, flanders: boolean) {
+  if (flanders) { const a = await flemishTile(key).catch(() => undefined); if (a) return a; }
   if (france) { const a = await ignTile(key).catch(() => undefined); if (a) return a; }
   const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${key}.png`);
   if (!r.ok) throw new Error('relief indisponible');

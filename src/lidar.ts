@@ -2,6 +2,7 @@
 // On en tire les vrais arbres (place et taille), la vraie forme des toits et la vraie place des clochers.
 import { KZ, kxAt, type RealData } from './real';
 import { rect } from './rect';
+import { flemish, heights } from './flandre';
 
 type XY = [number, number];
 /** côté d'un carreau (m), marge pour les arbres à cheval sur deux carreaux, couloir relevé de part et d'autre de la route */
@@ -207,6 +208,11 @@ export async function scan(c: RealData, path: XY[], signal: AbortSignal, coarse:
     for (let t = list.pop(); t && !signal.aborted; t = list.pop()) {
       const [a, b] = t, x0 = a * SIDE - EDGE, x1 = (a + 1) * SIDE + EDGE, y0 = b * SIDE - EDGE, y1 = (b + 1) * SIDE + EDGE, n = map.n;
       const get = async (what: string, m: number) => {
+        if (flemish(c.lat, c.lon)) { // Flandre : sol et surface, la hauteur est leur écart
+          const box = [c.lon + x0 / k, c.lat + y0 / KZ, c.lon + x1 / k, c.lat + y1 / KZ], ask = (w: 'DTM' | 'DSM') => heights(w, 'EPSG:4326', box, m, m, AbortSignal.any([signal, AbortSignal.timeout(12000)])).catch(() => undefined);
+          if (what === 'MNT') return ask('DTM');
+          const [top, low] = await Promise.all([ask('DSM'), ask('DTM')]); return top && low ? top.map((v, i) => v - low[i]) : undefined;
+        }
         const u = `https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_${what}_ELEVATION.ELEVATIONGRIDCOVERAGE.WGS84G&STYLES=&CRS=EPSG:4326&BBOX=${c.lat + y0 / KZ},${c.lon + x0 / k},${c.lat + y1 / KZ},${c.lon + x1 / k}&WIDTH=${m}&HEIGHT=${m}&FORMAT=image/x-bil;bits=32`;
         for (let go = 0; go < 2 && !signal.aborted; go++) {
           try {
