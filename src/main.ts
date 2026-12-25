@@ -16,6 +16,7 @@ import { newVersion, reloadIfStale } from './update';
 import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
 import { setupCall } from './callui';
+import { now as clock } from './clock';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
@@ -366,6 +367,7 @@ async function startSimulation() {
   await s.connect();
   trainer = s;
   lastSent = '';
+  sessionStorage.setItem('sim', '1');
   setStatus();
   applyResistance();
   renderSim();
@@ -381,6 +383,7 @@ $('sim-off').onclick = () => {
   if (running) { toast('Mets d’abord ta sortie en pause ou termine-la.'); return; }
   trainer?.disconnect?.();
   trainer = undefined;
+  sessionStorage.removeItem('sim');
   Object.assign(live, { powerW: undefined, cadenceRpm: undefined, speedKmh: undefined, heartRate: hrStrap?.connected ? live.heartRate : undefined });
   setStatus(); render(); renderSim();
 };
@@ -447,7 +450,7 @@ let groupWk: { w: Workout; startAt: number; shift: number } | null = null;
 function currentWk(): { w: Workout; t: number } | null {
   if (mode === 'workout') return { w: workout, t: elapsed };
   if (mode !== 'route' || !groupWk) return null;
-  const real = (Date.now() - groupWk.startAt) / 1000;
+  const real = (clock() - groupWk.startAt) / 1000;
   if (Math.abs(real - elapsed - groupWk.shift) > 1.5) groupWk.shift = Math.round(real - elapsed);
   return { w: groupWk.w, t: Math.max(0, elapsed + groupWk.shift) };
 }
@@ -746,7 +749,7 @@ function tickSegments() {
     toast(res.isPR
       ? `${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
       : `${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
-    if (!route?.mine) submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
+    if (!route?.mine && !group.together) submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
     renderSegList();
   }
   const el = $('seg-live');
@@ -1165,7 +1168,9 @@ renderAuto();
 
 let lastRide: Ride | undefined;
 $('sum-fit').onclick = () => { if (lastRide) import('./fit').then((m) => m.shareOrDownloadFit(lastRide!)).catch((e) => alert(`Export impossible : ${e.message}`)); };
-$('btn-stop').onclick = async () => {
+$('btn-stop').onclick = () => void stopRide();
+/** `quiet` : enregistre sans montrer le bilan (une autre sortie commence aussitôt). */
+async function stopRide(quiet = false) {
   running = false;
   void floating.close();
   wakeLock?.release();
@@ -1214,7 +1219,7 @@ $('btn-stop').onclick = async () => {
       const r = lastRide;
       listRides().then((all) => { $('sum-report').innerHTML = rideReport(r, all); drawReports($('sum-report'), r); });
     }
-    $('summary-sheet').classList.remove('hidden');
+    if (!quiet) $('summary-sheet').classList.remove('hidden');
     renderProgress();
   }
   if (planDone && planSessionKey) {
@@ -1229,7 +1234,7 @@ $('btn-stop').onclick = async () => {
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
   renderHistory();
-};
+}
 
 let lastCda = 0.32;
 let lastAutoShift = 0;
@@ -2125,6 +2130,14 @@ const group = setupGroup({
   power: () => live.powerW ?? 0,
   trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : 'on'),
   openDevices: () => $('devices').classList.remove('hidden'),
+  simulate: async () => { if (!trainer?.connected) await startSimulation(); },
+  finishRide: () => stopRide(true),
+  standDown() {
+    if (running) $('btn-start').click();
+    // le home trainer ne parle qu'à une page à la fois
+    if (trainer?.connected) { trainer.disconnect?.(); trainer = undefined; Object.assign(live, { powerW: 0, cadenceRpm: 0 }); setStatus(); renderSim(); }
+    toast('Le groupe est ouvert dans un autre onglet : cette page se met en pause.');
+  },
   kit: () => scenery.overlay.kit,
   weight: () => profile.weightKg,
   setWeight(kg) { profile = { ...profile, weightKg: kg, ftp: Math.round((kg * 2.5) / 5) * 5 }; saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); },

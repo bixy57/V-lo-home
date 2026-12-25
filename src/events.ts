@@ -1,6 +1,7 @@
 // Événements de groupe : sorties et courses à heure fixe, partagées par un code à 6 caractères.
 import { realtime as db } from './multiplayer';
 import { riderId } from './leaderboard';
+import { now } from './clock';
 import { PackedWorkout, packWorkout, unpackWorkout } from './groupwk';
 import type { Workout } from './workout';
 import { haversine, Route, RoutePoint } from './route';
@@ -58,7 +59,7 @@ export async function createEvent(title: string, kind: 'sortie' | 'course', star
   if (workout) pts[0] = [pts[0][0], pts[0][1], pts[0][2], packWorkout(workout)];
   for (let i = 0; i < 3; i++) {
     const { data, error } = await db().from('events').insert({
-      code: newCode(), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(Date.now() - 5 * 60_000)).toISOString(),
+      code: newCode(), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(now() - 5 * 60_000)).toISOString(),
       route_name: route.name.slice(0, 80), route_points: pts, created_by: by.slice(0, 24) || 'Cycliste',
     }).select('id, code, title, kind, start_at, route_name, created_by, created_at').single();
     if (!error) return data as VeloEvent;

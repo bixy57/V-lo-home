@@ -5,6 +5,7 @@ import type { TvLink, TvCall } from './tvlink';
 import { every, onWake } from './background';
 import { $, esc, ico, show, toast } from './ui';
 import { ringTone } from './coach';
+import { diag } from './devices';
 
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
 
@@ -15,10 +16,15 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     members: () => mp.members,
     announce: (c) => mp.update({ call: c }),
     send: (m) => mp.sendCall(m),
+    sendAv: (b) => mp.sendAv(b),
+    log: diag,
     onChange: () => render(),
     onError: (t) => toast(esc(t)),
   });
   mp.onCall = (m) => call.signal(m);
+  mp.onAv = (b) => call.av(b);
+  /** Se voir par défaut ; qui coupe sa caméra la retrouve coupée la fois suivante. */
+  const wantCam = () => localStorage.getItem('callCam') !== '0';
 
   // ---- Vignettes ----
   const box = $('call-tiles');
@@ -84,19 +90,21 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     $('ride-call').classList.toggle('ring', others.length > 0);
     show('lob-call', can && !inCall);
     const who = others.map((m) => m.name).join(', ');
-    $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Ouverture du micro…' : others.length ? 'Rejoindre l’appel' : 'Se parler en roulant'}`;
-    $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Voix, et caméra si tu veux. Mets des écouteurs pour éviter l’écho.';
+    $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Autorise le micro et la caméra…' : others.length ? 'Rejoindre l’appel' : wantCam() ? 'Appeler en visio' : 'Appeler'}`;
+    $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Vous vous parlez et vous vous voyez en roulant. Mets des écouteurs pour éviter l’écho.';
     const fresh = others.find((m) => !seen.has(m.call!.sid));
     if (!can || inCall || call.joining || !others.length) unring();
     else if (fresh || stopRing) ring(who);
     for (const m of others) seen.add(m.call!.sid);
     toTv();
   }
-  const enter = async () => { await o.name(); if (mp.joined) await call.join(); };
-  $('ride-call').onclick = $('lob-call-go').onclick = $('ring-yes').onclick = () => void enter();
+  const enter = async (video = wantCam()) => { await o.name(); if (mp.joined) await call.join(video); };
+  $('ride-call').onclick = $('lob-call-go').onclick = () => void enter();
+  $('ring-yes').onclick = () => void enter(false);
+  $('ring-cam').onclick = () => void enter(true);
   $('ring-no').onclick = unring;
   $('call-mic').onclick = () => void call.toggleMic();
-  $('call-cam').onclick = () => void call.toggleCam();
+  $('call-cam').onclick = () => { localStorage.setItem('callCam', call.cam ? '0' : '1'); void call.toggleCam(); };
   const end = () => { if (!call.me && !call.joining) return; call.hangup(); o.onEnd(); };
   $('call-end').onclick = end;
 
@@ -124,6 +132,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
   }
   tv.onCall = (m) => { for (const r of relays.values()) if (r.id === m.id) r.link.signal(m); };
 
+  every(250, () => call.relayTick());
   every(500, () => { call.tick(); for (const r of relays.values()) r.link.check(); });
   every(3000, () => { toTv(true); if (call.me) render(); });
   onWake(() => void call.revive());

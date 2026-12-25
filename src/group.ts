@@ -7,6 +7,8 @@ import { Workout, totalDuration, stepAt } from './workout';
 import { LIBRARY, approxKm, knownKm } from './library';
 import type { Route } from './route';
 import type { Kit } from './avatar';
+import { now, syncClock, clockSkew } from './clock';
+import { diag } from './devices';
 import { $, esc, show, toast, drawElevation } from './ui';
 
 /** Ce que le reste de l'appli prête au groupe. */
@@ -32,6 +34,11 @@ export interface GroupHost {
   power(): number;
   trainer(): 'on' | 'sim' | '';
   openDevices(): void;
+  simulate(): Promise<void>;
+  /** enregistre et termine la sortie en cours, sans bilan */
+  finishRide(): Promise<void>;
+  /** l'appli est ouverte dans un autre onglet, qui prend la suite */
+  standDown(): void;
   kit(): Kit;
   weight(): number;
   setWeight(kg: number): void;
@@ -53,16 +60,19 @@ export function setupGroup(h: GroupHost) {
   let power = { sum: 0, n: 0 };
   let prevDt = Infinity;
   let wkDone = false;
+  let enteredAt = 0, starting = false;
+  let armed = false; // le départ a été donné pendant que j'étais dans le salon : je pars avec les autres, quelle que soit l'heure
 
   const name = () => localStorage.getItem(NAME)?.trim() || 'Cycliste';
   const mine = (): string[] => { try { return JSON.parse(localStorage.getItem(MINE) ?? '[]'); } catch { return []; } };
   const url = (e: VeloEvent) => `${location.origin}${location.pathname}?event=${e.code}`;
   const when = (ms: number) => new Date(ms).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   const rel = (ms: number) => {
-    const m = Math.round((ms - Date.now()) / 60000);
+    const m = Math.round((ms - now()) / 60000);
     return m < 60 ? `dans ${Math.max(1, m)} min` : m < 1440 ? `dans ${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `dans ${Math.round(m / 1440)} j`;
   };
   const remember = () => { if (ev) localStorage.setItem(CUR, JSON.stringify({ code: ev.code, host, startAt, t: Date.now() })); else localStorage.removeItem(CUR); };
+  const saved = () => { try { return JSON.parse(localStorage.getItem(CUR) ?? 'null') as { code: string; host: boolean; startAt: number | null; t: number } | null; } catch { return null; } };
   const announce = () => mp.update({ name: name(), kit: h.kit(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
 
   // ---- Nom : pas de compte, il suffit ----
@@ -91,34 +101,48 @@ export function setupGroup(h: GroupHost) {
   async function enter(e: VeloEvent, opt: { host?: boolean; startAt?: number | null } = {}) {
     const full = e.route_points ? e : await eventFull(e.id);
     if (ev && ev.code !== full.code) leave(false);
+    tabs?.postMessage(full.code);
+    await Promise.race([syncClock(), new Promise((r) => setTimeout(r, 2500))]);
+    if (Math.abs(clockSkew()) > 5000) diag(`Horloge de l’appareil décalée de ${Math.round(clockSkew() / 1000)} s : corrigée pour le groupe`);
+    // déjà membre dans un autre onglet, ou avant un rechargement : je garde mon rôle et l'heure de départ
+    const was = saved();
+    if (was?.code === full.code && Date.now() - was.t < 3 * 3600e3) { opt = { host: opt.host ?? was.host, startAt: opt.startAt ?? was.startAt }; }
     ev = full;
     evRoute = routeFromEvent(full);
     evWk = workoutOf(full);
-    host = !!opt.host; ready = false; started = false; finished = false; catchUp = 0; prevDt = Infinity;
+    host = !!opt.host; ready = false; started = false; finished = false; catchUp = 0; prevDt = Infinity; armed = false; enteredAt = Date.now();
     startAt = isOpenGroup(full) ? opt.startAt ?? null : Date.parse(full.start_at);
     localStorage.setItem(MINE, JSON.stringify([full.code, ...mine().filter((c) => c !== full.code)].slice(0, 20)));
     remember();
     mp.me = { ...mp.me, name: name(), kit: h.kit(), trainer: h.trainer(), host, ready, startAt: startAt ?? undefined };
     mp.join(`evt-${full.code.toLowerCase()}`);
+    if (!h.trainer() && sessionStorage.getItem('sim') === '1') void h.simulate().then(render);
     render();
   }
-  function leave(refresh = true) {
+  function leave(refresh = true, keep = false) {
     mp.leave();
     mp.onGroup?.();
-    ev = null; evRoute = null; evWk = null; startAt = null; started = false; finished = false;
-    remember();
+    ev = null; evRoute = null; evWk = null; startAt = null; started = false; finished = false; armed = false;
+    if (!keep) remember(); // sinon l'autre onglet en a encore besoin
     show('ev-banner', false); show('countdown', false);
     if (refresh) { render(); void renderList(); }
   }
   $('lob-leave').onclick = () => { if (!started || finished || confirm('Quitter le groupe ? Ta sortie continue en solo.')) leave(); };
 
   mp.onMsg = (m: GroupMsg) => {
-    if (m.type === 'start' && ev && !started) setStart(m.at);
+    if (m.type === 'start' && ev && !started) { const at = now() + m.in; setStart(Math.abs(m.at - at) > 1500 ? at : m.at); } // l'heure n'a pas pu être vérifiée : on se fie au délai
     if (m.type === 'say') toast(`<b>${esc(m.name)}</b> : ${esc(m.text)}`);
+  };
+  // Un seul onglet à la fois : le lien d'invitation ouvre souvent l'appli une deuxième fois, et l'ancienne page
+  // continuait à rouler toute seule en arrière-plan, comme un cycliste de plus.
+  const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('velo-groupe') : undefined;
+  if (tabs) tabs.onmessage = () => {
+    if (ev) leave(true, true);
+    h.standDown();
   };
   let soon = 0;
   mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(render, 60); };
-  function setStart(at: number) { startAt = at; remember(); announce(); render(); }
+  function setStart(at: number, live = true) { startAt = at; armed = live; remember(); announce(); render(); }
 
   // ---- Salon ----
   function render() {
@@ -128,8 +152,8 @@ export function setupGroup(h: GroupHost) {
     show('ride-msg', !!ev && started && mp.members.length > 1);
     if (!ev || !evRoute) return;
     const others = mp.members.filter((m) => m.id !== mp.id);
-    const now = Date.now();
-    hg.innerHTML = `<span><b>${esc(ev.title)}</b>${startAt === null ? 'Groupe ouvert' : startAt > now ? `Départ ${rel(startAt)}` : 'Le groupe roule'} · ${others.length + 1} dans le groupe</span>`;
+    const t = now();
+    hg.innerHTML = `<span><b>${esc(ev.title)}</b>${startAt === null ? 'Groupe ouvert' : startAt > t ? `Départ ${rel(startAt)}` : 'Le groupe roule'} · ${others.length + 1} dans le groupe</span>`;
     $('lob-title').textContent = ev.title;
     $('lob-route').textContent = `${ev.route_name} · ${(evRoute.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${evRoute.climbM} m de montée${ev.kind === 'course' ? ' · course' : ''}`;
     if (evWk) $('lob-route').textContent = `${evWk.name} · ${h.fmtTime(totalDuration(evWk))} · sur ${ev.route_name}`;
@@ -149,10 +173,10 @@ export function setupGroup(h: GroupHost) {
       return `<li><i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>
         <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
     }).join('');
-    show('lob-connect', h.trainer() === '');
+    show('lob-connect', h.trainer() === ''); show('lob-sim', h.trainer() === '');
     show('lob-together-row', ev.kind === 'sortie');
     // qui peut donner le départ ? l'organisateur, ou n'importe qui s'il est parti
-    const late = startAt !== null && startAt < now - 3000 && !started;
+    const late = startAt !== null && startAt < t - 3000 && !started && !armed;
     const canGo = startAt === null && (host || (mp.status === 'on' && mp.members.length > 0 && !others.some((m) => m.host)));
     const go = $('lob-go');
     show('lob-go', canGo || late || started);
@@ -168,7 +192,7 @@ export function setupGroup(h: GroupHost) {
   }
   function renderCount() {
     if (!ev) return;
-    const dt = startAt === null ? null : Math.ceil((startAt - Date.now()) / 1000);
+    const dt = startAt === null ? null : Math.ceil((startAt - now()) / 1000);
     $('lob-when-l').textContent = dt === null ? 'Départ' : dt > 0 ? (dt > 3600 ? 'Départ' : 'Départ dans') : 'Parti depuis';
     $('lob-when').textContent = dt === null ? 'Quand vous serez prêts' : dt > 3600 ? when(startAt!) : h.fmtTime(Math.abs(dt));
     $('lob-when').style.fontSize = dt === null || dt > 3600 ? '1.35rem' : '';
@@ -180,14 +204,16 @@ export function setupGroup(h: GroupHost) {
   }
   $('lob-ready').onclick = () => { ready = !ready; announce(); render(); };
   $('lob-connect').onclick = () => h.openDevices();
+  $('lob-sim').onclick = () => void h.simulate().then(() => { announce(); render(); });
+  $('ev-banner').onclick = () => { if (!h.trainer()) h.openDevices(); };
   $('lob-go').onclick = () => {
     if (!ev) return;
     if (started) { h.showPage('ride'); return; }
-    if (startAt !== null && startAt < Date.now()) { void begin(true); return; }
+    if (startAt !== null && startAt < now()) { void begin(true); return; }
     const notReady = mp.members.filter((m) => m.id !== mp.id && !m.ready).map((m) => m.name);
     if (notReady.length && !confirm(`Pas encore prêt : ${notReady.join(', ')}. Partir quand même ?`)) return;
-    const at = Date.now() + 10_000;
-    mp.tell({ type: 'start', at });
+    const at = now() + 10_000;
+    mp.tell({ type: 'start', at, in: 10_000 });
     setStart(at);
   };
   const share = async (e: VeloEvent) => {
@@ -212,15 +238,23 @@ export function setupGroup(h: GroupHost) {
 
   // ---- Départ, route, arrivée ----
   async function begin(late: boolean) {
-    if (!ev || !evRoute || started) return;
+    if (!ev || !evRoute || started || starting) return;
+    if (h.riding()) { // avant « started » : terminer une sortie de groupe fait quitter le groupe
+      starting = true;
+      await h.finishRide().catch(() => {});
+      starting = false;
+      toast('Ta sortie précédente est enregistrée. En route avec le groupe !');
+      if (!ev || !evRoute || started) return;
+    }
     started = true;
+    armed = false;
     power = { sum: 0, n: 0 };
-    wkDone = !!evWk && startAt !== null && !stepAt(evWk, (Date.now() - startAt) / 1000);
+    wkDone = !!evWk && startAt !== null && !stepAt(evWk, (now() - startAt) / 1000);
     mp.racing = true;
     if (h.route() !== evRoute) await h.useRoute(evRoute);
     catchUp = late && ev.kind === 'sortie' ? Date.now() : 0;
     h.launch(0, evWk && startAt !== null ? { w: evWk, startAt } : undefined);
-    if (!h.trainer()) toast('Connecte ton home trainer pour avancer : bouton Options, puis Appareils.');
+    if (!h.trainer()) toast('Pour avancer, touche le bandeau en bas : connecte ton home trainer, ou choisis la simulation.');
     else if (h.trainer() === 'sim') toast('Simulation active : ton cycliste pédale tout seul. Pour rouler toi-même, connecte ton home trainer dans Options, puis Appareils.');
     render();
   }
@@ -234,15 +268,15 @@ export function setupGroup(h: GroupHost) {
   function tick() {
     if (!ev || !evRoute) return;
     // un retardataire apprend l'heure de départ par la fiche des autres
-    if (startAt === null) { const s = mp.members.find((m) => m.startAt)?.startAt; if (s) setStart(s); }
+    if (startAt === null) { const s = mp.members.find((m) => m.startAt)?.startAt; if (s) setStart(s, Date.now() - enteredAt > 8000); }
     const onRoute = h.riding() && h.route() === evRoute;
     const cd = $('countdown'), banner = $('ev-banner');
     if (startAt === null) { show('ev-banner', false); return; }
-    const dt = (startAt - Date.now()) / 1000;
+    const dt = (startAt - now()) / 1000;
     if (!started) {
       const free = !h.riding();
       if (dt > 0) {
-        if (dt <= 12 && free && h.page() === 'group') {
+        if (dt <= 12 && free && h.page() !== 'ride') {
           mp.racing = true;
           if (h.route() !== evRoute) void h.useRoute(evRoute);
           h.openRide();
@@ -251,13 +285,12 @@ export function setupGroup(h: GroupHost) {
         show('countdown', big);
         cd.classList.remove('word');
         if (big) cd.textContent = String(Math.ceil(dt));
-      } else if (prevDt > 0 && prevDt !== Infinity) {
-        if (free) {
+      } else if (armed || (prevDt > 0 && prevDt !== Infinity)) {
+        if (!starting) {
           cd.textContent = 'Partez !'; cd.classList.add('word'); show('countdown', true);
           setTimeout(() => show('countdown', false), 1500);
-          void begin(false);
-        } else toast(`« ${esc(ev.title)} » vient de partir. Termine ta sortie pour rejoindre le groupe.`);
-        render();
+          void begin(dt < -4).then(render);
+        }
       }
       if (h.page() === 'group') renderCount();
       prevDt = dt;
@@ -268,7 +301,8 @@ export function setupGroup(h: GroupHost) {
     if (onRoute && !finished) {
       if (h.running()) { power.sum += h.power() / 4; power.n += 0.25; }
       const t = Math.max(0, Math.round(-dt));
-      banner.textContent = !h.trainer() ? 'Connecte ton home trainer pour avancer' : ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
+      banner.classList.toggle('warn', !h.trainer());
+      banner.textContent = !h.trainer() ? 'Touche ici : home trainer ou simulation' : ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
       if (evWk && !wkDone && t >= totalDuration(evWk)) { wkDone = true; toast('Séance terminée, bravo ! Tu peux continuer à rouler avec le groupe.', true); }
       if (h.distance() >= evRoute.lengthM - 1) {
         finished = true;
@@ -281,6 +315,7 @@ export function setupGroup(h: GroupHost) {
   setInterval(tick, 250);
   setInterval(() => {
     if (!ev) return;
+    remember();
     announce();
     // en pause, je reste visible à l'arrêt
     if (started && mp.racing && !h.running()) mp.send(h.distance(), 0, 0);
@@ -359,7 +394,7 @@ export function setupGroup(h: GroupHost) {
   const dayOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
   const hourOf = (d: Date) => `${two(d.getHours())}:${two(d.getMinutes())}`;
   /** à la minute supérieure, puisque l'heure se saisit sans les secondes */
-  const inMin = (m: number) => new Date(Math.ceil(Date.now() / 60_000 + m) * 60_000);
+  const inMin = (m: number) => new Date(Math.ceil(now() / 60_000 + m) * 60_000);
   /** Les raccourcis ne font que remplir la date et l'heure : ce qui est affiché est ce qui sera créé. */
   const shortcuts = (): [string, Date][] => [
     ['Dans 30 min', inMin(30)], ['Dans 1 h', inMin(60)],
@@ -370,7 +405,7 @@ export function setupGroup(h: GroupHost) {
   function startError(): string {
     const t = plannedStart().getTime();
     if (Number.isNaN(t)) return 'Choisis la date et l’heure du départ.';
-    if (t <= Date.now()) return 'Cette heure est déjà passée : choisis une heure à venir.';
+    if (t <= now()) return 'Cette heure est déjà passée : choisis une heure à venir.';
     if (t > Date.now() + MAX_DAYS * 864e5) return 'Choisis une date dans les deux mois.';
     return '';
   }
@@ -488,6 +523,8 @@ export function setupGroup(h: GroupHost) {
     };
   }
 
+  void syncClock();
+  document.addEventListener('visibilitychange', () => { if (ev && document.visibilityState === 'visible') void syncClock(); });
   renderMe();
   render();
   void renderList();
@@ -496,9 +533,10 @@ export function setupGroup(h: GroupHost) {
   else {
     // appli fermée ou rechargée : on retrouve son groupe s'il est encore d'actualité
     try {
-      const s = JSON.parse(localStorage.getItem(CUR) ?? 'null') as { code: string; host: boolean; startAt: number | null; t: number } | null;
-      if (s && (s.startAt === null ? Date.now() - s.t < 3 * 3600e3 : s.startAt > Date.now() - 3 * 3600e3)) {
-        void eventByCode(s.code).then((e) => e && enter(e, { host: s.host, startAt: s.startAt })).catch(() => {});
+      const s = saved();
+      if (s && (s.startAt === null ? Date.now() - s.t < 3 * 3600e3 : s.startAt > now() - 3 * 3600e3)) {
+        const fresh = Date.now() - s.t < 90_000; // simple rechargement : on revient dans le salon
+        void eventByCode(s.code).then(async (e) => { if (!e) return; await enter(e, { host: s.host, startAt: s.startAt }); if (fresh && h.page() === 'home') h.showPage('group'); }).catch(() => {});
       }
     } catch { /* rien à reprendre */ }
   }
@@ -515,7 +553,7 @@ export function setupGroup(h: GroupHost) {
     get together() { return started && !finished && ev?.kind === 'sortie' && tog.checked; },
     /** la sortie est terminée ou remise à zéro : je quitte la route, pas le salon */
     endRide() { if (started) leave(); },
-    countdown: () => (startAt !== null && !started && startAt > Date.now() && startAt - Date.now() <= 10_000 ? Math.ceil((startAt - Date.now()) / 1000) : undefined),
+    countdown: () => (startAt !== null && !started && startAt > now() && startAt - now() <= 10_000 ? Math.ceil((startAt - now()) / 1000) : undefined),
   };
 }
 
