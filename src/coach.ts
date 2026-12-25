@@ -18,8 +18,12 @@ export function unlockAudio() {
   try { ctx ??= new AudioContext(); if (ctx.state === 'suspended') void ctx.resume(); } catch { /* pas d'audio */ }
 }
 
-export function beep(freq = 880, ms = 120, vol = 0.25) {
-  if (!coachOn()) return;
+/** Sonnerie d'un appel : elle sonne même si le coach vocal est coupé. */
+export function ringTone() { [0, 180, 360].forEach((t, i) => setTimeout(() => tone([660, 880, 1100][i], 170, 0.3), t)); }
+
+export function beep(freq = 880, ms = 120, vol = 0.25) { if (coachOn()) tone(freq, ms, vol); }
+
+function tone(freq: number, ms: number, vol: number) {
   try {
     ctx ??= new AudioContext();
     const o = ctx.createOscillator(), g = ctx.createGain();

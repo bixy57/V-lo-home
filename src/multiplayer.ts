@@ -192,9 +192,9 @@ export class Multiplayer {
   active() {
     if (!this.racing) return [];
     const now = Date.now();
-    // entre deux messages, on prolonge la position avec la dernière vitesse connue (max 3 s)
+    // entre deux messages, on prolonge la position avec la dernière vitesse connue (max 3 s) ; sans nouvelles, il s'arrête
     return [...this.riders.values()].filter((r) => now - r.at < 30000)
-      .map((r) => ({ ...r, d: r.d + (r.speed / 3.6) * Math.min(3, (now - r.at) / 1000) }));
+      .map((r) => ({ ...r, speed: now - r.at < 3500 ? r.speed : 0, d: r.d + (r.speed / 3.6) * Math.min(3, (now - r.at) / 1000) }));
   }
 }
 

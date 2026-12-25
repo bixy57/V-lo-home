@@ -25,6 +25,7 @@ export interface LinkOpts {
 /** Liaison directe avec un appareil. Si elle tombe, l'appelant recommence de zéro jusqu'à ce qu'elle revienne. */
 export class Link {
   private pc?: RTCPeerConnection;
+  /** part de l'heure : après une reprise, un nouvel appel n'est jamais pris pour un ancien */
   private n = 0;
   private since = Date.now();
   private jobs: Promise<unknown> = Promise.resolve();
@@ -66,7 +67,7 @@ export class Link {
     if (!this.o.caller || this.closed) return;
     this.since = Date.now();
     this.run(async () => {
-      const pc = this.fresh(this.n + 1);
+      const pc = this.fresh(Math.max(this.n + 1, Date.now()));
       for (const k of this.o.kinds) pc.addTransceiver(k);
       await this.attach(pc);
       await pc.setLocalDescription(await pc.createOffer());

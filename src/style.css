@@ -530,6 +530,9 @@ body.riding .call { bottom: calc(232px + env(safe-area-inset-bottom)); }
 /* téléphone couché : une seule ligne, sous le profil */
 @media (orientation: landscape) and (max-height: 520px) and (min-width: 640px) { body.riding .call { flex-direction: row-reverse; align-items: flex-end; } body.riding .call:not(.large) .call-tile { width: 88px; height: 62px; } body.riding .call-tile.self { display: none; } }
 @media (min-width: 1000px) and (min-height: 700px) { .call:not(.large) .call-tile { width: 176px; height: 132px; } .call-tiles { max-width: 400px; } .call.large .call-tile { width: 280px; height: 210px; } body.riding .call.large .call-tiles { max-width: 60vw; } }
+.ring-card { position: fixed; z-index: 95; left: 12px; right: 12px; max-width: 480px; margin: 0 auto; top: calc(68px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: #121518; color: #f4f2ec; box-shadow: 0 0 0 2px #4fcf86, 0 8px 30px rgba(0,0,0,.5); }
+.ring-card.hidden { display: none; } .ring-card div { flex: 1; min-width: 0; } .ring-card b { display: block; font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ring-card small { opacity: .8; }
+.ring-card .round { width: 56px; height: 56px; color: #fff; flex: none; } .ring-card .no { background: #d8322a; } .ring-card .no .i { rotate: 135deg; } .ring-card .yes { background: #1f8f4e; }
 body.in-call #page-group { padding-bottom: 260px; }
 
 .credit3d { position: absolute; right: 6px; bottom: 2px; z-index: 2; margin: 0; font-size: 9px; line-height: 1.2; color: rgba(255,255,255,.72); text-shadow: 0 1px 2px rgba(0,0,0,.6); }

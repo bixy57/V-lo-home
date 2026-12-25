@@ -4,6 +4,7 @@ import type { Multiplayer } from './multiplayer';
 import type { TvLink, TvCall } from './tvlink';
 import { every, onWake } from './background';
 import { $, esc, ico, show, toast } from './ui';
+import { ringTone } from './coach';
 
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
 
@@ -41,11 +42,27 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     t.querySelector('b')!.textContent = initials(name);
     t.querySelector('span')!.innerHTML = esc(name) + note;
   }
-  let seen = new Set<string>();
+  let askedAt = 0;
+  /** appels déjà annoncés : une coupure de réseau ne refait pas sonner */
+  const seen = new Set<string>();
+  // ---- Appel entrant : ça sonne jusqu'à ce qu'on réponde, qu'on refuse, ou 40 s ----
+  const RING_MS = 40_000;
+  let ringing = 0, stopRing: (() => void) | undefined;
+  function ring(names: string) {
+    $('ring-who').textContent = names;
+    show('ring', true);
+    if (stopRing) return;
+    ringing = Date.now();
+    const once = () => { ringTone(); navigator.vibrate?.([400, 200, 400]); };
+    once();
+    stopRing = every(3000, () => { if (Date.now() - ringing > RING_MS) unring(); else once(); });
+  }
+  function unring() { if (!stopRing) return; stopRing(); stopRing = undefined; navigator.vibrate?.(0); show('ring', false); }
   function render() {
     const inCall = !!call.me, view = call.view();
     const others = mp.members.filter((m) => m.id !== mp.id && m.call);
     show('call', inCall);
+    if (!inCall) askedAt = 0; else askedAt ||= Date.now();
     document.body.classList.toggle('in-call', inCall);
     if (inCall) {
       const keep = new Set(view.map((p) => p.sid));
@@ -53,6 +70,8 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
       if (call.cam) { keep.add('me'); tile('me', 'Toi', call.cam, 'self', ''); }
       for (const [id, t] of tiles) if (!keep.has(id)) { t.remove(); tiles.delete(id); }
       show('call-alone', !view.length);
+      const rest = mp.members.filter((m) => m.id !== mp.id).map((m) => m.name);
+      $('call-alone').textContent = rest.length ? (Date.now() - askedAt < RING_MS ? `Ça sonne chez ${rest.join(', ')}…` : 'Pas de réponse pour l’instant. Reste en ligne ou raccroche.') : 'Tu es seul dans le groupe : envoie le lien.';
       $('call-mic').innerHTML = ico(call.me!.mic ? 'mic' : 'micoff');
       $('call-mic').classList.toggle('cut', !call.me!.mic);
       $('call-mic').setAttribute('aria-label', call.me!.mic ? 'Couper mon micro' : 'Rouvrir mon micro');
@@ -67,14 +86,15 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     const who = others.map((m) => m.name).join(', ');
     $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Ouverture du micro…' : others.length ? 'Rejoindre l’appel' : 'Se parler en roulant'}`;
     $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Voix, et caméra si tu veux. Mets des écouteurs pour éviter l’écho.';
-    const now = new Set(others.map((m) => m.call!.sid));
     const fresh = others.find((m) => !seen.has(m.call!.sid));
-    if (fresh && can && !inCall && !call.joining) toast(`<b>${esc(fresh.name)}</b> est en appel. Touche ${ico('call')} pour lui parler.`);
-    seen = now;
+    if (!can || inCall || call.joining || !others.length) unring();
+    else if (fresh || stopRing) ring(who);
+    for (const m of others) seen.add(m.call!.sid);
     toTv();
   }
   const enter = async () => { await o.name(); if (mp.joined) await call.join(); };
-  $('ride-call').onclick = $('lob-call-go').onclick = () => void enter();
+  $('ride-call').onclick = $('lob-call-go').onclick = $('ring-yes').onclick = () => void enter();
+  $('ring-no').onclick = unring;
   $('call-mic').onclick = () => void call.toggleMic();
   $('call-cam').onclick = () => void call.toggleCam();
   const end = () => { if (!call.me && !call.joining) return; call.hangup(); o.onEnd(); };
@@ -105,7 +125,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
   tv.onCall = (m) => { for (const r of relays.values()) if (r.id === m.id) r.link.signal(m); };
 
   every(500, () => { call.tick(); for (const r of relays.values()) r.link.check(); });
-  every(3000, () => toTv(true));
+  every(3000, () => { toTv(true); if (call.me) render(); });
   onWake(() => void call.revive());
   document.addEventListener('visibilitychange', () => void call.revive());
   addEventListener('online', () => void call.revive());

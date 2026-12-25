@@ -1251,6 +1251,8 @@ function advanceVirtual(grade: number, cda: number, mass: number) {
   const rider = { massKg: mass, cda, crr: env.crr, rho: env.rho, wind: env.wind, eta: env.eta };
   const auto = trainer instanceof SimulatedTrainer && trainer.simMode === 'auto';
   let dist = 0;
+  // À l'arrêt sans pédaler, on garde les freins : personne ne part tout seul parce que la route descend ou que le vent pousse.
+  if (virtSpeed < 0.3 && (live.powerW ?? 0) < 5) { virtSpeed = 0; if (isSim() && !gearUsed()) live.cadenceRpm = 0; return 0; }
   // C'est la puissance MESURÉE (home trainer ou capteur de puissance) qui fait avancer le cycliste :
   // le rapport engagé change l'effort demandé au home trainer, donc la puissance, donc la vitesse.
   // Sans pédaler, roue libre : la pente, le roulement et l'air ralentissent ou accélèrent la roue.
