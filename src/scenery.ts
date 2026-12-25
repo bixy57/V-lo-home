@@ -131,8 +131,8 @@ export class Scenery {
   /** Survol d'un monument, puis retour derrière le cycliste ; sans argument, arrête le survol. */
   flyover(l?: Look) { this.pendingLook = this.world && this.worldRoute === this.route ? undefined : l; if (!this.pendingLook) this.world?.flyover(l); }
   private pendingLook?: Look;
-  /** Démo lancée le soir : plein jour et beau temps, sans toucher au choix enregistré. */
-  daylight = false;
+  /** Heure imposée par le parcours, par beau temps, sans toucher au choix enregistré : plein jour pour la démo, nuit pour une course nocturne. */
+  daylight: false | 'day' | 'night' = false;
 
   /** Ambiance : heure ('auto' = heure réelle) et météo, gardées sur le téléphone. */
   get ambience(): { time: string; weather: string } {
@@ -151,7 +151,7 @@ export class Scenery {
   /** Peint le ciel du moment ; appelé aussi en roulant pour suivre la météo et le soleil. */
   async paintSky() {
     if (!this.world) return;
-    const a = this.daylight ? { time: 'day', weather: 'clear' } : this.ambience, m = await import('./world3d');
+    const a = this.daylight ? { time: this.daylight, weather: 'clear' } : this.ambience, m = await import('./world3d');
     const t = (a.time === 'auto' ? m.realTimeOfDay() : a.time) as import('./world3d').TimeOfDay;
     this.world?.setAmbience(t, (a.weather === 'live' ? 'clear' : a.weather) as import('./world3d').Weather, this.daylight ? undefined : this.live?.());
   }

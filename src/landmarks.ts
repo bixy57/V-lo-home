@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
 import { enrich } from './look';
 import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
-import { allemands, CHURCHES, church, gare, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
+import { allemands, arsenal, CHURCHES, church, gare, gouverneur, gymnase, halle, justice, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
 import { nancy } from './nancy';
 import { NANCY } from './nancydata';
 import { weatherize } from './sky';
@@ -25,6 +25,8 @@ export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** r
   { id: 'maximin', lat: 49.115844, lon: 6.183741, clear: 1, box: [0.907, -0.42, -22, 22, -14, 14] },
   { id: 'eucaire', lat: 49.118016, lon: 6.184088, clear: 1, box: [0.979, -0.204, -26, 26, -14, 14] },
   { id: 'stade', lat: 49.109774, lon: 6.159522, clear: 1, box: [0.829, 0.559, -125, 92, -70, 90] }, { id: 'saintlouis', lat: 49.1166, lon: 6.1793, clear: 1, box: [1, 0, -62, -30, -21, 44] }, { id: 'saintlouis-nord', lat: 49.1166, lon: 6.1793, clear: 1, box: [0.985, -0.17, -48, -18, -72, -28] },
+  { id: 'arsenal', lat: 49.114816, lon: 6.171186, clear: 1, box: [0.835, 0.55, -50, 3, -3, 93] }, { id: 'justice', lat: 49.117525, lon: 6.170594, clear: 1, box: [0.8, 0.6, -4, 80, -6, 76] }, { id: 'gouverneur', lat: 49.1137, lon: 6.1685, clear: 1, box: [1, 0, -20, 22, 5, 70] },
+  { id: 'gymnase-cuvry', lat: 49.038014, lon: 6.161798, clear: 60, any: 2000 }, { id: 'halle-cuvry', lat: 49.039118, lon: 6.16189, clear: 9, any: 350 },
   { id: 'nec', lat: 49.0615, lon: 6.1629, clear: 25, any: 2000 }, { id: 'mairie-marly', lat: 49.05995, lon: 6.1548, clear: 0 }, { id: 'mairie-cuvry', lat: 49.04152, lon: 6.15959, clear: 9, any: 300 },
   // mêmes modèles que dans la démo, posés sur tout parcours voisin
   { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 },
@@ -599,6 +601,21 @@ function restos(s: Site, g: Ground, rings: Pt[][], count: number[]) {
   s.signs.push({ t: signs(), b: S });
 }
 
+/** Monuments mis en lumière la nuit, comme en vrai. */
+const LIT = new Set(['cathedrale', 'temple', 'opera', 'sacrecoeur', 'pompidou', 'gare', 'allemands', 'serpenoise', 'templiers', 'saintlouis', 'arsenal', 'justice', 'gouverneur', 'aqueduc', 'duroc', ...Object.keys(CHURCHES)]);
+/** Projecteurs au sol : la pierre s'éclaire du bas vers le haut (attribut `lit` = hauteur + 1, 0 = pas éclairé). */
+function floodlit(m: THREE.Material, uFlood: { value: number }) {
+  const before = m.onBeforeCompile, was = m.customProgramCacheKey();
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r);
+    s.uniforms.uFlood = uFlood;
+    s.vertexShader = `attribute float lit; varying float vLit; varying float vSide;\n${s.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = lit; vSide = 1.0 - abs(normal.y);');
+    s.fragmentShader = `uniform float uFlood; varying float vLit; varying float vSide;\n${s.fragmentShader}`.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uFlood > 0.0 && vLit > 0.0) totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.4) * uFlood * (0.12 + 0.88 * vSide) * (0.3 + 0.7 * exp(-max(0.0, vLit - 1.0) / 20.0));`);
+  };
+  m.customProgramCacheKey = () => `${was}-lit`;
+}
+
 interface Item { id: string; x: number; z: number; rings: Pt[][]; hs: number[]; group?: THREE.Group; none?: boolean }
 
 export class Landmarks {
@@ -607,6 +624,7 @@ export class Landmarks {
   private stone: THREE.MeshLambertMaterial;
   private plain = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   private skin: THREE.MeshMatcapMaterial;
+  private flood = { value: 0 };
   private t = 0;
   constructor(private g: Ground, small: boolean) {
     const n = small ? 1024 : 2048;
@@ -614,6 +632,7 @@ export class Landmarks {
     this.skin = new THREE.MeshMatcapMaterial({ matcap: steel(), side: THREE.DoubleSide });
     enrich(this.stone, 'wall'); enrich(this.plain, 'wall');
     weatherize(this.stone); weatherize(this.plain);
+    floodlit(this.stone, this.flood); floodlit(this.plain, this.flood);
   }
   add(D: RealData) {
     const kx = kxAt(this.g.lat), X0 = (D.lon - this.g.lon) * kx, sx = kx / kxAt(D.lat) / 10, Z0 = -(D.lat - this.g.lat) * KZ;
@@ -664,16 +683,23 @@ export class Landmarks {
     else if (i.id === 'stade') stade((s = new Site(i.x, i.z, at(0, 0), 0.829, 0.559)));
     else if (i.id === 'saintlouis') { const y0 = at(-30, 0); saintLouis((s = new Site(i.x, i.z, y0)), (u, v) => at(u, v) - y0); }
     else if (i.id === 'nec') nec((s = new Site(i.x, i.z, at(-34, 6))));
+    else if (i.id === 'arsenal') arsenal((s = new Site(i.x, i.z, at(-8, 58), 0.835, 0.55)));
+    else if (i.id === 'justice') justice((s = new Site(i.x, i.z, at(8, 32), 0.8, 0.6)));
+    else if (i.id === 'gouverneur') gouverneur((s = new Site(i.x, i.z, at(12, 24))));
+    else if (i.id === 'gymnase-cuvry') gymnase((s = new Site(i.x, i.z, at(30, -14), 0.504, 0.864)));
+    else if (i.id === 'halle-cuvry') halle((s = new Site(i.x, i.z, at(0, 0), 0.504, 0.864)));
     else if (i.id === 'mairie-marly') mairie((s = new Site(i.x, i.z, at(-14, 6))), [-25, -7], [-2, 11], [-0.616, 0.788], 5.4);
     else if (i.id === 'mairie-cuvry') mairieCuvry((s = new Site(i.x, i.z, at(0, -14), 0.92, -0.392)));
     else if (i.id === 'muse') muse((s = new Site(i.x, i.z, at(-40, 0), 0.9945, -0.105)));
     else if (i.id === 'cuvry') cuvry((s = new Site(i.x - 3, i.z - 3, at(4, 10), 0.953, -0.302)));
     else { const q = nancy(i.id, i.x, i.z, g); if (!q) { i.none = true; return; } s = q; }
-    const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e); };
+    const add = (b: Buf, m: THREE.Material, own = false) => { const e = b.mesh(m); if (!e) return; e.castShadow = true; e.matrixAutoUpdate = false; if (own) e.userData.own = true; G.add(e);
+      if (LIT.has(i.id) && !own) { const p = e.geometry.getAttribute('position'); e.geometry.setAttribute('lit', new THREE.BufferAttribute(Float32Array.from({ length: p.count }, (_, k) => Math.max(0, p.getY(k) - s.y) + 1), 1)); }
+    };
     add(s.stone, this.stone); add(s.plain, this.plain); add(s.skin, this.skin);
     for (const q of s.signs) add(q.b, new THREE.MeshLambertMaterial({ map: q.t, vertexColors: true, emissive: '#ffffff', emissiveMap: q.t, emissiveIntensity: 0.25 }), true);
     this.group.add(G);
   }
-  setNight(time: string) { this.stone.emissiveIntensity = time === 'night' ? 1 : time === 'evening' ? 0.45 : 0; this.skin.color.set(time === 'night' ? '#2c3a4c' : time === 'evening' ? '#d9b8a0' : '#ffffff'); }
+  setNight(time: string) { this.flood.value = time === 'night' ? 0.5 : time === 'evening' ? 0.12 : 0; this.stone.emissiveIntensity = time === 'night' ? 1 : time === 'evening' ? 0.45 : 0; this.skin.color.set(time === 'night' ? '#2c3a4c' : time === 'evening' ? '#d9b8a0' : '#ffffff'); }
   dispose() { this.group.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); }); for (const m of [this.stone, this.plain]) { m.map?.dispose(); m.emissiveMap?.dispose(); m.dispose(); } this.skin.matcap?.dispose(); this.skin.dispose(); this.group.removeFromParent(); }
 }

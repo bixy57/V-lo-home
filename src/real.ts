@@ -3,6 +3,7 @@
 // OpenStreetMap par Overpass pour les commerces et le reste du monde, relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
 import { positionAt, type Route } from './route';
 import { fromIgn } from './ign';
+import { findSpans, type Spans } from './spans';
 import { scan } from './lidar';
 import { facades } from './facade';
 
@@ -29,6 +30,8 @@ export interface RealData {
   /** surfaces : genre (voir AREA), contour puis trous */
   a: [number, ...Ring[]][];
   l: [string, Ring][];
+  /** terrains de sport : genre et contour */
+  f?: ['foot' | 'tennis' | 'multi', Ring][];
   /** objets : genre, position (dm), puis hauteur (dm) d'un arbre relevé */
   n: [string, number, number, number?][];
   p: [PlaceKind, string, number, number][];
@@ -58,6 +61,8 @@ const tileY = (lat: number) => { const r = (lat * Math.PI) / 180; return ((1 - M
 /** Altitudes réelles autour du parcours. */
 export class Dem {
   private tiles = new Map<string, Float32Array>();
+  /** ponts relevés le long du parcours (France) */
+  spans?: Spans;
   static async load(route: Route): Promise<Dem | undefined> {
     const want = new Set<string>(), k = kxAt(route.points[0].lat);
     for (let d = 0; d <= route.lengthM; d += 600) {
@@ -65,13 +70,15 @@ export class Dem {
       for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) want.add(`${Math.floor(tileX(p.lon + (a * 1300) / k))}/${Math.floor(tileY(p.lat + (b * 1300) / KZ))}`);
     }
     if (want.size > 90) return undefined; // parcours immense : trop à télécharger
-    const dem = new Dem();
+    const dem = new Dem(), o = route.points[0];
+    const spans = covered(o.lat, o.lon) ? findSpans(route, AbortSignal.timeout(7000)).then((s) => { dem.spans = s; }, () => {}) : undefined;
     const list = [...want];
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
         for (let key = list.pop(); key; key = list.pop()) dem.tiles.set(key, await tile(key, covered(route.points[0].lat, route.points[0].lon)));
       }));
     } catch { return undefined; }
+    await spans;
     return dem;
   }
   private px(x: number, y: number) {
@@ -126,7 +133,7 @@ async function shipped(route: Route): Promise<RealData | undefined> {
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const CHUNK = 3000;
-const CACHE = 'vraies-rues-14';
+const CACHE = 'vraies-rues-16';
 
 interface El { type: string; id: number; tags?: Record<string, string>; lat?: number; lon?: number; geometry?: ({ lat: number; lon: number } | null)[]; members?: { type: string; role: string; geometry?: ({ lat: number; lon: number } | null)[] }[] }
 

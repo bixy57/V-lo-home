@@ -8,6 +8,17 @@ interface Stop { name: string; lat: number; lon: number; look?: Look }
 export interface Halt extends Stop { d: number }
 
 const STOPS: Record<string, Stop[]> = {
+  'nocti-run': [
+    { name: 'Place de la Comédie', lat: 49.1215, lon: 6.1738, look: { lat: 49.12165, lon: 6.1727, r: 100, up: 34, aim: 6, a0: 25, a1: 110 } },
+    { name: 'Porte des Allemands', lat: 49.1179, lon: 6.1847, look: { lat: 49.1178, lon: 6.1856, r: 75, up: 26, aim: 6, a0: 200, a1: 100 } },
+    { name: 'Place Saint-Louis', lat: 49.1164, lon: 6.1789, look: { lat: 49.1164, lon: 6.1785, r: 75, up: 42, aim: 4, a0: 60, a1: 150 } },
+    { name: 'Arsenal', lat: 49.1148, lon: 6.1713, look: { lat: 49.1146, lon: 6.1706, r: 105, up: 40, aim: 5, a0: 290, a1: 200 } },
+    { name: 'Palais du Gouverneur', lat: 49.1133, lon: 6.1671, look: { lat: 49.1133, lon: 6.1686, r: 60, up: 28, aim: 6, a0: 40, a1: -40 } },
+    { name: 'Plan d’eau', lat: 49.1154, lon: 6.1624 },
+    { name: 'Temple Neuf', lat: 49.1195, lon: 6.1699, look: { lat: 49.12066, lon: 6.17195, r: 100, up: 34, aim: 17, a0: 120, a1: 0 } },
+    { name: 'Palais de justice', lat: 49.1191, lon: 6.1714, look: { lat: 49.1172, lon: 6.1706, r: 95, up: 40, aim: 8, a0: 300, a1: 200 } },
+    { name: 'Cathédrale de Metz', lat: 49.1204, lon: 6.1762, look: { lat: 49.12022, lon: 6.17565, r: 150, up: 62, aim: 32, a0: 175, a1: 40 } },
+  ],
   'demo-michael': [
     { name: 'Église de Cuvry', lat: 49.0439, lon: 6.15936, look: { lat: 49.04402, lon: 6.1592, r: 48, up: 20, aim: 8, a0: 20, a1: 110 } },
     { name: 'EHPAD de Cuvry', lat: 49.04208, lon: 6.15694, look: { lat: 49.0420, lon: 6.1535, r: 105, up: 42, aim: 0, a0: 15, a1: 120 } },

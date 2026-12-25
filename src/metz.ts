@@ -271,3 +271,85 @@ export function mairieCuvry(s: Site) {
   for (let u = -1.6; u < 14; u += 3.1) for (const [v, k] of [[-10.03, -1], [7.63, 1]]) if (k > 0 || u < 3 || u > 7) s.bar(u + 0.6, v, 1, 1, 1.9, 0.04, '#46545e');
   s.bar(5.7, -10.03, 0, 1.9, 3, 0.05, '#33424c'); mairie(s, [1, -10], [11, -10], [0, -1], 4.6);
 }
+/** Gymnase de Cuvry : grande salle bardée de métal, aile basse des vestiaires au nord-est, lanterneaux blancs. u : le long de la salle, vers le parvis. */
+export function gymnase(s: Site) {
+  const B = '#dcdcd6', M = '#8d9da8', R = '#8396a2', D = '#5d6b75', ridge = 10.5, eave = 9, V = -24.7, U = -56;
+  // grande salle : soubassement clair, bardage nervuré, bandeau translucide
+  for (const [a, b, o] of [[[U, 0], [0, 0], [0, 1]], [[U, V], [0, V], [0, -1]], [[U, V], [U, 0], [-1, 0]], [[0, V], [0, 0], [1, 0]]] as [Pt, Pt, Pt][]) { s.wall(a, b, -2, 3, SMOOTH, B, 1, o); s.wall(a, b, 3, eave, SMOOTH, M, 1, o); }
+  for (const u of [U, 0]) s.tri(s.p(u, V, eave), s.p(u, 0, eave), s.p(u, V / 2, ridge), s.dir(u ? -1 : 1, 0), M);
+  for (let u = U + 0.8; u < 0; u += 0.8) { s.bar(u, 0.03, 3, 0.05, eave - 3, 0.03, '#7c8c97'); if (u < -6) s.bar(u, V - 0.03, 5, 0.05, eave - 5, 0.03, '#7c8c97'); }
+  for (let v = V + 0.8; v < 0; v += 0.8) for (const u of [U - 0.03, 0.03]) s.bar(u, v, 3, 0.03, eave - 3, 0.05, '#7c8c97');
+  s.bar(U / 2, 0.06, 6.4, -U / 2 - 2, 1.5, 0.05, '#dfe8ea'); for (let u = U + 5; u < -3; u += 3) s.bar(u, 0.1, 6.4, 0.05, 1.5, 0.05, '#9aa6ad');
+  for (const u of [-50, -28, -6]) s.bar(u, 0.05, 0, 0.95, 2.3, 0.06, D);
+  s.gable(U - 0.4, 0.4, V - 0.3, 0.3, eave, ridge - eave + 0.05, R);
+  for (const v of [V - 0.3, 0.3]) s.bar(U / 2, v, eave - 0.22, -U / 2 + 0.4, 0.26, 0.12, D);
+  // aile basse
+  const W = -37.2, h0 = 3.9, h1 = 4.7, q = (a: Pt, b: Pt, o: Pt) => s.wall(a, b, -2, h0, SMOOTH, B, 1, o);
+  q([-64.6, W], [-6, W], [0, -1]); q([-64.6, W], [-64.6, -12.2], [-1, 0]); q([-64.6, -12.2], [U, -12.2], [0, 1]); q([-6, W], [-6, V], [1, 0]);
+  s.plain.color(R, 0.97).quad(s.p(-65, W - 0.4, h0), s.p(-5.6, W - 0.4, h0), s.p(-5.6, V, h1), s.p(-65, V, h1), s.dir(0, h0 - h1, -V + W));
+  s.plain.quad(s.p(-65, V, h1), s.p(U, V, h1), s.p(U, -11.8, h0), s.p(-65, -11.8, h0), s.dir(0, 0, 1));
+  s.bar(-35.3, W - 0.4, h0 - 0.3, 29.7, 0.36, 0.1, D); s.bar(-5.6, (W + V) / 2, h0 - 0.3, 0.1, 0.5, 6.4, D); s.bar(-65, (W - 12) / 2, h0 - 0.3, 0.1, 0.36, 12.6, D);
+  for (const u of [-46, -27]) s.bar(u, V - 2, h1 - 0.1, 7.5, 0.5, 0.9, '#f2f5f5');
+  // fenêtres hautes des vestiaires, portes côté terrain, entrée vitrée sur le parvis
+  for (let u = -61; u < -9; u += 4.2) { const k = Math.round((u + 61) / 4.2) % 4 === 2; s.bar(u, W - 0.03, k ? 0 : 2, k ? 0.95 : 1.3, k ? 2.25 : 0.85, 0.05, k ? D : '#4b5a64'); if (!k) s.bar(u, W - 0.05, 2, 0.04, 0.85, 0.06, '#e8eaea'); }
+  s.bar(-5.97, -31.3, 0, 0.05, 2.7, 3.6, '#4d626f'); for (let v = -34.9; v < -27.6; v += 1.2) s.bar(-5.9, v, 0, 0.06, 2.75, 0.05, '#eef0f0'); s.bar(-4.9, -31.3, 2.75, 1.2, 0.16, 4.2, '#e9ebea');
+  for (const v of [-35, -27.6]) s.bar(-3.9, v, 0, 0.07, 2.75, 0.07, D);
+  s.sign('GYMNASE', '#e9ebea', '#34424c', [-3.65, -28.6], [-3.65, -34], 2.95, 3.75);
+}
+/** Halle de toile blanche à côté du gymnase : voûte légère sur arceaux, ouverte aux deux bouts. */
+export function halle(s: Site) {
+  const N = 10, A = 8.6, P = (i: number): [number, number] => { const t = -1 + (2 * i) / N; return [1 + t * A, 3 + 2.6 * (1 - t * t)]; };
+  for (let i = 0; i < N; i++) { const [u0, h0] = P(i), [u1, h1] = P(i + 1); s.plain.color('#f5f6f4', 0.94 + 0.06 * Math.sin((i / N) * 3.1)).quad(s.p(u0, -11.5, h0), s.p(u1, -11.5, h1), s.p(u1, 12, h1), s.p(u0, 12, h0), s.dir(h0 - h1, 0, u1 - u0)); }
+  for (let v = -11.5; v < 12.1; v += 4.7) { for (const u of [1 - A, 1 + A]) s.bar(u, v, -1, 0.1, 4, 0.1, '#c9ced0'); for (let i = 0; i < N; i++) { const [u0, h0] = P(i), [u1, h1] = P(i + 1); s.strut([u0, v, h0 - 0.22], [u1, v, h1 - 0.22], 0.06, 0.12, '#c9ced0'); } }
+  for (const u of [1 - A, 1 + A]) s.bar(u, 0.2, 0, 0.04, 1.1, 11.7, '#eceeed');
+}
+/** Rangée de fenêtres rectangulaires encadrées, posées sur un mur parallèle à u ou à v. k : côté extérieur. */
+function windows(s: Site, along: 'u' | 'v', at: number, k: number, a: number, b: number, step: number, y: number, w: number, h: number, frame: string, pediment = false) {
+  const n = Math.max(1, Math.round((b - a) / step));
+  for (let i = 0; i < n; i++) {
+    const t = a + ((i + 0.5) * (b - a)) / n, bar = (d: number, dt: number, y0: number, hw: number, hh: number, col: string) => (along === 'u' ? s.bar(t + dt, at + k * d, y0, hw, hh, 0.05, col) : s.bar(at + k * d, t + dt, y0, 0.05, hh, hw, col));
+    bar(0.04, 0, y - 0.18, w / 2 + 0.2, h + 0.38, frame); bar(0.09, 0, y, w / 2, h, '#3a464f'); bar(0.13, 0, y, 0.045, h, '#ece8dc'); bar(0.13, 0, y + h * 0.6, w / 2, 0.07, '#ece8dc');
+    if (pediment) bar(0.16, 0, y + h + 0.3, w / 2 + 0.35, 0.2, frame);
+  }
+}
+/** L'Arsenal : ancien arsenal militaire en U, longues ailes de pierre blonde à arcades, cour ouverte sur Saint-Pierre-aux-Nonnains. */
+export function arsenal(s: Site) {
+  const J = '#ddcba2', R = '#b9b19d';
+  const wing = (u0: number, u1: number, v0: number, v1: number) => { s.block(u0, u1, v0, v1, -3, 13.2, J, C.blank, Math.max(1, Math.round(Math.max(u1 - u0, v1 - v0) / 8))); s.block(u0 - 0.18, u1 + 0.18, v0 - 0.18, v1 + 0.18, 6.9, 7.25, '#cfbc92', SMOOTH); s.block(u0 - 0.4, u1 + 0.4, v0 - 0.4, v1 + 0.4, 12.8, 13.4, '#cfbc92', SMOOTH); };
+  wing(-45.5, 0, 0, 17); wing(-46, 0, 73.3, 90); wing(-12.9, -0.4, 17, 73.3);
+  hip(s, -45.5, 0, 0, 17, 13.4, 3, R); hip(s, -46, 0, 73.3, 90, 13.4, 3, R); s.gable(-13.3, 0, 12, 78, 13.4, 2.6, R, 'v');
+  const run = (along: 'u' | 'v', at: number, k: number, a: number, b: number) => { const n = Math.round((b - a) / 4.6); for (let i = 0; i < n; i++) { const t = a + ((i + 0.5) * (b - a)) / n; bay(s, along === 'u' ? t : at, along === 'u' ? at : t, along, k, 2.7, 0.4, 4.2, J); bay(s, along === 'u' ? t : at, along === 'u' ? at : t, along, k, 1.7, 8.1, 10.6, J); } };
+  run('u', 0, -1, -45, -0.5); run('u', 90, 1, -45.5, -0.5); run('u', 17, 1, -45, -13.5); run('u', 73.3, -1, -45.5, -13.5); run('v', -12.9, -1, 17.5, 73); run('v', 0, 1, 0.5, 89.5); run('v', -45.5, -1, 1, 16); run('v', -46, -1, 74, 89.5);
+  for (let i = 0; i < 4; i++) s.block(-42 + i * 1.2, -17 - i * 1.2, 22 + i * 1.2, 68 - i * 1.2, -0.6, 0.25 + i * 0.16, '#e6e1d4', SMOOTH); // toit-terrasse de la salle, en gradins
+  s.sign('ARSENAL', '#d8c79e', '#4a3f2c', [0.25, 48.5], [0.25, 41.5], 11.1, 12.4);
+}
+/** Palais de justice : ancien palais du gouverneur militaire (XVIIIe siècle), quatre ailes autour d'une cour, pierre blonde et toits d'ardoise. */
+export function justice(s: Site) {
+  const J = '#d6c49a', K = '#c6b388', R = '#7b858d';
+  const wing = (u0: number, u1: number, v0: number, v1: number, h: number, rise: number) => {
+    s.block(u0, u1, v0, v1, -3, h, J, C.blank, Math.max(1, Math.round(Math.max(u1 - u0, v1 - v0) / 8))); s.block(u0 - 0.3, u1 + 0.3, v0 - 0.3, v1 + 0.3, -3, 1, K, SMOOTH);
+    for (const y of [6.6, h - 0.8]) if (y < h) s.block(u0 - 0.35, u1 + 0.35, v0 - 0.35, v1 + 0.35, y, y + (y > 7 ? 0.8 : 0.35), K, SMOOTH);
+    if (rise) hip(s, u0, u1, v0, v1, h, rise, R);
+  };
+  wing(0, 21, 0, 71, 20.4, 5.2); wing(0, 74, 52, 71, 20.4, 5.2); wing(20, 66, 8, 19, 18.6, 4.6); wing(62, 75, -1, 19.5, 20.4, 5); wing(64, 75, 19, 52.5, 9.2, 0);
+  const floors = (along: 'u' | 'v', at: number, k: number, a: number, b: number) => { windows(s, along, at, k, a, b, 4.4, 2, 1.6, 3, K); windows(s, along, at, k, a, b, 4.4, 8, 1.7, 3.9, K, true); windows(s, along, at, k, a, b, 4.4, 14.6, 1.6, 2.6, K); };
+  floors('v', 0, -1, 1, 70); floors('u', 71, 1, 1, 73); floors('u', 0, -1, 1, 20); floors('u', 8, -1, 27, 61); floors('v', 74, 1, 53, 70); floors('v', 75, 1, 0, 19); floors('u', -1, -1, 63, 74); floors('v', 21, 1, 20, 51); floors('u', 52, -1, 22, 63); floors('u', 19, 1, 22, 61);
+  // entrée : portail à arcades et terrasse entre les deux pavillons
+  for (let i = 0; i < 5; i++) bay(s, 75, 24.5 + i * 5.6, 'v', 1, 3, 0, 4.6, J); for (let v = 20.5; v < 52; v += 0.75) s.bar(75, v, 9.2, 0.1, 0.9, 0.12, K); s.bar(75, 36, 10.1, 0.18, 0.2, 16, K);
+  s.sign('PALAIS DE JUSTICE', '#c9b78c', '#3a342a', [75.4, 41.5], [75.4, 30.5], 7, 8.3);
+}
+/** Palais du Gouverneur : château néo-Renaissance flamande, pignons à redents, hauts toits d'ardoise et tourelle. */
+export function gouverneur(s: Site) {
+  const J = '#dcc894', K = '#cbb681', R = '#4f565e';
+  const part = (cx: number, cz: number, ux: number, uz: number, fn: (q: Site) => void) => { const l = Math.hypot(ux, uz), P = s.p(cx, cz, 0), q = Object.assign(Object.create(Object.getPrototypeOf(s)) as Site, s, { X: P[0], Z: P[2], ux: ux / l, uz: uz / l }); fn(q); };
+  const block = (q: Site, L: number, w: number, eave: number, rise: number, ends: number[]) => {
+    q.block(-L, L, -w, w, -3, eave, J, C.blank, Math.round(L / 3)); q.block(-L - 0.2, L + 0.2, -w - 0.2, w + 0.2, 4.7, 5, K, SMOOTH); q.gable(-L, L, -w - 0.4, w + 0.4, eave, rise, R);
+    for (const e of [-1, 1]) { q.tri(q.p(e * L, -w, eave), q.p(e * L, w, eave), q.p(e * L, 0, eave + rise), q.dir(e, 0), J); if (!ends.includes(e)) continue;
+      for (let i = 0; i < 6; i++) { const h = eave + (rise * i) / 6, half = w * (1 - i / 6) + 0.35; q.bar(e * L, 0, h, 0.3, rise / 6 + 0.55, half, J); q.bar(e * L, 0, h + rise / 6 + 0.55, 0.38, 0.14, half + 0.08, K); } q.pin(e * L, 0, eave + rise + 0.6, 2.4, 0.35, K); windows(q, 'v', e * L + e * 0.3, e, -1.2, 1.2, 2.4, eave + 0.8, 1.3, 2.1, K); windows(q, 'v', e * L, e, -w + 0.6, w - 0.6, 3, 1, 1.4, 2.6, K); windows(q, 'v', e * L, e, -w + 0.6, w - 0.6, 3, 6, 1.4, 2.5, K); }
+    for (const k of [-1, 1]) { windows(q, 'u', k * w, k, -L + 0.8, L - 0.8, 3.2, 1, 1.4, 2.6, K); windows(q, 'u', k * w, k, -L + 0.8, L - 0.8, 3.2, 6, 1.4, 2.5, K); const m = Math.max(1, Math.round(L / 3.5)); for (let i = 0; i < m; i++) { const u = -L + ((i + 0.5) * 2 * L) / m; q.bar(u, k * w * 0.72, eave + 0.2, 0.75, 2.1, w * 0.26, J); q.bar(u, k * (w * 0.98 + 0.03), eave + 0.6, 0.45, 1.2, 0.04, '#3a464f'); q.cone(u, k * w * 0.72, 1.35, 0.05, eave + 2.3, eave + 4, 4, R, 0.785); } }
+    for (const u of [-L * 0.5, L * 0.45]) q.bar(u, 0.6, eave + rise - 1.2, 0.5, 3, 0.35, '#a8583f');
+  };
+  part(-7, 18, -0.36, 0.93, (q) => block(q, 11, 4.4, 9.4, 6.4, [-1])); part(-1.5, 36, 0.42, 0.91, (q) => block(q, 14, 6, 10, 7.6, [])); part(12.5, 57, 0.9, 0.42, (q) => block(q, 9, 7, 10, 8, [-1, 1])); part(3.5, 29.5, 0.91, -0.42, (q) => block(q, 6.5, 4.8, 10, 7.2, [1]));
+  s.cone(-0.5, 17, 2.3, 2.2, -3, 14, 14, J, 0, C.blank); s.cone(-0.5, 17, 2.7, 2.7, 13.6, 14.1, 14, K); s.cone(-0.5, 17, 2.7, 0.05, 14.1, 21.5, 14, R); s.cone(-0.5, 17, 0.1, 0.02, 21.3, 23.4, 6, '#c9a64a');
+  for (let i = 0; i < 5; i++) { const a = -0.9 + i * 0.75; for (const y of [2.5, 7, 11]) s.bar(-0.5 + Math.cos(a) * 2.2, 17 + Math.sin(a) * 2.2, y, 0.28, 1.6, 0.28, '#3a464f'); }
+}
