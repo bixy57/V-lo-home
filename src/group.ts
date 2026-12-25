@@ -426,6 +426,8 @@ export function setupGroup(h: GroupHost) {
   $('inv-go').onclick = async () => {
     const start = nowMode ? null : plannedStart();
     if (start && startError()) { renderWhen(); toast(startError()); return; }
+    if (inputOf('inv-route').value === '__current' && h.route()?.mine
+      && !confirm('Cette trace est à toi seul. Créer le groupe l’enregistre en ligne, et les invités verront d’où elle part (peut-être chez toi). Continuer ?')) return;
     await ensureName();
     const btn = $<HTMLButtonElement>('inv-go');
     btn.disabled = true; btn.textContent = 'Préparation du parcours…';

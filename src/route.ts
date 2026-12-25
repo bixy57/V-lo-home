@@ -19,6 +19,8 @@ export interface Route {
   real?: string;
   /** parcours public d'origine, quand celui-ci part de chez moi : seul lui peut être partagé */
   base?: Route;
+  /** trace importée par moi : elle ne quitte pas l'appareil sans mon accord */
+  mine?: boolean;
   /** mon point de départ, sur l'appareil seulement */
   start?: { lat: number; lon: number };
 }

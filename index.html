@@ -319,6 +319,11 @@
           <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
         </details>
       </div>
+      <section id="my-routes" class="hidden">
+        <h3 class="sect">Mes parcours</h3>
+        <div id="my-list" class="lib-list"></div>
+        <p class="hint">Gardés uniquement sur cet appareil.</p>
+      </section>
       <div id="lib-filters" class="chips">
         <button data-f="all" class="chip-f on">Tous</button>
         <button data-f="loop" class="chip-f">Boucles</button>
@@ -360,7 +365,8 @@
       </div>
       <div class="panel">
         <h3>Importer une trace</h3>
-        <label class="file-btn ghost"><svg class="i"><use href="#i-upload"/></svg> Choisir un fichier GPX<input id="gpx" type="file" accept=".gpx,application/gpx+xml" hidden /></label>
+        <label class="file-btn ghost"><svg class="i"><use href="#i-upload"/></svg> Choisir un ou plusieurs fichiers GPX<input id="gpx" type="file" multiple accept=".gpx,.xml,application/gpx+xml,application/xml,text/xml,application/octet-stream" hidden /></label>
+        <p class="hint">Tes traces restent dans « Mes parcours », sur cet appareil.</p>
         <label class="col">Ou colle un lien Garmin Connect
           <div class="url-row"><input id="garmin-url" type="url" placeholder="https://connect.garmin.com/…/course/123…" /><button id="garmin-go" class="secondary">Importer</button></div>
         </label>
