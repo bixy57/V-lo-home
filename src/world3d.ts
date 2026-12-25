@@ -12,6 +12,7 @@ import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
 import { Town, type Near } from './town';
 import { Landmarks } from './landmarks';
+import { Ortho, covered } from './ortho';
 import type { HouseLook } from './house';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
@@ -24,6 +25,7 @@ interface Sample { x: number; y: number; z: number; d: number; dirX: number; dir
 
 const STEP = 8; // m entre deux points de la route 3D
 const ROAD_W = 6.2;
+const BASE = 72, MESH = 45; // fond de relief : 72 mailles de 45 m
 const HORIZON = '#d9e8f1';
 const SNOWY = new THREE.Color('#e9eef4');
 const DASH = 13; // m : marquage axial français T1 = trait de 3 m, vide de 10 m
@@ -268,6 +270,9 @@ export class World3D {
   private homeLook?: Parameters<World3D['flyover']>[0];
   private tour?: { x: number; z: number; y: number; r: number; up: number; aim: number; a0: number; a1: number; near?: boolean; t: number; out: number };
   private marks?: Landmarks;
+  private ortho?: Ortho;
+  /** fond de relief sous le décor : comble les vides loin de la route */
+  private base?: { mesh: THREE.Mesh; alt: (x: number, z: number) => number; x: number; z: number };
   /** maison du cycliste, lue sur son appareil : jamais envoyée ni enregistrée ailleurs */
   private home?: { lat: number; lon: number; look?: HouseLook };
   private origin = { lat: 0, lon: 0, y0: 0 };
@@ -332,6 +337,7 @@ export class World3D {
     this.worldGroup.clear();
     this.town?.dispose(); this.town = undefined; this.tour = undefined; this.homeLook = undefined;
     this.marks?.dispose(); this.marks = undefined;
+    this.ortho?.dispose(); this.ortho = undefined; this.base = undefined;
     this.others.forEach((o) => { this.scene.remove(o.group); o.dispose(); });
     this.others.clear();
     this.life?.reset();
@@ -409,6 +415,18 @@ export class World3D {
     for (let i = 0; i < gn.count; i++) if (gn.getY(i) < 0) gn.setXYZ(i, -gn.getX(i), -gn.getY(i), -gn.getZ(i));
     // découpé en tronçons d'environ 500 m : ceux qui sont hors champ ne coûtent rien
     const groundMat = breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide }));
+    // vraies photos aériennes, sauf sans carte graphique ou si l'appareil demande d'économiser les données
+    if (real && !this.soft && covered(lat0, lon0) && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
+      this.ortho = new Ortho(this.renderer, lat0, lon0, this.quality === 'light' || Math.min(screen.width, screen.height) < 600);
+      this.ortho.drape(groundMat);
+      if (dem) {
+        const g = new THREE.PlaneGeometry(BASE * MESH, BASE * MESH, BASE, BASE).rotateX(-Math.PI / 2), n = g.getAttribute('position').count;
+        g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0.85), 3));
+        const mesh = new THREE.Mesh(g, groundMat); mesh.frustumCulled = false; mesh.receiveShadow = true;
+        this.base = { mesh, alt: (x, z) => dem.at(lat0 - z / kz, lon0 + x / kx), x: NaN, z: NaN };
+        this.worldGroup.add(mesh);
+      }
+    }
     this.relief.pos = geo.getAttribute('position') as THREE.BufferAttribute; this.relief.col = geo.getAttribute('color') as THREE.BufferAttribute;
     const LEN = 60, perRow = (cols - 1) * 6;
     for (let from = 0; from < S.length - 1; from += LEN) {
@@ -525,6 +543,7 @@ export class World3D {
     // ---- Arbres, bosquets et haies ----
     const nTrees = Math.min(8000, Math.round(route.lengthM / 3.6));
     const vegMat = (this.flora ??= floraMaterial());
+    (vegMat as THREE.MeshLambertMaterial).color.set(this.ortho ? '#c3c4ae' : '#ffffff'); // à côté de vraies photos, un feuillage moins vif
     // deux silhouettes par essence : une forêt n'est pas un tampon répété
     const conifers = [3, 8].map((k) => new THREE.InstancedMesh(conifer(k), vegMat, nTrees));
     const leafy = [5, 12].map((k) => new THREE.InstancedMesh(broadleaf(k, k === 5 ? 1 : 1.22), vegMat, nTrees));
@@ -801,6 +820,37 @@ export class World3D {
     return p.y + this.hAt(n.d, n.o);
   }
 
+  /** Recentre le fond de relief. Il reste toujours sous la route et sous le terrain détaillé. */
+  private moveBase(p: { x: number; y: number; z: number }) {
+    const b = this.base;
+    if (!b || Math.hypot(p.x - b.x, p.z - b.z) < MESH * 6) return;
+    const cx = Math.round(p.x / MESH) * MESH, cz = Math.round(p.z / MESH) * MESH, n = BASE + 1, half = (BASE / 2) * MESH, here = b.alt(p.x, p.z);
+    b.x = cx; b.z = cz;
+    if (here !== here) return;
+    const bias = here - p.y, h = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = cx - half + i * MESH, z = cz - half + j * MESH, q = this.nearest(x, z), a = b.alt(x, z);
+      h[j * n + i] = q && Math.abs(q.o) < 420 ? this.groundY(x, z, q) : a === a ? a - bias : p.y - 6;
+    }
+    const pos = b.mesh.geometry.getAttribute('position') as THREE.BufferAttribute, uv = b.mesh.geometry.getAttribute('uv') as THREE.BufferAttribute, low = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      let m = Infinity;
+      for (let v = Math.max(0, j - 1); v <= Math.min(n - 1, j + 1); v++) for (let u = Math.max(0, i - 1); u <= Math.min(n - 1, i + 1); u++) m = Math.min(m, h[v * n + u]);
+      low[j * n + i] = m - 1.5;
+    }
+    for (const s of this.samples) {
+      const i = Math.floor((s.x - cx + half) / MESH), j = Math.floor((s.z - cz + half) / MESH);
+      if (i < 0 || j < 0 || i >= BASE || j >= BASE) continue;
+      for (const k of [j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1]) low[k] = Math.min(low[k], s.y - 2.5);
+    }
+    for (let k = 0; k < n * n; k++) {
+      const x = cx - half + (k % n) * MESH, z = cz - half + Math.floor(k / n) * MESH;
+      pos.setXYZ(k, x, low[k], z); uv.setXY(k, x / 7, z / 7);
+    }
+    pos.needsUpdate = uv.needsUpdate = true;
+    b.mesh.geometry.computeVertexNormals();
+  }
+
   /** Hauteurs du terrain : relief réel si on l'a, collines inventées sinon. */
   private shapeGround(off: number[], alt?: (x: number, z: number) => number) {
     const S = this.samples, n = off.length, h = new Float32Array(S.length * n), eo = new Float32Array(S.length * n);
@@ -893,7 +943,7 @@ export class World3D {
     const S = this.samples, { lat, lon, y0 } = this.origin;
     const t = new Town({
       n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.at(d), sample: (i) => S[i],
-      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, floraMat: (this.flora ??= floraMaterial()),
+      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), floraMat: (this.flora ??= floraMaterial()),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
     t.setDetail([0.35, 0.65, 1][this.tier]);
@@ -1370,6 +1420,8 @@ export class World3D {
     // rues : en roulant, on ne prend que quelques millisecondes par image pour en construire de nouvelles
     this.town?.step(p.x, p.z, [380, 560, 760][this.tier], dt, vis < 0.5 ? 14 : 3.5);
     this.marks?.step(p.x, p.z, dt, TIERS[this.tier].far);
+    this.ortho?.step(this.tour?.x ?? p.x, this.tour?.z ?? p.z); // pendant un survol, les photos fines sont celles du monument
+    this.moveBase(p);
 
     this.updateBeam();
     if (this.patch?.visible) { this.patch.position.copy(this.me.group.position); this.patch.position.y += 0.02; this.patch.quaternion.copy(this.me.group.quaternion); }

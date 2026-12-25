@@ -117,7 +117,7 @@ export class Scenery {
     s.onChunk = (c) => { if (this.world && this.worldRoute === route) this.world.addReal(c); this.credit(); };
     this.credit();
   }
-  private credit() { document.getElementById('credit3d')?.classList.toggle('hidden', !(this.stream?.chunks.length && this.effectiveView === '3d')); }
+  private credit() { document.getElementById('credit3d')?.classList.toggle('hidden', !(this.stream && this.effectiveView === '3d')); }
   /** Vraies rues ou paysage inventé : le monde est refait avec le nouveau réglage. */
   setDecor(real: boolean) {
     localStorage.setItem('decor', real ? 'reel' : 'invente');

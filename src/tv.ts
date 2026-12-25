@@ -59,7 +59,7 @@ async function applySetup(s: TvSetup) {
       world.build(route ?? virtualLoop(), !route, now && { dem: now.dem, chunks: now.chunks, home: s.home });
       flown = 0; // décor neuf : le survol en cours reprend
       if (now) now.onChunk = (c) => { world?.addReal(c); el('credit').hidden = false; };
-      el('credit').hidden = !now?.chunks.length;
+      el('credit').hidden = !now;
     }
     worldReady = true;
     world.setKit(s.kit);
