@@ -297,6 +297,8 @@ export class Town {
   private fresh: Int8Array;
   /** importance de la voie suivie : 0 inconnue, 1 rue ou desserte, 2 grande route */
   private rank: Uint8Array;
+  /** hors des rues bordées de maisons : 1 allée stabilisée, 2 allée ou petite rue goudronnée, sans lignes peintes */
+  plain: Uint8Array;
   private towns: { name: string; x: number; z: number }[] = [];
   /** noms de rues : celui de la rue suivie en chaque point, plaques à poser aux carrefours et au début de chaque rue */
   private own: (string | undefined)[];
@@ -326,7 +328,7 @@ export class Town {
     for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
     this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)]; this.tall = [new Uint8Array(g.n), new Uint8Array(g.n)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
-    this.scanned = new Uint8Array(g.n); this.fresh = new Int8Array(g.n); this.rank = new Uint8Array(g.n);
+    this.scanned = new Uint8Array(g.n); this.fresh = new Int8Array(g.n); this.rank = new Uint8Array(g.n); this.plain = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;
     this.own = new Array<string | undefined>(g.n);
     this.gaps = [new Uint8Array(m), new Uint8Array(m)];
@@ -421,7 +423,10 @@ export class Town {
       const r = a.rings[0], hs: number[] = [];
       for (let i = 0; i < r.length; i += 2) hs.push(g.y(r[i], r[i + 1]));
       hs.sort((p, q) => p - q);
-      const y = (a.y = hs[Math.floor(hs.length * 0.25)] + 0.05);
+      let y = hs[Math.floor(hs.length * 0.25)] + 0.05;
+      // là où le parcours la franchit, l'eau reste sous le pont
+      for (let i = 0; i < g.n; i++) { const p = g.sample(i); if (p.y - 1.1 < y && p.x > a.x0 && p.x < a.x1 && p.z > a.z0 && p.z < a.z1 && inArea(a, p.x, p.z)) y = p.y - 1.1; }
+      a.y = y;
       lakes.poly(r, () => y);
     }
     const lake = lakes.mesh(this.mats.water);
@@ -499,6 +504,23 @@ export class Town {
     b.gar = { x, z, nx, nz, w: Math.min(1.35, (l / bays) * 0.44) };
     const gp = this.gaps[s]; for (let d = Math.floor((e.d - 1.6) / 2); d <= Math.floor((e.d + 1.6) / 2); d++) if (d >= 0 && d < gp.length) gp[d] ||= 2;
   }
+  /** Genre de surface d'un point sans maisons : 0 route ordinaire, 1 allée stabilisée, 2 promenade goudronnée, 3 petite rue de ville. */
+  bare(i: number) {
+    const k = this.kindAt(i); if (k) return k;
+    // un bout de route entre deux morceaux d'allée (petit pont, traversée) reste une allée
+    let a = 0, b = 0;
+    for (let q = 1; q <= 14 && !a; q++) a = this.kindAt(i - q);
+    if (a) for (let q = 1; q <= 14 && !b; q++) b = this.kindAt(i + q);
+    return a && b ? Math.min(a, b) : 0;
+  }
+  private kindAt(i: number) {
+    for (let q = 0; q < 13; q++) for (const j of [i - q, i + q]) {
+      if (this.rank[j] === 2) return 0;
+      if (this.rank[j] === 1) { for (let e = i - 6; e <= i + 6; e++) if (Math.min(this.front[0][e] ?? 99, this.front[1][e] ?? 99) < 60) return 3; return 0; }
+      if (this.plain[j]) return this.plain[j];
+    }
+    return 0;
+  }
   private *around(x: number, z: number) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = this.cells.get(key(x + i * CELL, z + j * CELL)); if (c) yield* c.b; }
   }
@@ -529,6 +551,7 @@ export class Town {
       const ao = Math.abs(r.o), par = Math.abs(((bx - ax) * r.dirX + (bz - az) * r.dirZ) / len);
       if (name && k <= 2 && ao < 4 && par > 0.8) this.own[r.i] = name;
       if (k <= 2 && ao < 4 && par > 0.8) this.rank[r.i] = Math.max(this.rank[r.i], k === 2 ? 2 : 1);
+      if ((k === 3 || k === 4) && ao < 5 && par > 0.8 && !this.rank[r.i]) this.plain[r.i] = k === 3 ? 1 : 2;
       // au-delà du départ ou de l'arrivée, la rue continue : elle n'est plus recouverte par la route du parcours
       const tip = r.i < 2 ? 0 : r.i > this.g.n - 3 ? this.g.n - 1 : -1, end = tip < 0 ? undefined : this.g.sample(tip), past = end && ((mx - end.x) * end.dirX + (mz - end.z) * end.dirZ) * (tip ? 1 : -1) > -4;
       const below = par < 0.8 && !!this.g.deck?.(r.i); // elle passe sous le pont du parcours
@@ -646,6 +669,7 @@ export class Town {
   setNight(time: string) {
     const on = (this.night = time === 'night');
     this.mats.walls.emissiveIntensity = on ? 0.95 : time === 'evening' ? 0.5 : 0;
+    this.mats.water.color.set(on ? '#16222e' : '#5d8ea6'); this.mats.water.specular.set(on ? '#33414e' : '#cfe6f2');
     this.mats.glow.color.set(on ? '#ffd9a0' : '#e9e6da');
     for (const c of this.live) c.group?.traverse((o) => { if (o.userData.night) o.visible = on; });
   }
@@ -714,6 +738,7 @@ export class Town {
     const lat = g.lat - ((c.iz + 0.5) * CELL) / KZ, alsace = g.lon + ((c.ix + 0.5) * CELL) / this.sx > (lat > 48.95 ? 7.55 : lat > 48.6 ? 7.31 : 7.05);
     const lift = (n?: Near) => (n ? Math.min(0.22, Math.max(0, Math.abs(n.o) - 8) * 0.005) : 0);
 
+    const lone: { x: number; z: number; n: Near }[] = []; // lampadaires des promenades
     // -- voies --
     let k = 0;
     for (const p of c.w) {
@@ -770,6 +795,17 @@ export class Town {
         const lo = (h0: number, h1: number, out: number, k: number, col: string): void => { const f = (p: V3, h: number): V3 => [p[0] - a.dirZ * sg * out, p[1] + h, p[2] + a.dirX * sg * out]; prop.color(col, k).quad(f(p0, h0), f(p1, h0), f(p1, h1), f(p0, h1), [-a.dirZ * sg, 0, a.dirX * sg]); };
         lo(-7, 1.2, 0.16, 0.92, '#c9b991'); lo(-7, 1.2, -0.1, 0.96, '#d6c8a4'); prop.color('#e0d3b2').box((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2 + 1.2, (p0[2] + p1[2]) / 2, len / 2, 0.14, 0.24, ux, uz);
       }
+    }
+    yield;
+
+    // -- promenades, quais et petites rues sans maisons : ni lignes de rive ni axe --
+    for (const i of c.road) {
+      if (i + 1 >= g.n || this.urban[i] || g.twin[i] >= 0 || g.deck?.(i)) continue;
+      const kind = this.bare(i); if (!kind) continue;
+      const a = g.sample(i), b = g.sample(i + 1), e = (s: typeof a, o: number): V3 => [s.x - s.dirZ * o, s.y + 0.03, s.z + s.dirX * o];
+      over.color(kind === 1 ? '#a8977a' : '#77797c').quad(e(a, -HALF), e(a, HALF), e(b, HALF), e(b, -HALF), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]);
+      for (const sg of [-1, 1]) pave.color('#d2ccbf').quad(e(a, sg * (HALF - 0.02)), e(a, sg * (HALF + 0.16)), e(b, sg * (HALF + 0.16)), e(b, sg * (HALF - 0.02)), [0, 1, 0]);
+      if (i % 4 === 0 && kind !== 3) { const sg = i % 8 ? 1 : -1, x = a.x - a.dirZ * sg * (HALF + 0.9), z = a.z + a.dirX * sg * (HALF + 0.9); if (!this.blocked(x, z) && this.waterAt(x, z) === undefined) lone.push({ x, z, n: { i, d: a.d, o: sg * (HALF + 0.9), dirX: a.dirX, dirZ: a.dirZ } }); }
     }
     yield;
 
@@ -874,6 +910,7 @@ export class Town {
       pool.quad([cx - r, h, cz - r], [cx + r, h, cz - r], [cx + r, h, cz + r], [cx - r, h, cz + r], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1]);
       lamps++;
     };
+    for (const q of lone) lamp(q.x, q.z, q.n);
     const lights = new Set<number>();
     for (const s of c.s) {
       const { n } = s, p = g.at(n.d), sg = Math.sign(n.o) || 1, ao = Math.abs(n.o);
@@ -900,7 +937,7 @@ export class Town {
       else if (s.k === 'tree' && s.h) { // arbre relevé au laser : à sa place et à sa taille
         if (ao < 4.6 || this.blocked(s.x, s.z)) continue;
         const kind = this.area(s.x, s.z), pines = this.con, high = g.alt(n.i) > 560, r = rnd(s.x * 1.7 + s.z);
-        const k = kind === AREA.forest && r < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.12)) ? 2 : r < 0.55 ? 0 : 1, own = [6.8, 8.2, 9.3][k], w = Math.min(2, 0.35 + (0.62 * s.h) / own);
+        const k = kind === AREA.forest && r < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.05)) && ao > 4 + s.h * 0.2 ? 2 : r < 0.55 ? 0 : 1, own = [6.8, 8.2, 9.3][k], w = Math.min(2, 0.35 + (0.62 * s.h) / own);
         trees.push({ k, x: s.x, z: s.z, s: w, o: ao, h: s.h / own / w });
       } else if (s.k === 'tree') { if (!this.scanned[n.i] && ao > 4.4 && !this.blocked(s.x, s.z)) trees.push({ k: rnd(s.x) < 0.6 ? 0 : 1, x: s.x, z: s.z, s: 0.7 + rnd(s.z) * 0.45, o: ao }); }
       else if (s.k === 'bus_stop') {

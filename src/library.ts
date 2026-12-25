@@ -22,7 +22,7 @@ export interface LibraryRoute {
 }
 
 const DEPT: Record<string, string> = {
-  'demo-michael': 'Moselle (57)', 'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
+  'nocti-run': 'Moselle (57)', 'demo-michael': 'Moselle (57)', 'ballon-alsace': 'Vosges (88)', schlucht: 'Vosges (88)', 'route-des-cretes': 'Vosges (88)', donon: 'Vosges (88)',
   planche: 'Haute-Saône (70)', 'nancy-toul': 'Meurthe-et-Moselle (54)', 'metz-pam': 'Moselle (57)', 'cotes-meuse': 'Meuse (55)',
   'b-malzeville': 'Meurthe-et-Moselle (54)', 'b-sion': 'Meurthe-et-Moselle (54)', 'b-cotes-toul': 'Meurthe-et-Moselle (54)', 'b-luneville': 'Meurthe-et-Moselle (54)',
   'b-madine': 'Meuse (55)', 'b-gorze': 'Moselle (57)', 'b-trois-frontieres': 'Moselle (57)', 'b-bitche': 'Moselle (57)',
@@ -34,6 +34,15 @@ const DEPT: Record<string, string> = {
 export const deptNum = (r: LibraryRoute) => Number(/\((\d+)\)/.exec(r.dept ?? '')?.[1] ?? 0);
 
 const ONE_WAY: LibraryRoute[] = [
+  {
+    id: 'nocti-run',
+    name: 'Nocti’Run de Metz · 10 km',
+    region: 'Moselle',
+    terrain: 'vallonné',
+    lengthKm: 10,
+    description: 'Le tour de nuit dans Metz : place de la Comédie, quais, porte des Allemands, place Saint-Louis, Arsenal, plan d’eau et cathédrale. La nuit s’allume toute seule.',
+    via: [[49.1215, 6.1738], [49.1179, 6.1847], [49.1133, 6.1671], [49.1192, 6.1546], [49.1204, 6.1762]],
+  },
   {
     id: 'demo-michael',
     name: 'Démo Michael',
@@ -249,7 +258,7 @@ function virtualGpx(r: LibraryRoute) {
 }
 
 /** Tracés livrés avec l'appli. */
-const SHIPPED = new Set(['demo-michael', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+const SHIPPED = new Set(['nocti-run', 'demo-michael', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
   'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
 const CACHE = 'route-cache2:';

@@ -1850,7 +1850,7 @@ $('demo-next').onclick = () => goHalt(haltAt(routeD) + 1);
 $('demo-look').onclick = () => { see3d(); fly(halts[haltAt(routeD)]?.look); };
 $('demo-list').onchange = (e) => { const s = e.target as HTMLSelectElement; s.blur(); goHalt(Number(s.value)); };
 $('rt-demo').onclick = async () => {
-  if (!scenery.daylight) { scenery.daylight = true; void scenery.paintSky(); toast('Démo en plein jour. Pour l’heure réelle : Options › Heure.'); }
+  if (!scenery.daylight) { scenery.daylight = 'day'; void scenery.paintSky(); toast('Démo en plein jour. Pour l’heure réelle : Options › Heure.'); }
   selectMode('route'); showPage('ride'); see3d();
   if (!trainer?.connected) await startSimulation();
   if (!running) $('btn-start').click();
@@ -1902,7 +1902,7 @@ async function useRoute(r: Route) {
     virtSpeed = 0;
     resetBots();
     halts = haltsOf(r);
-    if (!halts.length) scenery.daylight = false;
+    scenery.daylight = r.real === 'nocti-run' ? 'night' : halts.length && scenery.daylight === 'day' ? 'day' : false;
     void loadGhost(r);
     setupSegments();
     $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
@@ -3668,7 +3668,7 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
   return { line: 'Test FTP', big: $('ft-rem').textContent ?? '' };
 };
 const tv = new TvLink(() => ({
-  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.daylight ? { time: 'day', weather: 'clear' } : { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
+  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.daylight ? { time: scenery.daylight, weather: 'clear' } : { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
   ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, decor: route.real, lead: packLead(route), lengthM: route.lengthM, home: route.start && { ...route.start, look: loadLook() }, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);

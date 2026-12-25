@@ -116,7 +116,8 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
       else if (nat.startsWith('Industriel')) kind = use === 'Commercial et services' ? 's' : 'i';
       else if (use === 'Résidentiel') kind = flats > 5 && h > 7 ? 'a' : 'h';
       const home = kind === 'h' || kind === 'a' || kind === 0;
-      const style = kind === 'p' ? STYLE.stone : home && (year >= 1978 || (!year && area < 420 && recent(r[0]))) ? STYLE.modern : home && wood ? STYLE.timber : home && p.materiaux_des_murs ? STYLE.plain : 0;
+      const block = (kind === 'a' || (kind === 0 && h > 8)) && year >= 1948;
+      const style = kind === 'p' ? STYLE.stone : home && (block || year >= 1978 || (!year && area < 420 && recent(r[0]))) ? STYLE.modern : home && wood ? STYLE.timber : home && p.materiaux_des_murs ? STYLE.plain : 0;
       out.b.push([kind, Math.round(h * 10), 0, 0, 0, enc(r), rise < 0 ? -1 : Math.round(rise * 10), fl, style]);
     }
   }

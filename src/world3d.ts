@@ -1058,7 +1058,7 @@ export class World3D {
     };
     for (const t of this.tiles) cull(t.m, (q) => town.isCovered(q.i));
     this.tiles = this.tiles.filter((t) => { for (let i = 0; i < t.m.count; i++) { t.m.getMatrixAt(i, m); if (m.elements[0] || m.elements[5]) return true; } t.m.removeFromParent(); t.m.dispose(); return false; });
-    if (this.posts) cull(this.posts, (q) => town.urban[q.i] === 1);
+    if (this.posts) cull(this.posts, (q) => town.urban[q.i] === 1 || town.bare(q.i) > 0);
     this.nearKey = NaN;
   }
   private newTown() {
