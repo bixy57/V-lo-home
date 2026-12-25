@@ -1,6 +1,8 @@
 // Vraies rues en 3D : à partir des données de real.ts, monte bâtiments, voies, trottoirs, feux, commerces et arbres
 // autour du cycliste, par carrés de 200 m construits petit à petit (jamais plus de quelques millisecondes par image).
 import { rect } from './rect';
+import { enrich } from './look';
+import { KNOWN } from './landmarks';
 import { weatherize } from './sky';
 import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
@@ -35,7 +37,7 @@ export interface TownGround {
   twin: Int32Array;
   lat: number; lon: number;
   home?: { lat: number; lon: number; look?: HouseLook };
-  floraMat: THREE.Material;
+  floraMat: THREE.Material; /** ordinateur ou télé : les arbres aussi font de l'ombre */ rich?: boolean; /** pierre ou éboulis sur la photo aérienne */ bare?: (x: number, z: number) => boolean;
 }
 
 const rnd = (s: number) => { const x = Math.sin(s * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
@@ -56,6 +58,8 @@ function facades(size: number, night: boolean) {
   const r = (row: number, bay: number, salt: number) => rnd(row * 31 + bay * 7 + salt);
   const box = (col: string, bx: number, y: number, w: number, h: number) => { x.fillStyle = col; x.fillRect(bx, y, w, h); };
   if (!night) for (let i = 0; i < 26000; i++) { x.fillStyle = i % 2 ? 'rgba(90,80,70,.07)' : 'rgba(255,255,255,.25)'; x.fillRect(Math.random() * 2048, Math.random() * HT, 2 + Math.random() * 4, 1 + Math.random() * 3); }
+  /** Marque une vitre : la transparence de l'image dit au rendu où refléter le ciel. */
+  const glaze = (bx: number, y: number, w: number, h: number) => { if (night) return; x.globalCompositeOperation = 'destination-out'; x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(bx, y, w, h); x.globalCompositeOperation = 'source-over'; };
   /** Fenêtre centrée sur la travée ; base et hauteur en mètres depuis le sol de l'étage. */
   const win = (row: number, bay: number, w: number, base: number, h: number, o: { shutter?: string; arch?: boolean; frame?: string; lit?: number; dx?: number } = {}) => {
     const cx = (bay + 0.5) * W + (o.dx ?? 0) * M, top = (row + 1) * H - (base + h) * V, pw = w * M, ph = h * V, lit = r(row, bay, 3) < (o.lit ?? 0.4);
@@ -67,9 +71,11 @@ function facades(size: number, night: boolean) {
     }
     box(o.frame ?? '#d8cfc0', cx - pw / 2 - 9, top - 9, pw + 18, ph + 18);
     box('#f7f7f4', cx - pw / 2, top, pw, ph);
-    const g = x.createLinearGradient(0, top, 0, top + ph); g.addColorStop(0, '#7f9db4'); g.addColorStop(0.5, '#41566a'); g.addColorStop(1, '#2b3946');
+    const g = x.createLinearGradient(0, top, 0, top + ph); g.addColorStop(0, '#56646e'); g.addColorStop(0.5, '#333f48'); g.addColorStop(1, '#222a30');
     x.fillStyle = g; x.fillRect(cx - pw / 2 + 6, top + 6, pw - 12, ph - 12);
     if (lit) box('rgba(240,236,226,.55)', cx - pw / 2 + 6, top + 6, (pw - 12) * 0.28, ph - 12); // rideau
+    glaze(cx - pw / 2 + 6, top + 6, pw - 12, ph - 12);
+    box('rgba(0,0,0,.3)', cx - pw / 2 + 6, top + 6, pw - 12, 9);
     box('#f7f7f4', cx - 3, top, 6, ph); box('#f7f7f4', cx - pw / 2, top + ph * 0.36, pw, 4);
     box('rgba(0,0,0,.25)', cx - pw / 2 - 9, top - 9, pw + 18, 4); box('#c8bfae', cx - pw / 2 - 14, top + ph + 6, pw + 28, 8);
   };
@@ -109,6 +115,7 @@ function facades(size: number, night: boolean) {
         box('#4a5058', bx, y, W, H); const g = x.createLinearGradient(0, y, 0, y + H); g.addColorStop(0, '#a9c2d2'); g.addColorStop(1, '#4c6172');
         x.fillStyle = g; x.fillRect(bx + 14, y + 0.75 * V, W * 0.6, 1.75 * V); x.fillRect(bx + W * 0.7, y + 0.75 * V, W * 0.24, 2.15 * V);
         for (let k = 0; k < 6; k++) box(['#c9563c', '#e2b84a', '#5f8f6a', '#e9e2d2'][k % 4], bx + 26 + k * 23, y + (1.9 + r(1, b * 9 + k, 2) * 0.3) * V, 16, 0.4 * V);
+        glaze(bx + 14, y + 0.75 * V, W * 0.6, 1.75 * V); glaze(bx + W * 0.7, y + 0.75 * V, W * 0.24, 2.15 * V);
         box('rgba(0,0,0,.35)', bx, y, W, 10);
       }
     }
@@ -210,6 +217,15 @@ const WALLS_ALSACE = ['#f6efe0', '#f0d9a8', '#e9b99a', '#cfdcc9', '#e8c879', '#f
 const TILES = ['#a5674f', '#935641', '#ad7659', '#844b3c', '#9a6852', '#7b4d40'];
 const SLATE = ['#5a5f66', '#6b5a50', '#4d5157', '#7a4d3e', '#5f646b'];
 
+/** Ce qui dépasse du mur, par sorte d'étage : mêmes mesures que la planche des façades. */
+const SHUT = ['#7a4f33', '#7a4f33', '#5c7a68', '#7a4f33', '#8f8a80', '#5c7a68', '#7a4f33', '#6d7f92'], SHUT2 = ['#3f6b4d', '#8a3a2c'];
+const RELIEF: Record<number, { win: (bay: number) => [number, number, number]; door?: number; shut?: string[]; rail?: boolean; band?: boolean }> = {
+  [ROW.houseG]: { win: () => [1.15, 0.95, 1.3], door: 1, shut: SHUT }, [ROW.houseU]: { win: () => [1.05, 0.85, 1.35], shut: SHUT },
+  [ROW.timberG]: { win: () => [1.05, 0.95, 1.2], door: 1, shut: SHUT2 }, [ROW.timberU]: { win: () => [1, 0.95, 1.2], shut: SHUT2 },
+  [ROW.flatG]: { win: () => [1.4, 0.9, 1.35], door: 2 }, [ROW.flatU]: { win: (b) => (b % 2 ? [1.9, 0.25, 2.1] : [1.2, 0.9, 1.35]), rail: true, band: true },
+  [ROW.stoneG]: { win: () => [1.25, 0.8, 1.75], door: 1 }, [ROW.stoneU]: { win: () => [1.2, 0.6, 1.95], band: true },
+};
+
 class Mats {
   night = { value: 0 };
   walls: THREE.MeshLambertMaterial; roof: THREE.MeshLambertMaterial; pave: THREE.MeshLambertMaterial; asph: THREE.MeshLambertMaterial;
@@ -223,12 +239,12 @@ class Mats {
   constructor(readonly flora: THREE.Material, small: boolean) {
     const ground = groundTex(), L = (o: THREE.MeshLambertMaterialParameters) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
     const size = small ? 1024 : 2048;
-    this.walls = L({ map: facades(size, false), emissiveMap: facades(size / 2, true), emissive: '#ffffff', emissiveIntensity: 0 });
-    this.roof = L({ map: tilesTex(), side: THREE.DoubleSide });
+    this.walls = enrich(L({ map: facades(size, false), emissiveMap: facades(size / 2, true), emissive: '#ffffff', emissiveIntensity: 0 }), 'wall', { glass: true }) as THREE.MeshLambertMaterial;
+    this.roof = enrich(L({ map: tilesTex(), side: THREE.DoubleSide }), 'tile') as THREE.MeshLambertMaterial;
     const lay = (f: number) => ({ polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f });
-    this.pave = L({ map: paveTex(), ...lay(-1) });
-    this.asph = L({ map: ground, ...lay(-1.6) });
-    this.over = L({ map: ground, ...lay(-3) });
+    this.pave = enrich(L({ map: paveTex(), ...lay(-1) }), 'pave', { flat: true }) as THREE.MeshLambertMaterial;
+    this.asph = enrich(L({ map: ground, ...lay(-1.6) }), 'road', { flat: true }) as THREE.MeshLambertMaterial;
+    this.over = enrich(L({ map: ground, ...lay(-3) }), 'road', { flat: true }) as THREE.MeshLambertMaterial;
     this.mark = L({ ...lay(-4.5) });
     this.prop = L({ side: THREE.DoubleSide });
     this.water = new THREE.MeshPhongMaterial({ color: '#5d8ea6', specular: '#cfe6f2', shininess: 70, vertexColors: false });
@@ -252,6 +268,8 @@ export class Town {
   private seen = new Set<number>();
   /** le long de la route : façade la plus proche de chaque côté, densité de maisons, agglomération */
   private front: [Float32Array, Float32Array];
+  /** immeubles de ville : le trottoir va jusqu'à leur pied */
+  private tall: [Uint8Array, Uint8Array];
   private dens: Float32Array;
   urban: Uint8Array;
   private covered: Uint8Array;
@@ -284,7 +302,7 @@ export class Town {
     // pluie et neige : posées une fois sur les matières communes, elles valent pour tous les carrés
     for (const k of ['over', 'asph'] as const) weatherize(this.mats[k], true);
     for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
-    this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)];
+    this.front = [new Float32Array(g.n).fill(99), new Float32Array(g.n).fill(99)]; this.tall = [new Uint8Array(g.n), new Uint8Array(g.n)];
     this.dens = new Float32Array(g.n); this.urban = new Uint8Array(g.n); this.covered = new Uint8Array(g.n);
     this.scanned = new Uint8Array(g.n);
     const m = Math.ceil((g.n * g.step) / 2) + 2;
@@ -293,6 +311,8 @@ export class Town {
     this.sx = kxAt(g.lat);
   }
 
+  /** Force des taches de lumière sous les lampadaires. */
+  halo(k: number) { this.mats.pool.color.setScalar(k); }
   private cell(k: number) {
     let c = this.cells.get(k);
     if (!c) this.cells.set(k, (c = { ix: Math.floor(k / 65536) - 32768, iz: (k % 65536) - 32768, b: [], over: [], w: [], a: [], l: [], s: [], road: [] }));
@@ -313,6 +333,7 @@ export class Town {
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
     const touched = new Set<Cell>();
 
+    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear, any: m.any }));
     const fresh: Bld[] = [];
     for (const [k, hd, roof, rc, wc, ring, rise, fl, st, ang, tw, cloud] of D.b) {
       let pts = dec(ring);
@@ -321,6 +342,7 @@ export class Town {
       if (area < 0) { const r: number[] = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); pts = r; area = -area; }
       if (area < 6 || area > 60000) continue;
       let cx = 0, cz = 0; for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; cz += pts[i + 1]; } cx /= pts.length / 2; cz /= pts.length / 2;
+      if (known.some((m) => (k === 'c' || (m.any !== undefined && area >= m.any)) && Math.hypot(m.x - cx, m.z - cz) < m.r)) continue; // monument dessiné à la main
       if (!once(0, cx, cz)) continue;
       const n = g.near(cx, cz);
       if (!n) continue;
@@ -339,7 +361,7 @@ export class Town {
         cx += dx; cz += dz; min = 4.4;
         for (const p of probes) p.o += sg * push;
       }
-      for (const p of probes) { const f = this.front[p.o > 0 ? 1 : 0], a = Math.abs(p.o); if (a < f[p.i]) f[p.i] = a; }
+      for (const p of probes) { const f = this.front[p.o > 0 ? 1 : 0], a = Math.abs(p.o); if (a < f[p.i]) { f[p.i] = a; this.tall[p.o > 0 ? 1 : 0][p.i] = hd > 105 && area > 60 ? 1 : 0; } }
       if (area > 35 && min < 32) this.dens[n.i]++;
       const b: Bld = { k: String(k || ''), h: hd / 10, roof, rc, wc, pts, area, cx, cz, n, min, seed: Math.abs(cx * 3.7 + cz * 1.3) % 9973, rise: rise === undefined ? undefined : rise / 10, fl, st, ang: ang === undefined || ang === null ? undefined : (ang * Math.PI) / 180,
         tw: tw ? { x: X0 + tw[0] * sx, z: Z0 + tw[1] / 10, h: tw[2] / 10 } : undefined, cloud, ox: X0, oz: Z0 };
@@ -552,12 +574,13 @@ export class Town {
   }
 
   /** Bord extérieur du trottoir à ce point de la route ; 0 : pas de trottoir. */
+  private city(i: number, k: 0 | 1) { const t = this.tall[k]; for (let q = -5; q <= 5; q++) if (t[i + q]) return true; return false; }
   walk(i: number, right: boolean) {
     if (!this.urban[i]) return 0;
     const t = this.g.twin[i];
     if (t >= 0) { const a = this.g.sample(i), b = this.g.sample(t); if (a.dirX * b.dirX + a.dirZ * b.dirZ < 0) right = !right; i = t; }
     const f = this.front[right ? 1 : 0], m = Math.min(f[i], f[Math.max(0, i - 1)], f[Math.min(this.g.n - 1, i + 1)]);
-    return m < 7.5 ? m + 0.25 : 5.4; // pavé jusqu'aux façades quand elles sont proches, comme les usoirs lorrains
+    return m < (this.g.rich && this.city(i, right ? 1 : 0) ? 17 : 7.5) ? m + 0.25 : 5.4; // pavé jusqu'aux façades quand elles sont proches, comme les usoirs lorrains
   }
 
   setNight(time: string) {
@@ -616,7 +639,15 @@ export class Town {
     const walls = new Buf(), roof = new Buf(), pave = new Buf(), asph = new Buf(), over = new Buf(), mark = new Buf(), prop = new Buf(), glow = new Buf(), pool = new Buf(), water = new Buf();
     const labels: Label[] = [];
     const at = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number): V3 => [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o];
-    const trees: Tree[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
+    let trees: Tree[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
+    const hedge = (x: number, z: number, ux: number, uz: number, len: number, y: number, h: number, w: number, sh: number, leafy = true) => {
+      const rich = this.g.rich && leafy;
+      prop.color(rich ? '#33451f' : '#66853f', sh).box(x + (ux * len) / 2, y, z + (uz * len) / 2, len / 2 + (rich ? 0 : 0.15), h - (rich ? 0.22 : 0), rich ? w * 0.62 : w, ux, uz);
+      if (!leafy) return;
+      if (!rich) { for (let q = 0; q < len; q += 1.4) bushes.push({ x: x + ux * q, z: z + uz * q, s: 0.7, y: y + h * 0.36 }); return; }
+      // de vraies feuilles sur toute la haie, taillée droit
+      for (let q = 0.2; q < len; q += 0.62) for (const t of [0.12, 0.55]) { const o = (rnd(x + q * 7 + t) - 0.5) * w * 0.7; bushes.push({ x: x + ux * q - uz * o, z: z + uz * q + ux * o, s: 0.5 + rnd(z + q) * 0.12, y: y + h * t }); }
+    };
     const heads: { d: number; x: number; z: number; p: THREE.Vector3[]; rot: number }[] = [];
     const gy = (x: number, z: number, n?: Near) => g.y(x, z, n);
     // limite de l'Alsace : la Moselle avance vers l'est au nord (Phalsbourg, Bitche)
@@ -715,7 +746,7 @@ export class Town {
         const p0 = e(at(d0), o, 0), p1 = e(at(d1), o, 0), len = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), mx = (p0[0] + p1[0]) / 2, mz = (p0[2] + p1[2]) / 2, y = (p0[1] + p1[1]) / 2 - 0.1;
         if (!near || open || this.area(mx, mz) === AREA.city || this.blocked(mx, mz) || this.blocked(p0[0], p0[2]) || this.blocked(p1[0], p1[2]) || len < 1) continue;
         const ux = (p1[0] - p0[0]) / len, uz = (p1[2] - p0[2]) / len, h = 0.2 + CURB;
-        if (kind < 0.3) { prop.color('#66853f', 0.85 + rnd(lot) * 0.35).box(mx, y, mz, len / 2 + 0.2, h + 0.95, 0.32, ux, uz); for (let q = 0; q < len; q += 1.3) bushes.push({ x: p0[0] + ux * q, z: p0[2] + uz * q, s: 0.62, y: y + 0.45 }); }
+        if (kind < 0.3) { hedge(p0[0], p0[2], ux, uz, len, y, h + 0.95, 0.32, 0.85 + rnd(lot) * 0.35); }
         else {
           prop.color(['#d8cfbd', '#c7b89c', '#cfcac0'][lot % 3]).box(mx, y, mz, len / 2 + 0.2, h + 0.5, 0.11, ux, uz); prop.color('#a9a294').box(mx, y + h + 0.5, mz, len / 2 + 0.2, 0.06, 0.15, ux, uz);
           if (kind < 0.62) { prop.color(['#f1f0ec', '#4c5a52', '#6f4e35'][lot % 3]); for (let q = 0.2; q < len; q += 0.28) prop.box(p0[0] + ux * q, y + h + 0.55, p0[2] + uz * q, 0.045, 0.55, 0.02, ux, uz); prop.box(mx, y + h + 0.95, mz, len / 2, 0.05, 0.02, ux, uz); }
@@ -758,7 +789,7 @@ export class Town {
       }
       if (ao < 4.3 || (this.walk(n.i, n.o > 0) && ao < this.walk(n.i, n.o > 0))) continue;
       const y = Math.min(gy(ax, az), gy(bx, bz)) - 0.15;
-      if (l.k === 'hedge') { prop.color('#66853f', 0.8 + rnd(mx + mz) * 0.35).box(mx, y, mz, len / 2 + 0.15, 1.45, 0.38, ux, uz); if (ao < 25) for (let q = 0; q < len; q += 1.6) bushes.push({ x: ax + ux * q, z: az + uz * q, s: 0.75, y: y + 0.55 }); }
+      if (l.k === 'hedge') hedge(ax, az, ux, uz, len, y, 1.45, 0.38, 0.8 + rnd(mx + mz) * 0.35, ao < 25);
       else if (l.k === 'wall') prop.color('#b7a78f', 0.85 + rnd(mx) * 0.2).box(mx, y, mz, len / 2, 1.2, 0.16, ux, uz);
       else { prop.color('#7c7466').box(mx, y + 0.95, mz, len / 2, 0.07, 0.025, ux, uz); prop.box(mx, y + 0.5, mz, len / 2, 0.07, 0.025, ux, uz); prop.pole(ax, y, az, 0.05, 1.2); }
     }
@@ -881,13 +912,17 @@ export class Town {
       if (!list.length) return undefined;
       const m = new THREE.InstancedMesh(geo, mat, list.length);
       list.forEach((e, i) => { const r = f(e, i); m.setMatrixAt(i, m4.compose(v.set(e.x, r.y, e.z), q.setFromAxisAngle(up, r.a), s3.set(r.s, r.s * (r.h ?? 1), r.s))); m.setColorAt(i, r.c); });
-      m.computeBoundingSphere(); G.add(m); return m;
+      m.computeBoundingSphere(); m.castShadow = !!g.rich; m.receiveShadow = true; G.add(m); return m;
     };
     // du plus proche au plus lointain de la route : un appareil lent n'en dessine que le début
+    { // étage alpin : plus de feuillus, puis plus d'arbres du tout (un sommet relevé au laser y est un rocher ou un pylône)
+      const y0 = g.alt(0) - g.sample(0).y, line = (g.lat > 43.9 && g.lon > 5.9) || g.lat < 43.2 ? 2250 : 1650; // plus haut dans les Alpes et les Pyrénées
+      trees = trees.filter((e) => { const a = gy(e.x, e.z) + y0; if (a > 1400 && e.k !== 2) { e.k = 2; e.s = Math.min(e.s, 0.8); } return a < line && !(a > line - 500 && g.bare?.(e.x, e.z)); });
+    }
     trees.sort((a, b) => a.o - b.o);
     M.tree.forEach((geo, i) => { const m = inst(geo, M.flora, trees.filter((e) => e.k === i), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: gy(e.x, e.z) - 0.12, h: e.h ?? 0.92 + rnd(e.z) * 0.25, c: i === 2 ? col.setHSL(0.26 + rnd(e.x + 3) * 0.08, 0.16, 0.56 + rnd(e.z + 1) * 0.2) : col.setHSL(0.2 + rnd(e.x + 3) * 0.12, 0.4, 0.56 + rnd(e.z + 1) * 0.22) })); if (m) { m.userData.full = m.count; m.count = Math.ceil(m.count * this.detail); } });
     yield;
-    inst(M.bush, M.flora, bushes.slice(0, 260), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: e.y ?? gy(e.x, e.z) - 0.05, c: col.setHSL(0.2 + rnd(e.x) * 0.12, 0.38, 0.5 + rnd(e.z) * 0.2) }));
+    inst(M.bush, M.flora, bushes.slice(0, g.rich ? 1400 : 260), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: e.y ?? gy(e.x, e.z) - 0.05, c: col.setHSL(0.2 + rnd(e.x) * 0.12, 0.38, 0.5 + rnd(e.z) * 0.2) }));
     const paint = ['#e8e9ea', '#2d3136', '#8b9299', '#a3262b', '#2f5d8c', '#c8ccd0', '#56606a', '#d9d2c0'];
     inst(M.car, M.prop, cars.sort((a, b) => a.o - b.o).slice(0, 26), (e) => ({ s: 1, a: e.a, y: gy(e.x, e.z) + 0.1, c: col.set(paint[Math.floor(rnd(e.x + e.z) * paint.length)]) }));
 
@@ -957,10 +992,20 @@ export class Town {
     // genre : la carte le dit rarement, la taille et le voisinage le font deviner
     let k = b.k;
     if (b.role === 'mairie' || b.role === 'gendarmerie' || b.role === 'police') k = 'p'; else if (b.role === 'gare') k = 'g'; else if (b.role === 'pompiers') k = 'f'; else if (b.role === 'ecole') k = 'e';
+    // cœur de Metz : tout y est en pierre de Jaumont, d'un jaune doré
+    const lat = g.lat - b.cz / KZ, lon = g.lon + b.cx / this.sx, jaumont = lat > 49.112 && lat < 49.126 && lon > 6.163 && lon < 6.185; let hall = false;
+    if (jaumont && b.area > 38 && b.st !== STYLE.modern) {
+      hall = Math.hypot((lon - 6.17661) * this.sx, (lat - 49.11965) * KZ) < 34 && b.area > 1500; // hôtel de ville, place d'Armes : arcades au rez-de-chaussée
+      b = { ...b, role: hall ? 'mairie' : b.role, st: hall ? STYLE.arcade : b.st === STYLE.arcade ? b.st : STYLE.stone, wc: `#${new THREE.Color(String(b.wc || '#e6d0a0')).lerp(new THREE.Color('#dfb566'), 0.5).getHexString()}` };
+      if (hall || k === 'i' || (k === 's' && b.h > 7)) k = 'p';
+    }
     if (!k) {
       const z = this.area(b.cx, b.cz);
       k = b.area < 38 ? 'd' : z === AREA.industry && b.area > 160 ? 'i' : b.area > 900 ? (z === AREA.built ? 'a' : 'i') : b.area > 380 && !(z === AREA.built) ? 'i' : b.area > 420 ? 'a' : 'h';
       if (k === 'i' && b.role && SHOPS.has(b.role)) k = 's';
+      if (k === 's' && jaumont && b.h > 7) k = 'p';
+      // en ville, un grand bâtiment haut n'est pas un hangar
+      if (k === 'i' && (jaumont || z !== AREA.industry) && b.h > 7.5) { if (b.st === STYLE.stone || b.st === STYLE.arcade) k = 'p'; else if (town && b.area < 4000 && (this.city(b.n.i, 0) || this.city(b.n.i, 1))) k = 'a'; }
     }
     if (b.home && g.home?.look) { ownHouse(b, g.home.look, lo, walls, roof, prop, trees, bushes, g); return; }
     const R = rect(p), boxy = b.area / R.a > 0.84, known = b.rise !== undefined && b.h > 0; // vraie hauteur des murs et du toit
@@ -968,6 +1013,7 @@ export class Town {
     let floors = b.h ? Math.max(1, Math.round((b.h - (k === 'h' ? 2.2 : 0.4)) / 3)) : k === 'h' ? (b.area < 62 ? 1 : r(1) < 0.22 && !town ? 1 : b.min < 9 && r(2) < 0.25 ? 3 : 2) : k === 'a' ? 3 + Math.floor(r(1) * 2) : k === 'p' || k === 'e' || k === 'g' ? 2 : k === 'f' ? 2 : 1;
     floors = Math.min(k === 'a' ? 18 : k === 'i' || k === 's' ? 5 : 6, floors);
     if (known && k !== 'i') floors = b.fl && b.h / b.fl > 2.3 && b.h / b.fl < 4.8 ? b.fl : Math.max(1, Math.round((b.h - 0.2) / 2.9));
+    if (hall) floors = 3;
     const timber = k === 'h' && (b.st === STYLE.timber || (alsace && b.st !== STYLE.plain && !high && b.min < 40 && floors >= 2 && r(4) < (b.min < 12 ? 0.6 : 0.3)));
     let row: number[] = [ROW.houseG, ROW.houseU], fh = 2.85, wall = String(b.wc || (alsace ? WALLS_ALSACE : WALLS)[Math.floor(r(6) * 8)]);
     let tile = String(b.rc || (high || (k !== 'h' && r(7) < 0.4) ? SLATE : TILES)[Math.floor(r(8) * 5)]);
@@ -983,7 +1029,7 @@ export class Town {
     if (tower) {
       row = [ROW.blank, ROW.blank]; if (!b.wc) wall = '#ece9e1';
       const high = b.rise!; b = { ...b, rise: 0, roof: 'flat' };
-      if (high > 3) for (let i = 0; i < 6; i++) prop.color(i % 2 ? '#f4f4f2' : '#c8372d').box(R.cx, lo + b.h + (high * (i + 0.5)) / 6, R.cz, 0.7 - i * 0.08, high / 12, 0.7 - i * 0.08);
+      if (high > 3) for (let i = 0; i < 6; i++) prop.color(i % 2 ? '#f4f4f2' : '#c8372d').box(R.cx, lo + b.h + (high * i) / 6, R.cz, 0.7 - i * 0.08, high / 6, 0.7 - i * 0.08);
     }
     if (k === 'f') { row = [ROW.blank, ROW.stoneU]; fh = 3.8; wall = '#efe9dd'; }
     if (k === 'c') { row = [ROW.blank, ROW.blank]; fh = Math.min(11, 4 + R.w * 0.65); floors = 1; wall = high ? '#f3eee2' : alsace ? '#e3b7a6' : '#f1e6cd'; tile = known && b.rc ? tile : SLATE[0]; if (known) fh = Math.max(3.5, b.h); }
@@ -1005,7 +1051,7 @@ export class Town {
       const nx = dz / l, nz = -dx / l, m = g.at(b.n.d), f = Math.max(0, (nx * (m.x - b.cx) + nz * (m.z - b.cz)) / (Math.hypot(m.x - b.cx, m.z - b.cz) || 1)) * Math.min(l, 12);
       if (f > fs) { fs = f; fe = i; }
     }
-    const shop = !!b.role && SHOPS.has(b.role) && b.role !== 'hotel' && k !== 'i';
+    const shop = !hall && !!b.role && SHOPS.has(b.role) && b.role !== 'hotel' && k !== 'i';
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, ax = p[i * 2], az = p[i * 2 + 1], bx = p[j * 2], bz = p[j * 2 + 1], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.15) continue;
@@ -1016,9 +1062,42 @@ export class Town {
       };
       face(ROW.blank, base, y0, '#a79f93', 0.8);
       for (let f = 0; f < floors; f++) face(f === 0 ? (i === fe && shop ? ROW.shop : i !== fe && row[0] === ROW.houseG && b.min < 9 && r(i) < 0.4 ? ROW.blank : row[0]) : row[1], y0 + f * fh, y0 + (f + 1) * fh, f === 0 && shop && i === fe ? '#ffffff' : wall, f ? 1 : 0.96);
+      // volets, appuis, balcons et bandeaux en relief sur les façades que l'on longe
+      if (g.rich && b.min < 34 && bays >= 1 && l > 2.4 && nn[0] * (g.at(b.n.d).x - b.cx) + nn[2] * (g.at(b.n.d).z - b.cz) > -2) {
+        const dx = (bx - ax) / l, dz = (bz - az) / l, bw = l / bays, k0 = Math.round(u0 * BAYS), W = bw / BAY;
+        const put = (B: Buf, t: number, y: number, out: number, hu: number, h: number, hv: number) => B.box(ax + dx * t + nn[0] * out, y, az + dz * t + nn[2] * out, hu, h, hv, dx, dz);
+        for (let f = 0; f < floors; f++) {
+          const rowN = f ? row[1] : row[0], y1 = y0 + f * fh, V = fh / 3;
+          if ((f === 0 && i === fe && shop) || (f === 0 && i !== fe && row[0] === ROW.houseG && b.min < 9 && r(i) < 0.4)) continue;
+          const spec = RELIEF[rowN]; if (!spec) continue;
+          for (let q = 0; q < bays; q++) {
+            const a = (k0 + q) % BAYS, t = (q + 0.5) * bw; if (a % 4 === spec.door) continue;
+            const [w, lo1, h] = spec.win(a);
+            if (spec.shut) for (const sd of [-1, 1]) prop.color(spec.shut[a % spec.shut.length], 0.94 + rnd(s + q) * 0.12), put(prop, t + sd * w * 0.77 * W, y1 + lo1 * V, 0.03, w * 0.245 * W, h * V, 0.028);
+            if (spec.rail && a % 2) {
+              const e = w * W * 0.5 + 0.35, yb = y1 + 0.02;
+              prop.color(wall, 0.9); put(prop, t, yb - 0.16, 0.42, e, 0.18, 0.42);
+              prop.color('#2c3136'); put(prop, t, yb + 1, 0.8, e, 0.045, 0.025); put(prop, t, yb + 0.1, 0.8, e, 0.03, 0.015);
+              for (const sd of [-1, 1]) { put(prop, t + sd * e, yb + 1, 0.41, 0.02, 0.045, 0.41); put(prop, t + sd * e, yb, 0.8, 0.02, 1.02, 0.02); }
+              for (let c = 1, m = Math.round(e * 2 / 0.16); c < m; c++) put(prop, t - e + (2 * e * c) / m, yb + 0.1, 0.8, 0.008, 0.92, 0.008);
+            } else if (lo1 > 0.4) { prop.color('#cfc7b8'); put(prop, t, y1 + (lo1 - 0.08) * V, 0.06, (w / 2 + 0.12) * W, 0.07, 0.09); }
+          }
+          if (spec.band && f) { prop.color(wall, 0.96); put(prop, l / 2, y1 - 0.09, 0.04, l / 2 + 0.04, 0.17, 0.07); }
+        }
+        if (k !== 'd') { // corniche ou gouttière sous le toit, descente d'eau au coin
+          if (row[1] === ROW.stoneU || row[1] === ROW.flatU) { prop.color(wall, 0.98); put(prop, l / 2, top - 0.3, 0.1, l / 2 + 0.12, 0.3, 0.16); }
+          prop.color('#7d8488'); put(prop, 0.18, y0 - 0.2, 0.07, 0.045, top - y0, 0.045);
+        }
+      }
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
 
+    if (hall) for (let i = 0; i < n; i++) { // balustrade au bord du toit
+      const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz); if (l < 1) continue;
+      const at = (t: number): [number, number] => [p[i * 2] + (dx * t) / l, p[i * 2 + 1] + (dz * t) / l], m = at(l / 2);
+      prop.color(wall, 1.05).box(m[0], top + 0.1, m[1], l / 2 + 0.2, 0.18, 0.28, dx / l, dz / l); prop.box(m[0], top + 1.15, m[1], l / 2 + 0.2, 0.16, 0.22, dx / l, dz / l);
+      for (let t = 0.3; t < l; t += 0.45) { const q = at(t); prop.box(q[0], top + 0.28, q[1], Math.round(t / 0.45) % 9 ? 0.07 : 0.24, 0.9, 0.12, dx / l, dz / l); }
+    }
     if (b.cloud) { this.cloudRoof(b, lo, top, wall, tile, walls, roof); return; }
     if (k === 'c') this.steeple(b, R, y0, base, fh, wall, tile, high, walls, roof, prop, glow);
 
@@ -1102,7 +1181,9 @@ export class Town {
       const q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
       const n = new THREE.Vector3(q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]).cross(new THREE.Vector3(q[3][0] - q[1][0], q[3][1] - q[1][1], q[3][2] - q[1][2])).normalize(); if (n.y < 0) n.negate();
       const uv = q.flatMap((e) => [(e[0] - X) / 2.6, (e[2] - Z) / 2.6]) as [number, number, number, number, number, number, number, number];
-      if (n.y > 0.42) roof.color(tile).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], uv);
+      // plié le long du faîte, et non en travers
+      if (n.y > 0.42) { if (Math.abs(q[0][1] - q[2][1]) <= Math.abs(q[1][1] - q[3][1])) roof.color(tile).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], uv); else roof.color(tile).quad(q[1], q[2], q[3], q[0], [n.x, n.y, n.z], [uv[2], uv[3], uv[4], uv[5], uv[6], uv[7], uv[0], uv[1]]); }
+      else if (b.k !== 'c') roof.color(tile, 0.9).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], uv);
       else walls.color(wall, 0.95).quad(q[0], q[1], q[2], q[3], [n.x, n.y, n.z], [0, v, 0, v, 0, v, 0, v]);
       for (const [di, dj, a, c] of [[-1, 0, 0, 3], [1, 0, 1, 2], [0, -1, 0, 1], [0, 1, 3, 2]]) if (!on(i + di, j + dj)) {
         const A = q[a], C = q[c];

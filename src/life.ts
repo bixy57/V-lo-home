@@ -118,7 +118,7 @@ export class Life {
 
   private updateBalloons(dt: number, v: LifeView, here: RoadPoint) {
     this.balloons.forEach((b, i) => {
-      if (v.grim) { b.g.visible = false; return; }
+      if (v.grim || v.real) { b.g.visible = false; return; } // jamais au-dessus de vraies rues
       const far = Math.hypot(b.g.position.x - here.x, b.g.position.z - here.z);
       if (!b.g.visible || far > 1100) {
         const side = i % 2 ? 1 : -1, f = 380 + i * 170, o = side * (110 + i * 70);

@@ -25,6 +25,21 @@ export class Buf {
       if (a) this.quad(p(a, -1, 0), p(a, 1, 0), p(a, 1, 1), p(a, -1, 1), n); else this.quad(p(-1, b, 0), p(1, b, 0), p(1, b, 1), p(-1, b, 1), n);
     }
   }
+  /** Nappe de points (rangées puis colonnes), à l'éclairage lissé ; `up` : tournée vers le ciel ou vers le sol. */
+  sheet(P: V3[][], up = true, uv: (i: number, j: number) => [number, number] = () => [0, 0]) {
+    const N = P.map((r) => r.map((): V3 => [0, 0, 0])), F: [number, number][][] = [];
+    const face = (...k: [number, number][]) => {
+      const [a, b, c] = k.map(([i, j]) => P[i][j]), u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      if (Math.hypot(n[0], n[1], n[2]) < 1e-9) return;
+      if (n[1] > 0 !== up) { n = n.map((v) => -v); [k[1], k[2]] = [k[2], k[1]]; }
+      for (const [i, j] of k) for (let q = 0; q < 3; q++) N[i][j][q] += n[q];
+      F.push(k);
+    };
+    for (let i = 0; i + 1 < P.length; i++) for (let j = 0; j + 1 < P[i].length; j++) { face([i, j], [i, j + 1], [i + 1, j + 1]); face([i, j], [i + 1, j + 1], [i + 1, j]); }
+    const id = P.map((r, i) => r.map((p, j) => { const n = N[i][j], l = Math.hypot(...n) || 1; return this.v(p, [n[0] / l, n[1] / l, n[2] / l], ...uv(i, j)); }));
+    for (const k of F) for (const [i, j] of k) this.idx.push(id[i][j]);
+  }
   pole(x: number, y: number, z: number, r: number, h: number) {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * 6.283, b = ((i + 1) / 6) * 6.283, m = (a + b) / 2;
