@@ -16,6 +16,7 @@ import { newVersion, reloadIfStale } from './update';
 import { Draft, saveDraft, clearDraft, findDraft } from './draft';
 import { setupGroup } from './group';
 import { setupCall } from './callui';
+import { setupReady } from './ready';
 import { now as clock } from './clock';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
@@ -289,11 +290,16 @@ function onData(d: BikeData) {
 }
 
 let linkLost = false;
-$('btn-trainer').onclick = async () => {
-  if (!('bluetooth' in navigator)) {
-    alert('Bluetooth web indisponible : ouvre l’appli dans Chrome (Android, Windows, Mac).');
-    return;
-  }
+/** Ce qui a raté dans la fenêtre Bluetooth, en clair. */
+function btWhy(e: unknown, what: string) {
+  const { name, message } = e as Error;
+  if (name === 'NotFoundError' && /adapter/i.test(message)) return 'Le Bluetooth est éteint : allume-le, puis recommence.';
+  if (name === 'NotFoundError') return `Aucun appareil choisi. ${what} absent de la liste ? Réveille-le, ferme les autres applis qui s’en servent, puis recommence.`;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Le Bluetooth est refusé. Autorise « Appareils à proximité » pour Chrome dans les réglages du téléphone, puis recommence.';
+  return `${what} : la connexion a échoué. Rapproche-toi, ferme les autres applis qui s’en servent, puis recommence.`;
+}
+/** Renvoie ce qui a raté, ou rien si le home trainer est branché. */
+async function connectTrainer(): Promise<string | undefined> {
   try {
     const t = new Trainer(onData);
     t.onLink = (on) => {
@@ -308,14 +314,22 @@ $('btn-trainer').onclick = async () => {
     await t.connect();
     if (trainer instanceof Trainer) trainer.replacedBy(t); else trainer?.disconnect();
     diag(`Home trainer connecté : ${t.name}`);
-    calibReminder();
     trainer = t;
     lastSent = '';
     setStatus();
     applyResistance();
   } catch (e) {
     $('status').textContent = `Échec de connexion : ${(e as Error).message}`;
+    diag(`✗ home trainer : ${(e as Error).message}`);
+    return btWhy(e, 'Home trainer');
   }
+}
+$('btn-trainer').onclick = async () => {
+  if (!('bluetooth' in navigator)) {
+    alert('Bluetooth web indisponible : ouvre l’appli dans Chrome (Android, Windows, Mac).');
+    return;
+  }
+  if (!(await connectTrainer())) calibReminder();
 };
 
 function pushPower(w: number) {
@@ -349,7 +363,7 @@ $('btn-pm').onclick = async () => {
   }
 };
 
-$('btn-hr').onclick = async () => {
+async function connectHr(): Promise<string | undefined> {
   try {
     const h = new HeartRateStrap((bpm) => { live.heartRate = bpm; render(); });
     h.onLink = () => setStatus();
@@ -359,8 +373,10 @@ $('btn-hr').onclick = async () => {
     setStatus();
   } catch (e) {
     $('status').textContent = `Cardio : ${(e as Error).message}`;
+    return btWhy(e, 'Ceinture cardio');
   }
-};
+}
+$('btn-hr').onclick = () => void connectHr();
 
 // ---- Mode simulation ----
 async function startSimulation() {
@@ -989,6 +1005,7 @@ setFtp(ftp);
 $('btn-start').onclick = async () => {
   if (race?.state === 'grid') return; // le départ est donné par le compte à rebours
   if (race?.state === 'end') { showRaceEnd(); return; }
+  waitPedal = false;
   if (!running && !startedAt) {
     startedAt = new Date().toISOString();
     samples = [];
@@ -1029,7 +1046,9 @@ function syncKeep() {
 document.addEventListener('click', () => setTimeout(syncKeep, 0));
 every(2000, syncKeep);
 
-function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : 'Démarrer'; }
+/** « Prêt à rouler » : la sortie part au premier coup de pédale, une seule fois. */
+let waitPedal = false;
+function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : waitPedal ? 'Pédale pour partir' : 'Démarrer'; }
 startLabel();
 
 // ---- Remise à zéro (sans enregistrer) et départ/pause automatiques ----
@@ -1170,8 +1189,11 @@ every(1000, () => {
   renderAuto();
   if (wasRunning && !running) restFirst = true;
   wasRunning = running;
-  if (!autoStart || !trainer?.connected || isSim()) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
+  if (waitPedal && (currentPage !== 'ride' || mode !== 'free' || startedAt || isSim())) { waitPedal = false; startLabel(); } // parti faire autre chose
+  if (!trainer?.connected || isSim()) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
   const pedaling = (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
+  if (waitPedal && pedaling) { $('btn-start').click(); return; }
+  if (!autoStart) return;
   activeS = pedaling ? activeS + 1 : 0;
   idleS = pedaling ? 0 : idleS + 1;
   if (idleS >= 2) restFirst = false;
@@ -2175,7 +2197,7 @@ const group = setupGroup({
   distance: () => routeD,
   power: () => live.powerW ?? 0,
   trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : 'on'),
-  openDevices: () => $('devices').classList.remove('hidden'),
+  openDevices: () => ready.open(),
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   finishRide: () => stopRide(true),
   askLeave: (solo) => askStop({ solo }),
@@ -3443,6 +3465,26 @@ function drawSpark(c: HTMLCanvasElement, s: { ctl: number; atl: number; tsb: num
 }
 
 $('h-connect').onclick = () => $('devices').classList.remove('hidden');
+const ready = setupReady({
+  trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : trainer.name),
+  hr: () => (hrStrap?.connected ? hrStrap.name : ''),
+  connectTrainer, connectHr,
+  simulate: async () => { if (!trainer?.connected) await startSimulation(); },
+  riding: () => !!startedAt,
+  inGroup: () => mp.joined,
+  openDevices: () => $('devices').classList.remove('hidden'),
+  ride() {
+    if (startedAt) { showPage('ride'); return; }
+    selectMode('free');
+    showPage('ride');
+    unlockAudio();
+    if (isSim()) { $('btn-start').click(); return; }
+    waitPedal = true;
+    startLabel();
+    ready.hint();
+  },
+});
+setInterval(ready.render, 1000);
 $('h-today-alt').onclick = () => showPage('workouts');
 $('h-last').onclick = () => showPage('history');
 $('h-goal').onclick = () => showPage('plan');
@@ -3512,41 +3554,32 @@ let paintHud = () => {};
   });
 }
 
-// ===================== Premier lancement guidé =====================
+// ===================== Premier lancement : deux questions, puis « Prêt à rouler » =====================
 {
-  let step = 0;
-  const show = (n: number) => {
-    step = n;
-    document.querySelectorAll<HTMLElement>('.ob-step').forEach((el) => el.classList.toggle('hidden', Number(el.dataset.ob) !== n));
-    document.querySelectorAll('.ob-dots span').forEach((d, i) => d.classList.toggle('on', i <= n));
-    $('ob-back').style.visibility = n ? 'visible' : 'hidden';
-    $('ob-next').textContent = n === 2 ? 'Terminer' : 'Suivant';
-  };
   const obIn = (id: string) => $<HTMLInputElement>(id);
-  const fill = () => {
-    obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
-    obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age); obIn('ob-ftp').value = String(profile.ftp);
-  };
-  const save = () => {
-    const n = (id: string, d: number) => Number(obIn(id).value) || d;
-    profile = { ...profile, weightKg: n('ob-weight', profile.weightKg), bikeKg: n('ob-bike', profile.bikeKg), heightCm: n('ob-height', profile.heightCm), age: n('ob-age', profile.age), ftp: n('ob-ftp', profile.ftp) };
+  const levels = [...document.querySelectorAll<HTMLButtonElement>('#ob-level button')];
+  for (const b of levels) b.onclick = () => levels.forEach((x) => x.classList.toggle('on', x === b));
+  $('ob-next').onclick = () => {
+    const n = (id: string, d: number) => { const i = obIn(id), v = Number(i.value); return v >= Number(i.min) && v <= Number(i.max) ? v : d; };
+    const weightKg = n('ob-weight', profile.weightKg), known = n('ob-ftp', 0);
+    // FTP inconnue : estimation prudente selon l'habitude, à remplacer par le test que l'accueil propose
+    const guess = Math.max(50, Math.round((weightKg * Number(levels.find((b) => b.classList.contains('on'))?.dataset.k ?? 2.4)) / 5) * 5);
+    profile = { ...profile, weightKg, bikeKg: n('ob-bike', profile.bikeKg), heightCm: n('ob-height', profile.heightCm), age: n('ob-age', profile.age), ftp: known || guess };
     saveProfile(profile);
-    ftp = profile.ftp;
+    massKg = totalMass(profile);
+    setFtp(profile.ftp);
+    if (!known) localStorage.setItem('ftpTodo', '1');
+    localStorage.setItem('onboarded', '1');
+    fillProfileForm();
+    $('onboard').classList.add('hidden');
+    void renderToday();
+    ready.open();
   };
-  const finish = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); location.reload(); };
-  $('ob-next').onclick = () => { if (step < 2) { save(); show(step + 1); } else finish(); };
-  $('ob-back').onclick = () => show(Math.max(0, step - 1));
-  $('ob-noftp').onclick = () => {
-    // estimation prudente de départ : ≈ 2,5 W/kg, à remplacer par le test
-    obIn('ob-ftp').value = String(Math.round((n2(obIn('ob-weight').value) * 2.5) / 5) * 5);
-    localStorage.setItem('ftpTodo', '1');
-    $('ob-ftp-hint').textContent = 'Valeur de départ prudente (2,5 W/kg). Fais le test FTP (20 min ou rampe) dès ta première sortie : l’accueil te le proposera.';
-  };
-  const n2 = (v: string) => Number(v) || profile.weightKg;
-  $('ob-connect').onclick = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); $('btn-trainer').click(); };
-  $('ob-sim').onclick = () => { save(); localStorage.setItem('onboarded', '1'); $('onboard').classList.add('hidden'); $('sim-start').click(); showPage('ride'); };
-  if (!localStorage.getItem('onboarded') && !localStorage.getItem('profile') && !location.search) { fill(); show(0); $('onboard').classList.remove('hidden'); }
-  else if (!localStorage.getItem('onboarded')) localStorage.setItem('onboarded', '1');
+  if (!localStorage.getItem('onboarded') && !localStorage.getItem('profile') && !location.search) {
+    obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
+    obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age);
+    $('onboard').classList.remove('hidden');
+  } else if (!localStorage.getItem('onboarded')) localStorage.setItem('onboarded', '1');
 }
 
 // page de départ : l'accueil (sauf liens spéciaux)

@@ -522,6 +522,7 @@ export function setupGroup(h: GroupHost) {
       renderMe();
       show('guest-sheet', false);
       await tryEnter(e!);
+      if (ev && !h.trainer()) h.openDevices(); // nouvel invité : tout autoriser d'un coup
     };
   }
 
