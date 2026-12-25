@@ -1819,6 +1819,7 @@ function renderDemo() {
   $('demo-bar').classList.toggle('hidden', !demoOn());
   $('rt-demo').classList.toggle('hidden', !halts.length);
   $('rt-home').classList.toggle('hidden', !nearHome());
+  $('rt-night').classList.toggle('hidden', route?.real !== 'nocti-run');
   if (!demoOn()) return;
   const sel = $<HTMLSelectElement>('demo-list'), i = haltAt(routeD);
   if (sel.dataset.of !== route!.name + halts.length) {
@@ -1863,6 +1864,13 @@ function nearHome() {
   const h = loadHome(), b = route?.base ?? route;
   return !!h && !!b && haltsOf(b).length > 0 && haversine(h, b.points[0]) < NEAR_HOME;
 }
+/** Nocti'Run : en plein jour, ou de nuit si la case est cochée. */
+const noctiTime = () => (localStorage.getItem('noctiNight') === '1' ? 'night' : 'day');
+$<HTMLInputElement>('rt-night-on').checked = noctiTime() === 'night';
+$<HTMLInputElement>('rt-night-on').onchange = (e) => {
+  localStorage.setItem('noctiNight', (e.target as HTMLInputElement).checked ? '1' : '0');
+  if (route?.real === 'nocti-run') { scenery.daylight = noctiTime(); void scenery.paintSky(); }
+};
 const homeFirst = () => localStorage.getItem('demoFromHome') !== '0';
 $<HTMLInputElement>('rt-home-on').checked = homeFirst();
 $<HTMLInputElement>('rt-home-on').onchange = async (e) => {
@@ -1902,7 +1910,7 @@ async function useRoute(r: Route) {
     virtSpeed = 0;
     resetBots();
     halts = haltsOf(r);
-    scenery.daylight = r.real === 'nocti-run' ? 'night' : halts.length && scenery.daylight === 'day' ? 'day' : false;
+    scenery.daylight = r.real === 'nocti-run' ? noctiTime() : halts.length && scenery.daylight === 'day' ? 'day' : false;
     void loadGhost(r);
     setupSegments();
     $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
@@ -3529,7 +3537,7 @@ $('plan-icu').onclick = async () => {
     $('key-btn').querySelector('em')!.textContent = localStorage.getItem('gkey') ? 'Enregistrée' : 'À saisir';
     $('gfx-btn').querySelector('em')!.textContent = label(GFX, scenery.quality);
     $('decor-btn').querySelector('em')!.textContent = scenery.decor ? 'Vraies rues' : 'Paysage inventé';
-    $('amb-btn').querySelector('em')!.textContent = label(TIMES, a.time);
+    $('amb-btn').querySelector('em')!.textContent = label(TIMES, scenery.daylight || a.time);
     $('met-btn').querySelector('em')!.textContent = a.weather !== 'live' ? label(WEATHERS, a.weather) : here ? `En direct : ${weatherLabel(here)}, ${Math.round(here.tempC)} °C` : 'En direct (en attente)';
   };
   $('cam-btn').onclick = () => { scenery.setCamMode(after(CAMS, scenery.camMode) as typeof scenery.camMode); paint(); };
@@ -3551,7 +3559,7 @@ $('plan-icu').onclick = async () => {
   $('ride-menu').addEventListener('click', paint);
   $('decor-btn').onclick = () => { scenery.setDecor(!scenery.decor); paint(); };
   $('gfx-btn').onclick = () => { scenery.setQuality(after(GFX, scenery.quality) as typeof scenery.quality); paint(); };
-  $('amb-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.time = after(TIMES, a.time); void scenery.applyAmbience(a); skyTick(); paint(); };
+  $('amb-btn').onclick = () => { const a = scenery.ambience; a.time = after(TIMES, scenery.daylight || a.time); scenery.daylight = false; void scenery.applyAmbience(a); skyTick(); paint(); };
   $('met-btn').onclick = () => { scenery.daylight = false; const a = scenery.ambience; a.weather = after(WEATHERS, a.weather); skyNow = undefined; void scenery.applyAmbience(a); skyTick(); paint(); };
   paint();
   skyTick();

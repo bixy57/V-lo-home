@@ -1,5 +1,6 @@
 // Monuments de Metz modélisés à la main : gare, porte des Allemands, porte Serpenoise, Saint-Pierre-aux-Nonnains,
 // chapelle des Templiers. Emprises : BD TOPO de l'IGN ; hauteurs : LiDAR HD de l'IGN.
+import type { V3 } from './buf';
 import { C, SMOOTH, type Pt, type Site } from './landmarks';
 
 const JAUMONT = '#d9c69c', AGED = '#c4b086', SLATE = '#565b62', TILE = '#b56d4c';
@@ -151,6 +152,9 @@ export function templiers(s: Site) {
 
 interface Church { nave: [number, number]; w: number; v: number; H: number; R: number; a: number; h: number; hr: number; /** transept : u0, u1, demi-largeur, égout */ t?: [number, number, number, number]; apse: number; ha?: number; /** u, v, demi-côté, corniche, sommet, pans */ towers: [number, number, number, number, number, number][]; stone: string; roof?: string; front: 'gothique' | 'classique' | 'aucune'; win?: 'ogive' | 'rond' }
 export const CHURCHES: Record<string, Church> = {
+  // Saint-Joseph (Montigny) et Saint-Jean d'Augny
+  joseph: { nave: [-32, 16], w: 6, v: -1.5, H: 18, R: 25.4, a: 10.6, h: 9, hr: 11.4, t: [-8, 4, 17, 17.4], apse: 6, ha: 15.6, towers: [[-34.5, 0, 4.2, 41, 50, 4]], stone: '#d6c08e', front: 'gothique', win: 'rond' },
+  augny: { nave: [-17, 13], w: 4, v: -2.2, H: 10, R: 12.2, a: 7.4, h: 8, hr: 9.9, t: [2, 9.5, 10.6, 8.4], apse: 4.4, ha: 8.6, towers: [[-14.6, -2.4, 2.6, 19.4, 28.6, 4]], stone: '#d8cdb0', front: 'gothique' },
   segolene: { nave: [-20, 16], w: 5, v: 0.6, H: 19.5, R: 25, a: 12.6, h: 11, hr: 13.4, apse: 5, towers: [[-19.5, -6.6, 3.9, 25, 43.8, 8], [-19.5, 7.6, 3.9, 25, 43.8, 8]], stone: '#d8c08c', front: 'gothique' },
   vincent: { nave: [-31, 30], w: 6.3, v: 2.4, H: 21.5, R: 28, a: 14, h: 11.5, hr: 13.6, t: [7.5, 19, 20, 22], apse: 6.3, towers: [[24, -6.6, 3.9, 35, 46.4, 4], [24, 11.6, 3.9, 35, 46.4, 4]], stone: '#d6c194', front: 'classique' },
   notredame: { nave: [-21, 19], w: 6.4, v: 0.4, H: 20.5, R: 25, a: 13.5, h: 11, hr: 13.4, t: [0.5, 9, 13.5, 19.5], apse: 6, towers: [[17.5, 0.4, 1.9, 29, 36.7, 8]], stone: '#d9c493', front: 'classique', win: 'rond' },
@@ -352,4 +356,65 @@ export function gouverneur(s: Site) {
   part(-7, 18, -0.36, 0.93, (q) => block(q, 11, 4.4, 9.4, 6.4, [-1])); part(-1.5, 36, 0.42, 0.91, (q) => block(q, 14, 6, 10, 7.6, [])); part(12.5, 57, 0.9, 0.42, (q) => block(q, 9, 7, 10, 8, [-1, 1])); part(3.5, 29.5, 0.91, -0.42, (q) => block(q, 6.5, 4.8, 10, 7.2, [1]));
   s.cone(-0.5, 17, 2.3, 2.2, -3, 14, 14, J, 0, C.blank); s.cone(-0.5, 17, 2.7, 2.7, 13.6, 14.1, 14, K); s.cone(-0.5, 17, 2.7, 0.05, 14.1, 21.5, 14, R); s.cone(-0.5, 17, 0.1, 0.02, 21.3, 23.4, 6, '#c9a64a');
   for (let i = 0; i < 5; i++) { const a = -0.9 + i * 0.75; for (const y of [2.5, 7, 11]) s.bar(-0.5 + Math.cos(a) * 2.2, 17 + Math.sin(a) * 2.2, y, 0.28, 1.6, 0.28, '#3a464f'); }
+}
+
+// ---------- Montigny-lès-Metz, Sablon, Augny ----------
+
+/** Saint-Joseph de Montigny : gabarit commun, plus la grosse tour de façade, la tour octogonale de la croisée et la sacristie. */
+export function saintJoseph(s: Site, c: Church) {
+  church(s, c);
+  const J = c.stone, u = -1, v = -2.5;
+  s.cone(u, v, 7.2, 7.2, 17, 31, 8, J, 0.3927, C.blank); s.cone(u, v, 7.28, 7.28, 24.5, 30.4, 8, J, 0.3927, C.roman);
+  for (const y of [24, 30.7]) s.cone(u, v, 7.6, 7.6, y, y + 0.5, 8, AGED, 0.3927);
+  s.cone(u, v, 7.9, 0.1, 31.2, 36.6, 8, SLATE, 0.3927); s.pin(u, v, 36.2, 2.4, 0.4, J);
+  // portail au pied de la tour, tourelles d'escalier de chaque côté
+  s.wall([-38.76, -2.6], [-38.76, 2.6], 0, 8.4, C.romanDoor, J, 1, [-1, 0]); s.wall([-38.76, -2.2], [-38.76, 2.2], 11, 15.4, C.rose, J, 1, [-1, 0]);
+  for (const [a, h] of [[-9.6, 16], [10.4, 18]]) { s.block(-37, -31, a - 3, a + 3, -4, h, J, C.blank, 2); s.wall([-37.05, a - 1.8], [-37.05, a + 1.8], h * 0.42, h * 0.9, C.roman, J, 2, [-1, 0]); s.cone(-34, a, 4.5, 0.1, h, h + 4.5, 4, SLATE, 0.785); }
+  s.block(7, 15.5, 8.5, 19, -4, 8.4, J, C.blank, 3); s.gable(6.6, 15.9, 8.4, 19.4, 8.4, 3.4, SLATE, 'v');
+}
+
+/** Sainte-Jeanne-d'Arc de Montigny : un seul grand toit de tuiles sur la nef, chœur arrondi, tour carrée à terrasse. u : de la façade vers le chœur. */
+export function jeanneDArc(s: Site) {
+  const W = '#ddd0b2', R = '#8d5a42', K = '#c9bb9b', v0 = -12.6, v1 = 6.8, m = (v0 + v1) / 2, a = -22, b = 26, H = 14, T = 23.4;
+  for (const [v, k] of [[v0, -1], [v1, 1]]) { s.wall([a, v], [b, v], -3, 1, C.blank, K, 8, [0, k]); s.wall([a, v], [b, v], 1, H, C.lancet, W, 10, [0, k]); for (let i = 0; i <= 10; i++) s.bar(a + ((b - a) * i) / 10, v + k * 0.4, -3, 0.45, H + 2, 0.5, W, 0.94); }
+  s.gable(a, b, v0 - 0.6, v1 + 0.6, H, T - H, R);
+  // chœur en demi-cercle, toit en éventail
+  const r = (v1 - v0) / 2, n = 12;
+  for (let i = 0; i < n; i++) {
+    const p = (q: number, k: number): Pt => [b + Math.cos(-Math.PI / 2 + (q / n) * Math.PI) * k, m + Math.sin(-Math.PI / 2 + (q / n) * Math.PI) * k], A = p(i, r), B = p(i + 1, r), C0 = p(i, r + 0.6), D = p(i + 1, r + 0.6), o = p(i + 0.5, 1);
+    s.wall(A, B, -3, H, i % 2 ? C.lancet : C.blank, W, 1, [o[0] - b, o[1] - m]); s.plain.color(R, 0.94 + 0.06 * (i % 2)).quad(s.p(...C0, H), s.p(...D, H), s.p(b, m, T), s.p(b, m, T), s.dir(o[0] - b, o[1] - m, 1));
+  }
+  s.block(b + 6, b + 13.5, -17, 6, -3, 8, '#e6e2d8', C.plainWin, 4);
+  // chapelles du transept
+  for (const [k, e] of [[-1, v0], [1, v1]]) { const q = e + k * 4.4; s.block(12.5, 20, Math.min(e, q), Math.max(e, q), -3, 12, W, C.blank, 2); s.wall([14, q + k * 0.06], [18.5, q + k * 0.06], 2.5, 11, C.lancet, W, 2, [0, k]); s.gable(12, 20.5, Math.min(m, q + k * 0.5), Math.max(m, q + k * 0.5), 12, 6.4, R, 'v'); s.tri(s.p(12.5, q, 12), s.p(20, q, 12), s.p(16.25, q, 17.6), s.dir(0, k), W); }
+  // façade : pignon, trois hautes baies, porche
+  s.wall([a, v0], [a, v1], -3, H, C.blank, W, 4, [-1, 0]); s.tri(s.p(a, v0, H), s.p(a, v1, H), s.p(a, m, T), s.dir(-1, 0), W);
+  s.wall([a - 0.08, m - 4.2], [a - 0.08, m + 4.2], 6.5, 17, C.lancet, W, 3, [-1, 0]); s.wall([a - 0.08, m - 3.6], [a - 0.08, m + 3.6], 0, 5.2, C.portal, W, 3, [-1, 0]);
+  for (let i = 0; i < 9; i++) for (const k of [-1, 1]) s.bar(a + 0.3, m + k * r * (1 - i / 9), H + ((T - H) * i) / 9, 0.45, 1.4, 0.55, K);
+  // tour
+  const tu = -18, tv = 10, h = 3.4; s.block(tu - h, tu + h, tv - h, tv + h, -3, 22, W, C.blank, 2); s.block(tu - h + 0.1, tu + h - 0.1, tv - h + 0.1, tv + h - 0.1, 22, 29.6, W, C.belfry, 1); for (const y of [9, 21.6, 29.4]) s.block(tu - h - 0.25, tu + h + 0.25, tv - h - 0.25, tv + h + 0.25, y, y + 0.5, K);
+  for (const p of [-1, 1]) for (const q of [-1, 1]) s.pin(tu + p * h, tv + q * h, 29.9, 2.6, 0.5, W);
+}
+
+/** Sainte-Thérèse, au Sablon : haute nef de béton voûtée de cuivre vert, bas-côtés larges et bas, flèche de 69 m détachée. u : du chœur vers le parvis. */
+export function sainteTherese(s: Site) {
+  const B = '#cfcabd', D = '#b7b2a4', G = '#7f9c8c', c = 0.4, u0 = -13, u1 = 39, hw = 5.4;
+  const roof = (u: number, k: number, y0: number, y1: number, w: number): V3 => s.p(u, c + Math.sin(k) * w, y0 + (y1 - y0) * Math.cos(k));
+  s.block(-20, 37, -11.6, 13.2, -3, 11.4, B, C.blank, 9); s.block(-20.3, 37.3, -11.9, 13.5, 11.2, 11.7, G);
+  for (const [v, k] of [[-11.66, -1], [13.26, 1]]) s.wall([-18, v], [36, v], 2, 10.4, C.lancet, B, 13, [0, k]);
+  for (const k of [-1, 1]) {
+    const v = c + k * hw; s.wall([u0, v], [u1, v], 11, 25.4, C.blank, B, 6, [0, k]); s.wall([u0 + 1, v + k * 0.06], [u1 - 1, v + k * 0.06], 13, 25, C.lancet, B, 13, [0, k]);
+    for (let i = 0; i <= 13; i++) { const u = u0 + 1 + ((u1 - u0 - 2) * i) / 13; s.bar(u, v + k * 0.3, 11, 0.28, 14.6, 0.35, D); }
+  }
+  const N = 10; s.plain.color(G); s.plain.sheet([u0, u1 + 1.6].map((u) => Array.from({ length: N + 1 }, (_, i) => roof(u, -Math.PI / 2 + (i / N) * Math.PI, 25.2, 30.4, hw + 0.5))), true);
+  // chœur arrondi
+  s.cone(u0, c, hw, hw, 0, 25.4, 16, B, 0, C.blank); for (let i = 0; i < 4; i++) { const f = (q: number): [number, number] => [(hw + 0.5) * Math.cos((q / 4) * 1.5708), 25.2 + 5.2 * Math.sin((q / 4) * 1.5708)], [r0, y0] = f(i), [r1, y1] = f(i + 1); s.cone(u0, c, r0, r1, y0, y1, 16, G); }
+  s.block(-27, -19, -9, 14, -3, 12.4, B, C.blank, 4);
+  // façade : grande verrière en arc et porche
+  const fan = (w: number, y0: number, y1: number, o: number, col: string) => { s.plain.color(col); for (let i = 0; i < N; i++) { const a = roof(u1 + o, -Math.PI / 2 + (i / N) * Math.PI, y0, y1, w), b = roof(u1 + o, -Math.PI / 2 + ((i + 1) / N) * Math.PI, y0, y1, w); s.plain.quad(a, b, s.p(u1 + o, c, y0), s.p(u1 + o, c, y0), s.dir(1, 0)); } };
+  s.wall([u1, c - hw], [u1, c + hw], -3, 25.2, C.blank, B, 2, [1, 0]); fan(hw, 25.2, 30.2, 0.02, B);
+  s.wall([u1 + 0.08, c - 3.6], [u1 + 0.08, c + 3.6], 8.5, 27, C.great, B, 1, [1, 0]); s.wall([u1 + 0.08, c - 3.4], [u1 + 0.08, c + 3.4], 0, 5.6, C.portal, B, 2, [1, 0]); s.bar(u1 + 1.6, c, 6.2, 1.8, 0.5, 5.6, G);
+  // flèche : quatre nervures qui se rejoignent
+  const x = 41.6, z = 18.8; for (let i = 0; i < 4; i++) { const a = 0.785 + i * 1.5708, w = 2.3; s.plain.color(B, 0.94 + 0.04 * (i % 2)); for (let q = 0; q < 6; q++) { const r = (t: number) => w * (1 - t) ** 1.3 + 0.35, y = (t: number) => -2 + 64 * t, t0 = q / 6, t1 = (q + 1) / 6, P = (t: number, e: number) => s.p(x + Math.cos(a) * r(t) - Math.sin(a) * e, z + Math.sin(a) * r(t) + Math.cos(a) * e, y(t)), I = (t: number, e: number) => s.p(x + Math.cos(a) * r(t) * 0.45 - Math.sin(a) * e, z + Math.sin(a) * r(t) * 0.45 + Math.cos(a) * e, y(t)); for (const e of [-0.32, 0.32]) s.plain.quad(P(t0, e), P(t1, e), I(t1, e), I(t0, e), s.dir(-Math.sin(a) * e, Math.cos(a) * e)); s.plain.quad(P(t0, -0.32), P(t0, 0.32), P(t1, 0.32), P(t1, -0.32), s.dir(Math.cos(a), Math.sin(a))); } }
+  s.cone(x, z, 1.1, 0.8, -2, 40, 8, D); for (const y of [12, 24, 36, 48]) s.cone(x, z, 1.9 * (1 - y / 70) + 0.5, 1.9 * (1 - y / 70) + 0.5, y, y + 0.5, 8, D); s.cone(x, z, 0.35, 0.06, 61, 69, 6, '#8fa79a'); s.bar(x, z, 66, 0.9, 0.2, 0.12, '#8fa79a');
 }

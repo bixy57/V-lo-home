@@ -266,6 +266,14 @@ class Mats {
   }
 }
 
+interface Monument { x: number; z: number; r: number; any?: number; box?: number[] }
+/** Ce point est-il dans l'emprise du monument ? */
+function boxed(m: Monument, px: number, pz: number) {
+  if (!m.box) return false;
+  const [a, b, u0, u1, v0, v1] = m.box, x = px - m.x, z = pz - m.z, u = x * a + z * b, v = z * a - x * b;
+  return u > u0 && u < u1 && v > v0 && v < v1;
+}
+
 /** Contour sans ses petits décrochements (contreforts, gouttières, marches) : sinon chaque bout de mur est trop court pour une fenêtre. */
 function plain(p: number[], tol: number): number[] {
   const n = p.length / 2; if (n < 7) return p;
@@ -362,7 +370,7 @@ export class Town {
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
     const touched = new Set<Cell>();
 
-    const known = KNOWN.map((m) => ({ x: (m.lon - g.lon) * this.sx, z: -(m.lat - g.lat) * KZ, r: m.clear, any: m.any, box: m.box }));
+    const known = this.known;
     const fresh: Bld[] = [];
     for (const [k, hd, roof, rc, wc, ring, rise, fl, st, ang, tw, cloud] of D.b) {
       let pts = plain(dec(ring), 0.75);
@@ -371,7 +379,7 @@ export class Town {
       if (area < 0) { const r: number[] = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); pts = r; area = -area; }
       if (area < 6 || area > 60000) continue;
       let cx = 0, cz = 0; for (let i = 0; i < pts.length; i += 2) { cx += pts[i]; cz += pts[i + 1]; } cx /= pts.length / 2; cz /= pts.length / 2;
-      if (known.some((m) => { if (!m.box) return false; const [a, b, u0, u1, v0, v1] = m.box, x = cx - m.x, z = cz - m.z, u = x * a + z * b, v = z * a - x * b; return u > u0 && u < u1 && v > v0 && v < v1; })) continue;
+      if (known.some((m) => boxed(m, cx, cz))) continue;
       if (known.some((m) => (k === 'c' || (m.any !== undefined && area >= m.any)) && Math.hypot(m.x - cx, m.z - cz) < m.r)) continue; // monument dessiné à la main
       if (!once(0, cx, cz)) continue;
       const n = g.near(cx, cz);
@@ -624,6 +632,9 @@ export class Town {
   }
   /** Place de pierre : rien n'y pousse. */
   stony(i: number) { const s = this.soil[i]; return !!s && !s.park; }
+  /** Monuments dessinés à la main, dans le repère du parcours. */
+  private monuments?: Monument[];
+  private get known() { return (this.monuments ??= KNOWN.map((m) => ({ x: (m.lon - this.g.lon) * this.sx, z: -(m.lat - this.g.lat) * KZ, r: m.clear, any: m.any, box: m.box }))); }
   isCovered(i: number) { return this.covered[i] === 1; }
 
   /** Nature du sol à cet endroit. */
@@ -950,6 +961,7 @@ export class Town {
       } else if (s.k === 'street_lamp') lamp(s.x, s.z, n);
       else if (s.k === 'tree' && s.h) { // arbre relevé au laser : à sa place et à sa taille
         if (ao < 4.6 || this.blocked(s.x, s.z)) continue;
+        if (s.h > 42 || this.known.some((m) => s.h! > 26 && (boxed(m, s.x, s.z) || Math.hypot(m.x - s.x, m.z - s.z) < m.r))) continue; // flèche ou clocher pris pour un arbre
         const kind = this.area(s.x, s.z), pines = this.con, high = g.alt(n.i) > 560, r = rnd(s.x * 1.7 + s.z);
         const k = kind === AREA.forest && r < (pines ?? (high ? 0.78 : alsace ? 0.35 : 0.05)) && ao > 4 + s.h * 0.2 ? 2 : r < 0.55 ? 0 : 1, own = [6.8, 8.2, 9.3][k], w = Math.min(2, 0.35 + (0.62 * s.h) / own);
         trees.push({ k, x: s.x, z: s.z, s: w, o: ao, h: s.h / own / w });

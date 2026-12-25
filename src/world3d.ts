@@ -1163,6 +1163,7 @@ export class World3D {
   private grows(x: number, z: number, d: number, o: number) {
     const t = this.town!, i = Math.round(this.wrap(d) / STEP);
     if (Math.abs(o) < 45 && t.stony(i)) return false;
+    if (Math.abs(this.nearest(x, z)?.o ?? 99) < ROAD_W / 2 + 1.3) return false; // dans un virage serré, le bord d'un côté tombe sur la route de l'autre
     return Math.abs(o) > t.walk(Math.min(this.samples.length - 1, i), o > 0) && !t.blocked(x, z) && t.area(x, z) !== AREA.city;
   }
 

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Buf, type V3 } from './buf';
 import { enrich } from './look';
 import { HEIGHTS, MID, RAYS, REACH, STEPS } from './pompidou';
-import { allemands, arsenal, CHURCHES, church, gare, gouverneur, gymnase, halle, justice, mairie, mairieCuvry, nec, nonnains, saintLouis, serpenoise, stade, templiers } from './metz';
+import { allemands, arsenal, CHURCHES, church, gare, gouverneur, gymnase, halle, jeanneDArc, justice, mairie, mairieCuvry, nec, nonnains, sainteTherese, saintJoseph, saintLouis, serpenoise, stade, templiers } from './metz';
 import { nancy } from './nancy';
 import { NANCY } from './nancydata';
 import { weatherize } from './sky';
@@ -18,6 +18,9 @@ export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** r
   { id: 'pompidou', lat: 49.1083, lon: 6.1817, clear: 62, any: 0 }, { id: 'muse', lat: 49.105713, lon: 6.18229, clear: 45, any: 15000 },
   { id: 'gare', lat: 49.109672, lon: 6.177241, clear: 1, box: [0.8276, -0.5614, -135, 122, -45, 30] }, { id: 'allemands', lat: 49.1178, lon: 6.1856, clear: 1, box: [1, 0, -32, 26, -32, 14] },
   { id: 'serpenoise', lat: 49.112591, lon: 6.170986, clear: 12, any: 0 }, { id: 'nonnains', lat: 49.115099, lon: 6.169347, clear: 12, any: 500 }, { id: 'templiers', lat: 49.11447, lon: 6.169814, clear: 10, any: 0 },
+  { id: 'joseph', lat: 49.10045, lon: 6.15618, clear: 1, box: [0.6, -0.8, -40, 26, -20, 21] }, { id: 'jeanne', lat: 49.09071, lon: 6.15392, clear: 1, box: [-0.857, -0.515, -26, 40, -18, 16] },
+  { id: 'therese', lat: 49.10606, lon: 6.16691, clear: 1, box: [0.64, -0.77, -30, 44, -14, 22] }, { id: 'augny', lat: 49.05925, lon: 6.12058, clear: 1, box: [0.93, -0.36, -20, 21, -16, 9] },
+  { id: 'mairie-montigny', lat: 49.1, lon: 6.15285, clear: 0 }, { id: 'mairie-augny', lat: 49.0586, lon: 6.12265, clear: 0 },
   { id: 'segolene', lat: 49.121595, lon: 6.180464, clear: 1, box: [0.905, -0.426, -24, 24, -18, 18] },
   { id: 'vincent', lat: 49.123518, lon: 6.173064, clear: 1, box: [0.798, 0.602, -40, 40, -24, 24] },
   { id: 'notredame', lat: 49.116653, lon: 6.177489, clear: 1, box: [-0.881, -0.474, -27, 27, -16, 16] },
@@ -32,7 +35,7 @@ export const KNOWN: { id: string; lat: number; lon: number; clear: number; /** r
   { id: 'cuvry', lat: 49.04402, lon: 6.159201, clear: 26 }, { id: 'opera', lat: 49.12171, lon: 6.1727, clear: 0 }, { id: 'arry', lat: 48.99589, lon: 6.05857, clear: 25 }, { id: 'aqueduc', lat: 49.0653, lon: 6.08, clear: 1 },
   ...NANCY];
 /** axe de chaque église, de la façade vers le chœur */
-const AXIS: Record<string, Pt> = { segolene: [0.905, -0.426], vincent: [0.798, 0.602], notredame: [-0.881, -0.474], martin: [0.841, 0.541], maximin: [0.907, -0.42], eucaire: [0.979, -0.204], };
+const AXIS: Record<string, Pt> = { joseph: [0.6, -0.8], augny: [0.9326, -0.361], segolene: [0.905, -0.426], vincent: [0.798, 0.602], notredame: [-0.881, -0.474], martin: [0.841, 0.541], maximin: [0.907, -0.42], eucaire: [0.979, -0.204], };
 const SEE = 1700; // visible jusqu'à cette distance
 
 // ---------- Planche de pierre : fenêtres gothiques, rosace, portails, vitrines (cases de 256 × 512) ----------
@@ -602,7 +605,7 @@ function restos(s: Site, g: Ground, rings: Pt[][], count: number[]) {
 }
 
 /** Monuments mis en lumière la nuit, comme en vrai. */
-const LIT = new Set(['cathedrale', 'temple', 'opera', 'sacrecoeur', 'pompidou', 'gare', 'allemands', 'serpenoise', 'templiers', 'saintlouis', 'arsenal', 'justice', 'gouverneur', 'aqueduc', 'duroc', ...Object.keys(CHURCHES)]);
+const LIT = new Set(['stanislas', 'stanislas-est', 'stanislas-ouest', 'archere', 'carriere', 'desilles', 'catherine', 'carnot', 'cathedrale-nancy', 'epvre', 'thermal', 'jeanne', 'therese', 'cathedrale', 'temple', 'opera', 'sacrecoeur', 'pompidou', 'gare', 'allemands', 'serpenoise', 'templiers', 'saintlouis', 'arsenal', 'justice', 'gouverneur', 'aqueduc', 'duroc', ...Object.keys(CHURCHES)]);
 /** Projecteurs au sol : la pierre s'éclaire du bas vers le haut (attribut `lit` = hauteur + 1, 0 = pas éclairé). */
 function floodlit(m: THREE.Material, uFlood: { value: number }) {
   const before = m.onBeforeCompile, was = m.customProgramCacheKey();
@@ -679,7 +682,12 @@ export class Landmarks {
     else if (i.id === 'serpenoise') serpenoise((s = new Site(i.x, i.z, at(1, 1), 0.832, 0.5547)));
     else if (i.id === 'nonnains') nonnains((s = new Site(i.x, i.z, at(8, 18), 0.923, 0.3846)));
     else if (i.id === 'templiers') templiers((s = new Site(i.x, i.z, at(-9, 0))));
-    else if (CHURCHES[i.id]) { const [a, b] = AXIS[i.id]; church((s = new Site(i.x, i.z, at(a * -26, b * -26), a, b)), CHURCHES[i.id]); }
+    else if (i.id === 'joseph') saintJoseph((s = new Site(i.x, i.z, at(-24, 32), 0.6, -0.8)), CHURCHES.joseph);
+    else if (i.id === 'jeanne') jeanneDArc((s = new Site(i.x, i.z, at(26, 16), -0.857, -0.515)));
+    else if (i.id === 'therese') sainteTherese((s = new Site(i.x, i.z, at(29, -36), 0.6392, -0.769)));
+    else if (i.id === 'mairie-montigny') mairie((s = new Site(i.x, i.z, at(20, 24))), [14, 21.6], [26, 18.6], [0.24, 0.97], 5.6);
+    else if (i.id === 'mairie-augny') mairie((s = new Site(i.x, i.z, at(-24, 9))), [-23, -1], [-13, 10], [-0.74, 0.67], 5.4);
+    else if (CHURCHES[i.id]) { const [a, b] = AXIS[i.id]; church((s = new Site(i.x, i.z, at(a * -26, b * -26), a, b)), CHURCHES[i.id]); if (i.id === 'augny') { s.wall([-17.5, -3.6], [-17.5, -1.2], 0, 4.4, C.portal, '#d8cdb0', 1, [-1, 0]); s.wall([-17.32, -3.2], [-17.32, -1.6], 7, 10.4, C.lancet, '#d8cdb0', 1, [-1, 0]); } }
     else if (i.id === 'stade') stade((s = new Site(i.x, i.z, at(0, 0), 0.829, 0.559)));
     else if (i.id === 'saintlouis') { const y0 = at(-30, 0); saintLouis((s = new Site(i.x, i.z, y0)), (u, v) => at(u, v) - y0); }
     else if (i.id === 'nec') nec((s = new Site(i.x, i.z, at(-34, 6))));
