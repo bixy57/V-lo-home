@@ -992,10 +992,20 @@ export class Town {
     // genre : la carte le dit rarement, la taille et le voisinage le font deviner
     let k = b.k;
     if (b.role === 'mairie' || b.role === 'gendarmerie' || b.role === 'police') k = 'p'; else if (b.role === 'gare') k = 'g'; else if (b.role === 'pompiers') k = 'f'; else if (b.role === 'ecole') k = 'e';
+    // cœur de Metz : tout y est en pierre de Jaumont, d'un jaune doré
+    const lat = g.lat - b.cz / KZ, lon = g.lon + b.cx / this.sx, jaumont = lat > 49.112 && lat < 49.126 && lon > 6.163 && lon < 6.185; let hall = false;
+    if (jaumont && b.area > 38 && b.st !== STYLE.modern) {
+      hall = Math.hypot((lon - 6.17661) * this.sx, (lat - 49.11965) * KZ) < 34 && b.area > 1500; // hôtel de ville, place d'Armes : arcades au rez-de-chaussée
+      b = { ...b, role: hall ? 'mairie' : b.role, st: hall ? STYLE.arcade : b.st === STYLE.arcade ? b.st : STYLE.stone, wc: `#${new THREE.Color(String(b.wc || '#e6d0a0')).lerp(new THREE.Color('#dfb566'), 0.5).getHexString()}` };
+      if (hall || k === 'i' || (k === 's' && b.h > 7)) k = 'p';
+    }
     if (!k) {
       const z = this.area(b.cx, b.cz);
       k = b.area < 38 ? 'd' : z === AREA.industry && b.area > 160 ? 'i' : b.area > 900 ? (z === AREA.built ? 'a' : 'i') : b.area > 380 && !(z === AREA.built) ? 'i' : b.area > 420 ? 'a' : 'h';
       if (k === 'i' && b.role && SHOPS.has(b.role)) k = 's';
+      if (k === 's' && jaumont && b.h > 7) k = 'p';
+      // en ville, un grand bâtiment haut n'est pas un hangar
+      if (k === 'i' && (jaumont || z !== AREA.industry) && b.h > 7.5) { if (b.st === STYLE.stone || b.st === STYLE.arcade) k = 'p'; else if (town && b.area < 4000 && (this.city(b.n.i, 0) || this.city(b.n.i, 1))) k = 'a'; }
     }
     if (b.home && g.home?.look) { ownHouse(b, g.home.look, lo, walls, roof, prop, trees, bushes, g); return; }
     const R = rect(p), boxy = b.area / R.a > 0.84, known = b.rise !== undefined && b.h > 0; // vraie hauteur des murs et du toit
@@ -1003,6 +1013,7 @@ export class Town {
     let floors = b.h ? Math.max(1, Math.round((b.h - (k === 'h' ? 2.2 : 0.4)) / 3)) : k === 'h' ? (b.area < 62 ? 1 : r(1) < 0.22 && !town ? 1 : b.min < 9 && r(2) < 0.25 ? 3 : 2) : k === 'a' ? 3 + Math.floor(r(1) * 2) : k === 'p' || k === 'e' || k === 'g' ? 2 : k === 'f' ? 2 : 1;
     floors = Math.min(k === 'a' ? 18 : k === 'i' || k === 's' ? 5 : 6, floors);
     if (known && k !== 'i') floors = b.fl && b.h / b.fl > 2.3 && b.h / b.fl < 4.8 ? b.fl : Math.max(1, Math.round((b.h - 0.2) / 2.9));
+    if (hall) floors = 3;
     const timber = k === 'h' && (b.st === STYLE.timber || (alsace && b.st !== STYLE.plain && !high && b.min < 40 && floors >= 2 && r(4) < (b.min < 12 ? 0.6 : 0.3)));
     let row: number[] = [ROW.houseG, ROW.houseU], fh = 2.85, wall = String(b.wc || (alsace ? WALLS_ALSACE : WALLS)[Math.floor(r(6) * 8)]);
     let tile = String(b.rc || (high || (k !== 'h' && r(7) < 0.4) ? SLATE : TILES)[Math.floor(r(8) * 5)]);
@@ -1040,7 +1051,7 @@ export class Town {
       const nx = dz / l, nz = -dx / l, m = g.at(b.n.d), f = Math.max(0, (nx * (m.x - b.cx) + nz * (m.z - b.cz)) / (Math.hypot(m.x - b.cx, m.z - b.cz) || 1)) * Math.min(l, 12);
       if (f > fs) { fs = f; fe = i; }
     }
-    const shop = !!b.role && SHOPS.has(b.role) && b.role !== 'hotel' && k !== 'i';
+    const shop = !hall && !!b.role && SHOPS.has(b.role) && b.role !== 'hotel' && k !== 'i';
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, ax = p[i * 2], az = p[i * 2 + 1], bx = p[j * 2], bz = p[j * 2 + 1], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.15) continue;
@@ -1081,6 +1092,12 @@ export class Town {
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
 
+    if (hall) for (let i = 0; i < n; i++) { // balustrade au bord du toit
+      const j = (i + 1) % n, dx = p[j * 2] - p[i * 2], dz = p[j * 2 + 1] - p[i * 2 + 1], l = Math.hypot(dx, dz); if (l < 1) continue;
+      const at = (t: number): [number, number] => [p[i * 2] + (dx * t) / l, p[i * 2 + 1] + (dz * t) / l], m = at(l / 2);
+      prop.color(wall, 1.05).box(m[0], top + 0.1, m[1], l / 2 + 0.2, 0.18, 0.28, dx / l, dz / l); prop.box(m[0], top + 1.15, m[1], l / 2 + 0.2, 0.16, 0.22, dx / l, dz / l);
+      for (let t = 0.3; t < l; t += 0.45) { const q = at(t); prop.box(q[0], top + 0.28, q[1], Math.round(t / 0.45) % 9 ? 0.07 : 0.24, 0.9, 0.12, dx / l, dz / l); }
+    }
     if (b.cloud) { this.cloudRoof(b, lo, top, wall, tile, walls, roof); return; }
     if (k === 'c') this.steeple(b, R, y0, base, fh, wall, tile, high, walls, roof, prop, glow);
 

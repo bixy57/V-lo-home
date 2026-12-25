@@ -689,7 +689,7 @@ export class World3D {
       g.setIndex(ri2);
       const mat = new THREE.MeshBasicMaterial({ color: color as string, fog: false, side: THREE.DoubleSide });
       this.ridges.push({ mat, base: new THREE.Color(color as string), k });
-      if (tall > 0.5) this.worldGroup.add(new THREE.Mesh(g, mat));
+      if (tall === 1) this.worldGroup.add(new THREE.Mesh(g, mat));
     });
     const cloudMat = (this.cloudMat = new THREE.SpriteMaterial({ map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.75 }));
     this.puffs = [];

@@ -151,7 +151,7 @@ export class Ortho {
           ${L.map((_, i) => `oC += oPick(oMap${i}, oAt${i}, oSc${i}) * (1.0 - oC.a);`).join('\n          ')}
           if (oC.a > 0.01) {
             vec3 photo = oC.rgb / oC.a;
-            { float g0 = dot(photo, vec3(0.3, 0.59, 0.11)), dark = 1.0 - smoothstep(0.02, 0.16, g0); photo.b = min(photo.b, mix(photo.b, max(photo.r, photo.g), ${roof ? 'max(dark, 0.6)' : 'dark'})); photo = mix(vec3(g0), photo, 1.25 - 0.85 * dark); } // les ombres de la photo sont bleues
+            { float g0 = dot(photo, vec3(0.3, 0.59, 0.11)), dark = 1.0 - smoothstep(0.02, 0.16, g0); photo.b = min(photo.b, mix(photo.b, max(photo.r, photo.g), ${roof ? 'max(dark, 0.6)' : 'dark'})); photo = mix(vec3(g0), photo, 1.25 - 0.85 * dark);${roof ? ' photo = mix(photo, diffuseColor.rgb, 0.7 * (1.0 - smoothstep(0.03, 0.2, g0)));' : ''} } // les ombres de la photo sont bleues
             photo = max(photo, 0.0) * ${roof ? '0.9' : '0.74'} + 0.006; // lumière déjà dans la photo
             photo /= 1.0 + 0.5 * photo;
             #ifdef USE_MAP
@@ -171,7 +171,7 @@ export class Ortho {
         }
         #include <color_fragment>`);
     };
-    hook.toString = () => `ortho${roof ? 'R' : 'G'}${L.length}|${was}`;
+    hook.toString = () => `ortho2${roof ? 'R' : 'G'}${L.length}|${was}`;
     m.onBeforeCompile = hook; m.customProgramCacheKey = () => hook.toString(); m.needsUpdate = true;
   }
 
