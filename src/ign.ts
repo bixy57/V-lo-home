@@ -103,7 +103,7 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
       let kind: string | 0 = 0;
       if (/^(Eglise|Église|Chapelle)/.test(nat)) kind = 'c';
       else if (/^(Tour, donjon|Château|Fort)/.test(nat)) kind = 'p';
-      else if (p.construction_legere === true || (use === 'Annexe' && area < 90)) kind = 'd';
+      else if (h <= 6.5 && (p.construction_legere === true || (use === 'Annexe' && area < 90))) kind = 'd';
       else if (/^(Serre|Silo|Hangar)/.test(nat) || use === 'Agricole' || use === 'Industriel') kind = 'i';
       else if (nat.startsWith('Industriel')) kind = use === 'Commercial et services' ? 's' : 'i';
       else if (use === 'Résidentiel') kind = flats > 5 && h > 7 ? 'a' : 'h';

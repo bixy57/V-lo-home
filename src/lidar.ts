@@ -140,7 +140,9 @@ function shapeRoof(b: RealData['b'][number], map: Height) {
       const near = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, c]) => above(X + a * s * 0.45, Z + c * s * 0.45)).filter((h) => h === h).sort((a, c) => a - c);
       g.push(near.length ? Math.max(0, near[near.length >> 1]) : 0);
     }
-    const clean = facets(g, nu, nv);
+    // un étage technique ou une tour au milieu d'un grand immeuble donnerait un toit hérissé de pointes : on l'écrête
+    const roofTop = grand ? Infinity : q(0.8) + 2.5;
+    const most = Math.min(roofTop, q(0.99)), clean = facets(g.map((h) => Math.min(h, roofTop)), nu, nv); if (!grand) clean.forEach((h, i) => { if (h > most) clean[i] = most; });
     if (!grand) { // terrasses à plusieurs niveaux d'un immeuble moderne : des dalles, pas une nappe froissée
       let level = 0, all = 0;
       for (let j = 0; j + 1 < nv; j++) for (let i = 0; i + 1 < nu; i++) { const k = j * nu + i; if (!g[k] || !g[k + 1] || !g[k + nu]) continue; all++; if (Math.hypot(clean[k + 1] - clean[k], clean[k + nu] - clean[k]) / s < 0.13) level++; }
@@ -152,7 +154,12 @@ function shapeRoof(b: RealData['b'][number], map: Height) {
     const eave = Math.max(q(0.12), rim.length > 5 ? rim[Math.floor(rim.length * 0.4)] : 0);
     // un pylône ou une antenne sur un petit bâtiment n'est pas un toit
     if (!grand && q(0.97) - eave > Math.max(6, 0.6 * Math.sqrt(area))) { b[1] = dm(Math.max(2.5, q(0.4))); b[2] = 'flat'; b[6] = 0; return; }
-    b[1] = dm(Math.max(2, eave)); b[2] = 'mesh'; b[6] = dm(Math.max(0, q(0.97) - eave));
+    // murs d'une maison : une seule hauteur, sans dents là où le relevé attrape un arbre ou un pan plus haut
+    if (!grand) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const u = -l + i * s, v = -w + j * s, X = R.cx + R.ux * u - R.uz * v, Z = R.cz + R.uz * u + R.ux * v, k = j * nu + i;
+      if (clean[k] > eave + 1.2 && [0, 1, 2, 3, 4, 5, 6, 7].some((n) => !within(p, X + Math.cos(n * 0.785) * 1.8, Z + Math.sin(n * 0.785) * 1.8))) clean[k] = eave + 1.2;
+    }
+    b[1] = dm(Math.max(2, eave)); b[2] = 'mesh'; b[6] = dm(Math.max(0, Math.min(roofTop, q(0.97)) - eave));
     b[11] = [Math.round(R.cx * 100), Math.round(R.cz * 100), Math.round(R.ux * 10000), Math.round(R.uz * 10000), Math.round(s * 100), nu, nv, Math.round(l * 100), Math.round(w * 100), ...clean.map(dm)];
     return;
   }
