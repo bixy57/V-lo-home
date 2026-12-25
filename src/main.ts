@@ -19,7 +19,7 @@ import { setupCall } from './callui';
 import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
-import { TvLink, TvTick, packRoute, cleanCode } from './tvlink';
+import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
 import { $, ico, toast, drawElevation } from './ui';
 import { kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
@@ -28,7 +28,7 @@ import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
 import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
-import { haltsOf, fromHome, NEAR_HOME, type Halt } from './demo';
+import { haltsOf, fromHome, NEAR_HOME, type Halt, type Look } from './demo';
 import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
 import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
@@ -1808,6 +1808,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme
 applyTheme();
 
 // ---- Mode démo : d'un monument à l'autre ----
+let flight: { n: number; look?: Look } | undefined;
+/** Survol ici et sur l'écran relié. */
+function fly(look?: Look) { scenery.flyover(look); flight = { n: Date.now(), look }; }
 function jumpTo(d: number) { joinD += d - routeD; routeD = d; if (route) scenery.update(d); }
 function demoOn() { return halts.length > 0 && mode === 'route' && !race && !mp.joined; }
 /** Monument en cours : le dernier passé, ou celui juste devant. */
@@ -1838,20 +1841,20 @@ function goHalt(i: number) {
   jumpTo(Math.max(0, h.d - 15));
   st.lastEle = NaN; // sauter n'est pas monter
   setupSegments(); // ni battre un record
-  scenery.flyover(h.look);
+  fly(h.look);
   $<HTMLSelectElement>('demo-list').value = String(i);
   applyResistance(); render();
 }
 $('demo-prev').onclick = () => goHalt(haltAt(routeD) - 1);
 $('demo-next').onclick = () => goHalt(haltAt(routeD) + 1);
-$('demo-look').onclick = () => { see3d(); scenery.flyover(halts[haltAt(routeD)]?.look); };
+$('demo-look').onclick = () => { see3d(); fly(halts[haltAt(routeD)]?.look); };
 $('demo-list').onchange = (e) => { const s = e.target as HTMLSelectElement; s.blur(); goHalt(Number(s.value)); };
 $('rt-demo').onclick = async () => {
   if (!scenery.daylight) { scenery.daylight = true; void scenery.paintSky(); toast('Démo en plein jour. Pour l’heure réelle : Options › Heure.'); }
   selectMode('route'); showPage('ride'); see3d();
   if (!trainer?.connected) await startSimulation();
   if (!running) $('btn-start').click();
-  scenery.flyover(halts[haltAt(routeD)]?.look);
+  fly(halts[haltAt(routeD)]?.look);
   renderDemo();
 };
 
@@ -3665,8 +3668,8 @@ const tvLines = (): Pick<TvTick, 'line' | 'big'> => {
   return { line: 'Test FTP', big: $('ft-rem').textContent ?? '' };
 };
 const tv = new TvLink(() => ({
-  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
-  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, decor: route.real, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
+  name: playerName(), ftp, kit: scenery.overlay.kit, ambience: scenery.daylight ? { time: 'day', weather: 'clear' } : { ...scenery.ambience, weather: scenery.ambience.weather === 'live' ? 'clear' : scenery.ambience.weather }, cam: scenery.camMode,
+  ...(mode === 'route' && route ? { pts: packRoute(route), routeName: route.name, decor: route.real, lead: packLead(route), lengthM: route.lengthM, home: route.start && { ...route.start, look: loadLook() }, climbM: route.climbM, real: scenery.decor && !route.imaginary } : {}),
   markers: mode === 'route' ? scenery.currentMarkers : [],
 }), renderTv);
 const call = setupCall({
@@ -3730,7 +3733,8 @@ function renderTv() {
       ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
       others: other().filter((o) => Math.abs(o.d - (mode === 'route' ? routeD : distance)) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })),
       cd: race?.state === 'grid' ? raceCd : group.countdown(),
-      sky: skyKey ? JSON.parse(skyKey) as LiveSky : undefined,
+      fly: demoOn() ? flight : undefined,
+      sky: skyKey && !scenery.daylight ? JSON.parse(skyKey) as LiveSky : undefined,
     });
   });
 }

@@ -1,6 +1,6 @@
 // Page pour la télé : affiche un code, attend le téléphone, puis dessine la route et les compteurs reçus.
 import { SteadyChannel } from './multiplayer';
-import { TvSetup, TvTick, TvCall, TvCallMsg, TV_ALPHABET, cleanCode, unpackRoute } from './tvlink';
+import { TvSetup, TvTick, TvCall, TvCallMsg, TV_ALPHABET, cleanCode, fullRoute, unpackRoute } from './tvlink';
 import { Link, Signal, callSupported } from './call';
 import { Route, virtualLoop } from './route';
 import { drawQr } from './group';
@@ -26,6 +26,8 @@ let setup: TvSetup | undefined;
 let route: Route | undefined;
 let world: World3D | undefined;
 let worldKey = '';
+let worldReady = false; // décor construit : un survol peut commencer
+let flown = 0;
 let streets: RealStream | undefined;
 let ftp = 200;
 let lastTick = 0;
@@ -36,13 +38,17 @@ let paintSky = () => {};
 
 async function applySetup(s: TvSetup) {
   setup = s;
+  worldReady = false;
   ftp = s.ftp || 200;
   route = unpackRoute(s);
+  const full = s.decor ? await fullRoute(s) : undefined;
+  if (setup !== s) return; // un autre réglage est arrivé entre-temps
+  route = full ?? route;
   try {
     const m = await import('./world3d');
     world ??= Object.assign(new m.World3D(el<HTMLCanvasElement>('world')), { minPr: 0.5 });
     (window as unknown as { __world: World3D }).__world = world;
-    const key = route ? `${s.routeName}|${s.pts!.length}|${s.real !== false}` : 'libre';
+    const key = route ? `${s.routeName}|${s.pts!.length}|${s.real !== false}|${JSON.stringify(s.home ?? 0)}` : 'libre';
     world.kit = s.kit;
     if (key !== worldKey) {
       worldKey = key;
@@ -50,10 +56,12 @@ async function applySetup(s: TvSetup) {
       const now = (streets = route && !route.imaginary && s.real !== false ? new RealStream(route) : undefined);
       if (now) await Promise.race([now.ready, new Promise((r) => setTimeout(r, 6000))]);
       if (streets !== now) return; // un autre parcours est arrivé entre-temps
-      world.build(route ?? virtualLoop(), !route, now && { dem: now.dem, chunks: now.chunks });
+      world.build(route ?? virtualLoop(), !route, now && { dem: now.dem, chunks: now.chunks, home: s.home });
+      flown = 0; // décor neuf : le survol en cours reprend
       if (now) now.onChunk = (c) => { world?.addReal(c); el('credit').hidden = false; };
       el('credit').hidden = !now?.chunks.length;
     }
+    worldReady = true;
     world.setKit(s.kit);
     world.camMode = s.cam as World3D['camMode'];
     world.setMarkers(route ? s.markers : []);
@@ -87,6 +95,7 @@ function applyTick(k: TvTick) {
     if (streets) streets.d = k.d;
     world.d = k.d; world.speedMs = k.v / 3.6; world.cadence = k.run ? k.c ?? 0 : 0;
     world.otherStates = k.others;
+    if (route && worldReady && (k.fly?.n ?? 0) !== flown) { flown = k.fly?.n ?? 0; world.flyover(k.fly?.look); }
   }
   const pct = k.p === undefined ? -1 : (k.p / ftp) * 100;
   const z = pct < 0 ? -1 : [55, 75, 90, 105, 120].findIndex((v) => pct < v);
