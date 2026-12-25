@@ -1,7 +1,8 @@
 // Vraies rues : bâtiments, voies, feux, commerces… le long du parcours, et relief réel.
-// Trois sources : fichiers livrés avec l'appli (public/real), OpenStreetMap par Overpass pour les autres parcours,
-// et le relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
+// Sources : fichiers livrés avec l'appli (public/real), BD TOPO et relief de l'IGN pour les autres parcours en France (ign.ts),
+// OpenStreetMap par Overpass pour les commerces et le reste du monde, relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
 import { positionAt, type Route } from './route';
+import { fromIgn } from './ign';
 
 /** Suite de points en décimètres depuis l'origine (x vers l'est, y vers le nord), codés en écarts successifs. */
 type Ring = number[];
@@ -26,11 +27,14 @@ export interface RealData {
   /** monuments modélisés à part (landmarks.ts) : nom, position, hauteurs et contours (dm) */
   m?: [string, number, number, number[], ...Ring[]][];
 }
-export const STYLE = { modern: 1, arcade: 2, stone: 3 } as const;
-export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vineyard: 5, orchard: 6, water: 7, grass: 8, paved: 9, cemetery: 10, scrub: 11, square: 12, city: 13 } as const;
+export const STYLE = { modern: 1, arcade: 2, stone: 3, plain: 4, timber: 5 } as const;
+export const AREA = { built: 0, industry: 1, forest: 2, meadow: 3, field: 4, vineyard: 5, orchard: 6, water: 7, grass: 8, paved: 9, cemetery: 10, scrub: 11, square: 12, city: 13, pine: 14, mixed: 15 } as const;
 
 export const KZ = 110540;
 export const kxAt = (lat: number) => 111320 * Math.cos((lat * Math.PI) / 180);
+
+/** Zone des services de l'IGN (France métropolitaine, à peu près) : ailleurs on ne demande rien. */
+export const covered = (lat: number, lon: number) => lat > 41.2 && lat < 51.2 && lon > -5.3 && lon < 9.7;
 
 export const realOn = () => localStorage.getItem('decor') !== 'invente';
 
@@ -54,7 +58,7 @@ export class Dem {
     const list = [...want];
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
-        for (let key = list.pop(); key; key = list.pop()) dem.tiles.set(key, await tile(key));
+        for (let key = list.pop(); key; key = list.pop()) dem.tiles.set(key, await tile(key, covered(route.points[0].lat, route.points[0].lon)));
       }));
     } catch { return undefined; }
     return dem;
@@ -68,7 +72,17 @@ export class Dem {
     return (this.px(i, j) * (1 - u) + this.px(i + 1, j) * u) * (1 - v) + (this.px(i, j + 1) * (1 - u) + this.px(i + 1, j + 1) * u) * v;
   }
 }
-async function tile(key: string) {
+/** Même carreau, d'après le modèle de terrain de l'IGN : bien plus précis en montagne et en vallée. Rien hors de France. */
+async function ignTile(key: string): Promise<Float32Array | undefined> {
+  const [x, y] = key.split('/').map(Number), W = 20037508.342789244, s = (2 * W) / 2 ** Z, x0 = x * s - W, y1 = W - y * s;
+  const r = await fetch(`https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES&STYLES=&CRS=EPSG:3857&BBOX=${x0},${y1 - s},${x0 + s},${y1}&WIDTH=${TILE}&HEIGHT=${TILE}&FORMAT=image/x-bil;bits=32`, { signal: AbortSignal.timeout(12000) });
+  if (!r.ok) return undefined;
+  const a = new Float32Array(await r.arrayBuffer());
+  // un carreau à cheval sur la frontière a des trous : on garde alors l'autre source
+  return a.length === TILE * TILE && a.every((v) => v > -50 && v < 5000) ? a : undefined;
+}
+async function tile(key: string, france: boolean) {
+  if (france) { const a = await ignTile(key).catch(() => undefined); if (a) return a; }
   const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${key}.png`);
   if (!r.ok) throw new Error('relief indisponible');
   const img = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -101,15 +115,22 @@ async function shipped(route: Route): Promise<RealData | undefined> {
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const CHUNK = 3000;
-const CACHE = 'vraies-rues-1';
+const CACHE = 'vraies-rues-2';
 
 interface El { type: string; id: number; tags?: Record<string, string>; lat?: number; lon?: number; geometry?: ({ lat: number; lon: number } | null)[]; members?: { type: string; role: string; geometry?: ({ lat: number; lon: number } | null)[] }[] }
 
-function query(route: Route, from: number, to: number) {
+function query(route: Route, from: number, to: number, extra = false) {
   const pts: string[] = [];
   for (let d = from; d < to; d += 100) { const p = positionAt(route, d); pts.push(`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`); }
   const e = positionAt(route, to); pts.push(`${e.lat.toFixed(5)},${e.lon.toFixed(5)}`);
   const near = (m: number) => `(around:${m},${pts.join(',')})`;
+  // rues et maisons déjà connues par l'IGN : il ne manque que le mobilier, les commerces et les haies
+  if (extra) return `[out:json][timeout:25];(
+node["highway"~"^(crossing|traffic_signals|street_lamp|bus_stop)$"]${near(40)};node["natural"="tree"]${near(50)};node["amenity"="bench"]${near(25)};
+way["barrier"~"^(hedge|wall|fence)$"]${near(40)};way["natural"="tree_row"]${near(60)};
+nwr["amenity"~"^(fuel|pharmacy|bank|cafe|bar|restaurant|fast_food)$"]${near(60)};nwr["shop"]${near(45)};nwr["tourism"="hotel"]${near(45)};
+node["mountain_pass"="yes"]["name"]${near(130)};way["landuse"~"^(meadow|farmland|vineyard|orchard)$"]${near(200)};
+);out geom;`;
   return `[out:json][timeout:25];(
 way["building"]${near(110)};
 way["highway"]${near(110)};way["railway"~"^(rail|light_rail|tram)$"]${near(70)};
@@ -258,6 +279,20 @@ async function hash(s: string) {
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+/** Extrait d'un fichier livré autour d'un morceau du parcours : tout, ou seulement ce que l'IGN ne donne pas. */
+function part(all: RealData, route: Route, from: number, to: number, full: boolean): RealData {
+  const k = kxAt(all.lat), path: [number, number][] = [];
+  for (let d = from; ; d = Math.min(to, d + 60)) { const p = positionAt(route, d); path.push([(p.lon - all.lon) * k * 10, (p.lat - all.lat) * KZ * 10]); if (d >= to) break; }
+  const near = (x: number, y: number, m = 3500) => path.some((q) => Math.hypot(q[0] - x, q[1] - y) < m);
+  const ring = (r: number[] | undefined, m?: number) => { if (!r) return false; let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; if (near(x, y, m)) return true; } return false; };
+  const own = new Set<number>([AREA.meadow, AREA.field, AREA.vineyard, AREA.orchard]);
+  return {
+    ...all, from, to, b: full ? all.b.filter((b) => near(b[5][0], b[5][1])) : [], w: full ? all.w.filter((w) => ring(w[2])) : [],
+    a: all.a.filter(([kind, r]) => (full || own.has(kind)) && ring(r, 5000)), l: all.l.filter(([kind, r]) => (full || (kind !== 'stream' && kind !== 'river')) && ring(r)),
+    n: all.n.filter((q) => near(q[1], q[2])), p: all.p.filter((q) => near(q[2], q[3])),
+  };
+}
+
 /** Charge les vraies rues du parcours, morceau par morceau, en commençant là où l'on roule. */
 export class RealStream {
   private stop = new AbortController();
@@ -282,12 +317,32 @@ export class RealStream {
 
   private push(c: RealData) { this.chunks.push(c); this.onChunk?.(c); }
 
+  private queue: Promise<void> = Promise.resolve();
+  /** Commerces, passages piétons, arbres isolés : un plus, demandé après coup et sans insister. */
+  private extras(from: number, to: number, store?: Cache) {
+    this.queue = this.queue.then(async () => {
+      if (this.stop.signal.aborted) return;
+      const q = query(this.route, from, to, true), key = `./vraies-rues/${await hash(q)}`, p = this.route.points[0];
+      let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined);
+      if (!c) {
+        c = { ...fromOverpass(await ask(q, this.stop.signal), p.lat, p.lon), from, to };
+        await store?.put(key, new Response(JSON.stringify(c))).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      if (!this.stop.signal.aborted) this.push(c);
+    }).catch(() => {});
+    return this.queue;
+  }
+
   private async run(first: () => void) {
     const all = await shipped(this.route).catch(() => undefined);
     if (this.stop.signal.aborted) return;
-    if (all) { this.push(all); this.state = 'done'; return; }
+    // parcours livré : en France, maisons et forêts viennent de l'IGN, plus fidèle ; le fichier livré garde le reste, et tout si l'IGN ne répond pas
+    const rich = !!all && !all.m?.length && covered(all.lat, all.lon);
+    if (all && !rich) { this.push(all); this.state = 'done'; return; }
     const n = Math.max(1, Math.ceil(this.route.lengthM / CHUNK)), todo = new Set(Array.from({ length: n }, (_, i) => i)), fails = new Map<number, number>();
     const store = await caches.open(CACHE).catch(() => undefined);
+    void caches.delete('vraies-rues-1').catch(() => {});
     while (todo.size && !this.stop.signal.aborted) {
       const here = Math.floor(this.d / CHUNK);
       const i = [...todo].sort((a, b) => (a < here ? 1e6 : 0) + a - (b < here ? 1e6 : 0) - b)[0];
@@ -296,16 +351,23 @@ export class RealStream {
       const from = i * CHUNK, to = Math.min(this.route.lengthM, from + CHUNK), q = query(this.route, from, to);
       const key = `./vraies-rues/${await hash(q)}`;
       try {
-        let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined);
-        if (!c) {
-          const p = this.route.points[0];
+        let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined), fresh = !c;
+        const ign = !c && await fromIgn(this.route, from, to, this.stop.signal).catch(() => undefined);
+        if (ign) { c = ign; fresh = false; await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
+        const p = this.route.points[0];
+        if (fresh && all) c = part(all, this.route, from, to, true);
+        else if (fresh) {
           c = { ...fromOverpass(await ask(q, this.stop.signal), p.lat, p.lon), from, to };
           await store?.put(key, new Response(JSON.stringify(c))).catch(() => {});
           if (todo.size > 1) await new Promise((r) => setTimeout(r, 1200)); // serveur gratuit et partagé
         }
+        if (!c) continue;
         if (this.stop.signal.aborted) return;
         todo.delete(i);
         this.push(c);
+        // après les maisons : les commerces s'y accrochent
+        if (!fresh && all) this.push(part(all, this.route, from, to, false));
+        else if (!fresh && covered(p.lat, p.lon)) void this.extras(from, to, store);
       } catch {
         const f = (fails.get(i) ?? 0) + 1;
         fails.set(i, f);
