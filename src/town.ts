@@ -19,6 +19,8 @@ export interface TownGround {
   near: (x: number, z: number) => Near | undefined;
   /** hauteur du sol tel qu'il est dessiné */
   y: (x: number, z: number, n?: Near) => number;
+  /** pose la photo aérienne sur les toits */
+  drape?: (m: THREE.Material) => void;
   /** point de la route */
   at: (d: number) => { x: number; y: number; z: number; dirX: number; dirZ: number };
   sample: (i: number) => { x: number; y: number; z: number; d: number; dirX: number; dirZ: number };
@@ -286,6 +288,7 @@ export class Town {
 
   constructor(private g: TownGround, small: boolean) {
     this.mats = new Mats(g.floraMat, small);
+    g.drape?.(this.mats.roof);
     // pluie et neige : posées une fois sur les matières communes, elles valent pour tous les carrés
     for (const k of ['over', 'asph'] as const) weatherize(this.mats[k], true);
     for (const k of ['roof', 'pave', 'walls', 'prop'] as const) weatherize(this.mats[k]);
