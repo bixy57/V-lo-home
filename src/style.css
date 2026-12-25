@@ -534,6 +534,8 @@ body.riding .call { bottom: calc(232px + env(safe-area-inset-bottom)); }
 .ring-card.hidden { display: none; } .ring-card div { flex: 1; min-width: 0; } .ring-card b { display: block; font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ring-card small { opacity: .8; }
 .ring-card .round { width: 56px; height: 56px; color: #fff; flex: none; } .ring-card .no { background: #d8322a; } .ring-card .no .i { rotate: 135deg; } .ring-card .yes { background: #1f8f4e; }
 body.in-call #page-group { padding-bottom: 260px; }
+@media (orientation: portrait) { body.in-call .live-row { justify-content: flex-start; } }
+#ev-banner.warn { cursor: pointer; }
 
 .credit3d { position: absolute; right: 6px; bottom: 2px; z-index: 2; margin: 0; font-size: 9px; line-height: 1.2; color: rgba(255,255,255,.72); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .credit3d a { color: inherit; }

@@ -1,6 +1,8 @@
 // Appel entre membres d'un groupe : voix et image passent directement d'un appareil à l'autre (WebRTC).
-// Le canal du groupe ne transporte que la mise en relation. Rien n'est enregistré, rien ne passe par un serveur.
+// Le canal du groupe transporte la mise en relation et, si le réseau interdit la liaison directe, la voix et l'image (relay.ts).
+// Rien n'est enregistré.
 import { ICE_SERVERS } from './config';
+import { Kind, RelayIn, RelayOut, pack, relayAudio, unpack } from './relay';
 
 /** Ce que chacun annonce dans sa fiche quand il est en appel. `sid` change à chaque entrée dans l'appel. */
 export interface CallInfo { sid: string; mic: boolean; cam: boolean }
@@ -32,6 +34,7 @@ export class Link {
   private early: RTCIceCandidateInit[] = [];
   private closed = false;
   private was = false;
+  private fails = 0;
   constructor(private o: LinkOpts) { if (o.caller) this.dial(); }
   get connected() { return this.pc?.connectionState === 'connected'; }
 
@@ -50,7 +53,7 @@ export class Link {
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;
       this.since = Date.now();
-      if (pc.connectionState === 'connected') { this.was = true; this.tune(); }
+      if (pc.connectionState === 'connected') { this.was = true; this.fails = 0; this.tune(); }
       this.o.onState();
     };
     return pc;
@@ -130,13 +133,14 @@ export class Link {
   check() {
     if (!this.o.caller || this.connected) return;
     const dead = this.pc?.connectionState === 'failed';
-    if (Date.now() - this.since > (dead ? 2000 : this.was ? 6000 : 12000)) this.dial();
+    // un réseau qui bloque ne se débloque pas en insistant : on espace les essais, jusqu'à une minute
+    if (Date.now() - this.since > Math.min(60_000, (dead ? 2000 : this.was ? 6000 : 12000) * 2 ** Math.min(5, this.fails))) { this.fails++; this.dial(); }
   }
   close() { this.closed = true; this.pc?.close(); this.pc = undefined; }
 }
 
 export interface PeerView { sid: string; name: string; mic: boolean; cam: boolean; connected: boolean; blocked: boolean; talking: boolean; video?: MediaStreamTrack }
-interface Peer { sid: string; id: string; name: string; info: CallInfo; link: Link; audio: HTMLAudioElement; video?: MediaStreamTrack; talkAt: number; talking: boolean; goneAt: number; upAt: number }
+interface Peer { sid: string; id: string; name: string; info: CallInfo; link: Link; audio: HTMLAudioElement; video?: MediaStreamTrack; talkAt: number; talking: boolean; goneAt: number; upAt: number; relay?: RelayIn; shown?: boolean; said?: string }
 
 export interface CallHost {
   id: string;
@@ -144,6 +148,9 @@ export interface CallHost {
   /** met à jour ma fiche ; undefined = hors appel */
   announce(c: CallInfo | undefined): void;
   send(m: CallMsg): void;
+  /** voix et image par le canal du groupe, quand la liaison directe est impossible */
+  sendAv(b: ArrayBuffer): void;
+  log(text: string): void;
   onChange(): void;
   onError(text: string): void;
 }
@@ -154,6 +161,11 @@ const why = (e: unknown, what: string) => {
     : n === 'NotFoundError' ? `${what} introuvable sur cet appareil.` : `${what} indisponible : une autre appli l’utilise peut-être.`;
 };
 
+const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const VIDEO = { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 24 } };
+/** Sans liaison directe après ce délai (ms), la voix passe par le groupe. */
+const RELAY_AFTER = 4000;
+
 export class Call {
   me?: CallInfo;
   private peers = new Map<string, Peer>();
@@ -162,27 +174,40 @@ export class Call {
   joining = false;
   /** mises en relation reçues avant la fiche de leur auteur */
   private waiting: CallMsg[] = [];
+  private out = new RelayOut((k, d) => { if (this.me) this.h.sendAv(pack(k, this.me.sid, d)); });
   constructor(private h: CallHost) {}
 
-  async join() {
+  /** Entre dans l'appel, caméra allumée ou non. Une seule demande d'autorisation pour les deux. */
+  async join(video = false) {
     if (this.me || this.joining) return;
     this.joining = true;
+    relayAudio();
     this.h.onChange();
-    const mic = await this.openMic();
-    if (!this.joining) { mic?.stop(); return; } // raccroché pendant la demande d'autorisation
+    let mic: MediaStreamTrack | undefined, cam: MediaStreamTrack | undefined;
+    if (video) try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: VIDEO });
+      [mic, cam] = [s.getAudioTracks()[0], s.getVideoTracks()[0]];
+    } catch { /* l'un des deux manque ou est refusé : on les demande séparément */ }
+    if (mic) this.watchMic(mic); else mic = await this.openMic();
+    if (!this.joining) { mic?.stop(); cam?.stop(); return; } // raccroché pendant la demande d'autorisation
     this.joining = false;
     this.mic = mic;
-    this.me = { sid: crypto.randomUUID(), mic: !!mic, cam: false };
+    if (cam) this.watchCam(cam);
+    this.cam = cam;
+    this.me = { sid: crypto.randomUUID(), mic: !!mic, cam: !!cam };
     this.waiting = [];
     this.h.announce(this.me);
+    this.h.log(`Appel : je rejoins (micro ${mic ? 'oui' : 'non'}, caméra ${cam ? 'oui' : 'non'})`);
     this.sync();
     this.h.onChange();
+    if (video && !cam) await this.openCam();
   }
+  private watchMic(t: MediaStreamTrack) { t.onended = () => { if (this.mic === t) void this.revive(); }; }
+  private watchCam(t: MediaStreamTrack) { t.onended = () => { if (this.cam === t) void this.revive(); }; }
   private async openMic() {
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      const t = s.getAudioTracks()[0];
-      t.onended = () => { if (this.mic === t) void this.revive(); };
+      const t = (await navigator.mediaDevices.getUserMedia({ audio: AUDIO })).getAudioTracks()[0];
+      this.watchMic(t);
       return t;
     } catch (e) { this.h.onError(`${why(e, 'Micro')} Tu peux écouter les autres.`); return undefined; }
   }
@@ -231,10 +256,10 @@ export class Call {
     const sid = this.me?.sid;
     this.opening = true;
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 24 } } });
+      const s = await navigator.mediaDevices.getUserMedia({ video: VIDEO });
       const t = s.getVideoTracks()[0];
       if (!this.me || this.me.sid !== sid) { t.stop(); return; }
-      t.onended = () => { if (this.cam === t) void this.revive(); };
+      this.watchCam(t);
       this.cam = t;
       this.refresh();
       this.set({ cam: true });
@@ -277,13 +302,32 @@ export class Call {
     this.waiting = this.waiting.filter((w) => w.from !== sid);
     for (const w of mine) this.signal(w);
   }
-  private drop(p: Peer) { p.link.close(); p.audio.srcObject = null; this.peers.delete(p.sid); }
+  private drop(p: Peer) { p.link.close(); p.relay?.close(); p.audio.srcObject = null; this.peers.delete(p.sid); }
 
   signal(m: CallMsg) {
     if (!this.me || m.to !== this.me.sid) return;
     const p = this.peers.get(m.from);
     if ('bye' in m) { if (p) { this.drop(p); this.h.onChange(); } return; }
     if (p) p.link.signal(m); else { this.waiting.push(m); if (this.waiting.length > 60) this.waiting.shift(); }
+  }
+  /** Voix ou image reçue par le canal du groupe. */
+  av(buf: ArrayBuffer) {
+    const m = this.me && unpack(buf), p = m && this.peers.get(m.sid);
+    if (!p) return;
+    const fresh = !p.relay?.at || Date.now() - p.relay.at > 5000;
+    p.relay ??= new RelayIn();
+    if (p.link.connected) p.relay.at = Date.now(); // déjà en direct : ne pas l'entendre deux fois
+    else p.relay.take(m.kind, m.data);
+    if (fresh) this.h.onChange();
+  }
+  private relayed(p: Peer) { return !p.link.connected && !!p.relay && Date.now() - p.relay.at < 5000; }
+  /** Souvent (image suivante) : envoie par le groupe tant qu'un appareil n'est pas joignable directement. */
+  relayTick() {
+    if (!this.me) return;
+    const need = [...this.peers.values()].filter((p) => !p.link.connected && (Date.now() - p.upAt > RELAY_AFTER || this.relayed(p))).length;
+    if (!need) { this.out.stop(); return; }
+    this.out.run(this.mic, this.cam);
+    this.out.tick(need > 2 ? 1 : need > 1 ? 2 : 4);
   }
   /** Toutes les demi-secondes : liaisons à relancer, qui parle, qui est parti. */
   tick() {
@@ -293,26 +337,30 @@ export class Call {
     for (const p of [...this.peers.values()]) {
       p.link.check();
       if (p.link.connected) p.upAt = now;
-      else if (now - p.upAt > 30000 && now - p.upAt < 31000) changed = true;
+      else if (now - p.upAt > 20000 && now - p.upAt < 21000) changed = true;
+      if (this.relayed(p)) { p.talkAt = Math.max(p.talkAt, p.relay!.loudAt); if (!!p.relay!.video !== !!p.shown) { p.shown = !!p.relay!.video; changed = true; } }
+      const how = p.link.connected ? 'liaison directe' : this.relayed(p) ? 'par le serveur, liaison directe impossible' : now - p.upAt > 15000 ? 'aucune liaison' : '';
+      if (how && how !== p.said) { p.said = how; this.h.log(`Appel avec ${p.name} : ${how}`); changed = true; }
       const was = now - p.talkAt < 900;
       if (p.info.mic && p.link.connected) void p.link.level().then((v) => { if (v > 0.012) { const quiet = Date.now() - p.talkAt >= 900; p.talkAt = Date.now(); if (quiet) this.h.onChange(); } }).catch(() => {});
       if (p.talking !== was) { p.talking = was; changed = true; }
       // sa connexion au groupe peut tomber sans couper la voix : on ne le retire que si la voix est tombée aussi
-      if (p.goneAt && now - p.goneAt > 5000 && !p.link.connected) { this.drop(p); changed = true; }
+      if (p.goneAt && now - p.goneAt > 5000 && !p.link.connected && !this.relayed(p)) { this.drop(p); changed = true; }
     }
     if (changed) this.h.onChange();
   }
   view(): PeerView[] {
     const now = Date.now();
-    return [...this.peers.values()].map((p) => ({
-      sid: p.sid, name: p.name, mic: p.info.mic, cam: p.info.cam && !!p.video && p.link.connected, connected: p.link.connected,
-      blocked: !p.link.connected && now - p.upAt > 30000, talking: now - p.talkAt < 900, video: p.video,
-    }));
+    return [...this.peers.values()].map((p) => {
+      const relayed = this.relayed(p), connected = p.link.connected || relayed, video = relayed ? p.relay!.video : p.video;
+      return { sid: p.sid, name: p.name, mic: p.info.mic, cam: p.info.cam && !!video && connected, connected, blocked: !connected && now - p.upAt > 20000, talking: now - p.talkAt < 900, video };
+    });
   }
   hangup() {
     this.joining = false;
     if (!this.me) { this.h.onChange(); return; }
     for (const p of [...this.peers.values()]) { this.h.send({ from: this.me.sid, to: p.sid, bye: true }); this.drop(p); }
+    this.out.stop();
     const { mic, cam } = this;
     this.mic = this.cam = undefined;
     mic?.stop(); cam?.stop();

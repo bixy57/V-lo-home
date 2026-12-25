@@ -4,6 +4,7 @@ import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabas
 import { SUPABASE_URL, SUPABASE_KEY } from './config';
 import type { Kit } from './avatar';
 import type { CallInfo, CallMsg } from './call';
+import { now as clock } from './clock';
 
 export interface RiderState {
   id: string;
@@ -27,8 +28,10 @@ export interface Member {
   startAt?: number;
   /** présent quand ce cycliste est dans l'appel */
   call?: CallInfo;
+  /** version de la fiche : la plus récente l'emporte */
+  rev?: number;
 }
-export type GroupMsg = { type: 'start'; at: number } | { type: 'say'; name: string; text: string };
+export type GroupMsg = { type: 'start'; at: number; /** délai jusqu'au départ (ms) */ in: number } | { type: 'say'; name: string; text: string };
 export type NetStatus = 'off' | 'connecting' | 'on' | 'lost';
 
 let shared: SupabaseClient | undefined;
@@ -102,7 +105,7 @@ export class SteadyChannel {
       this.timer = window.setTimeout(() => void this.open(), Math.min(15000, 1500 * 2 ** this.tries++));
     });
   }
-  send(event: string, payload: object) { if (this.status === 'on') void this.ch?.send({ type: 'broadcast', event, payload }); }
+  send(event: string, payload: object | ArrayBuffer) { if (this.status === 'on') void this.ch?.send({ type: 'broadcast', event, payload }); }
   track(p: object) { if (this.status === 'on') void this.ch?.track(p); }
   presence<T>() { return (this.ch?.presenceState() ?? {}) as unknown as Record<string, T[]>; }
   close() {
@@ -126,6 +129,7 @@ export class Multiplayer {
   me: Omit<Member, 'id'> = { name: 'Cycliste' };
   onMsg?: (m: GroupMsg) => void;
   onCall?: (m: CallMsg) => void;
+  onAv?: (b: ArrayBuffer) => void;
   /** quelqu'un arrive, part ou change sa fiche ; ma connexion change d'état */
   onGroup?: () => void;
   /** vrai quand je roule sur le parcours du groupe : sinon les autres n'influencent pas ma sortie */
@@ -140,7 +144,7 @@ export class Multiplayer {
   join(room: string) {
     const me = this.me;
     this.leave();
-    this.me = me; // leave() efface « prêt », l'organisateur et l'heure
+    this.me = { ...me, rev: Math.max(clock(), (me.rev ?? 0) + 1) }; // leave() efface « prêt », l'organisateur et l'heure
     this.room = room;
     this.net = new SteadyChannel(`velo:${room}`, this.id, (ch) => {
       ch.on('broadcast', { event: 'pos' }, ({ payload }) => {
@@ -150,14 +154,23 @@ export class Multiplayer {
       });
       ch.on('broadcast', { event: 'grp' }, ({ payload }) => this.onMsg?.(payload as GroupMsg));
       ch.on('broadcast', { event: 'call' }, ({ payload }) => this.onCall?.(payload as CallMsg));
+      ch.on('broadcast', { event: 'av' }, ({ payload }) => { if (payload instanceof ArrayBuffer) this.onAv?.(payload); });
+      ch.on('broadcast', { event: 'card' }, ({ payload }) => { const m = payload as Member; this.cards.set(m.id, m); this.sync(); });
       ch.on('presence', { event: 'sync' }, () => this.sync());
-    }, () => this.net?.track(this.me), () => { this.onChange(); this.onGroup?.(); });
+    }, () => { this.tracks = []; this.track(); this.card(); }, () => { this.onChange(); this.onGroup?.(); });
     this.onChange();
   }
 
   private sync() {
     const st = this.net?.presence<Omit<Member, 'id'>>() ?? {};
-    this.members = Object.entries(st).map(([id, l]) => ({ ...l[l.length - 1], id }));
+    this.members = Object.entries(st).map(([id, l]) => {
+      const m = { ...l[l.length - 1], id }, c = this.cards.get(id);
+      return c && (c.rev ?? 0) > (m.rev ?? 0) ? c : m;
+    });
+    // un nouveau venu ne connaît que ma présence, parfois en retard d'une fiche
+    if (this.members.some((m) => m.id !== this.id && !this.known.has(m.id)) && this.trackLater) this.card();
+    for (const id of this.known) if (!st[id]) this.cards.delete(id);
+    this.known = new Set(this.members.map((m) => m.id));
     for (const id of this.riders.keys()) if (!st[id]) this.riders.delete(id);
     this.onChange();
     this.onGroup?.();
@@ -167,8 +180,26 @@ export class Multiplayer {
   update(p: Partial<Omit<Member, 'id'>>) {
     const next = { ...this.me, ...p };
     if (JSON.stringify(next) === JSON.stringify(this.me)) return;
-    this.me = next;
-    this.net?.track(next);
+    this.me = { ...next, rev: Math.max(clock(), (this.me.rev ?? 0) + 1) };
+    this.card();
+    this.track();
+  }
+  private cards = new Map<string, Member>();
+  private known = new Set<string>();
+  /** Aux présents, tout de suite : ce message-là n'est pas limité en nombre. */
+  private card() { this.net?.send('card', { ...this.me, id: this.id }); }
+  private tracks: number[] = [];
+  private trackLater = 0;
+  /**
+   * Présence : Supabase ferme le canal au-delà de 5 mises à jour en 30 s (prêt, départ, appel, micro, caméra… on y arrive vite).
+   * On en envoie 4 au plus, la dernière fiche partant dès qu'une place se libère.
+   */
+  private track() {
+    clearTimeout(this.trackLater);
+    this.trackLater = 0;
+    const t = performance.now();
+    this.tracks = this.tracks.filter((x) => t - x < 32_000);
+    if (this.tracks.length < 4) { this.tracks.push(t); this.net?.track(this.me); } else this.trackLater = window.setTimeout(() => this.track(), this.tracks[0] + 32_100 - t);
   }
 
   send(d: number, power: number, speed: number) {
@@ -176,12 +207,17 @@ export class Multiplayer {
   }
   tell(m: GroupMsg) { this.net?.send('grp', m); }
   sendCall(m: CallMsg) { this.net?.send('call', m); }
+  sendAv(b: ArrayBuffer) { this.net?.send('av', b); }
 
   leave() {
     const n = this.net;
     this.net = undefined;
     n?.close();
+    clearTimeout(this.trackLater);
+    this.trackLater = 0;
     this.riders.clear();
+    this.cards.clear();
+    this.known.clear();
     this.members = [];
     this.racing = false;
     this.me = { name: this.me.name, kit: this.me.kit, trainer: this.me.trainer };
@@ -201,8 +237,10 @@ export class Multiplayer {
 /**
  * « Rester groupés » : multiplicateur appliqué à ma progression sur la route (jamais à la puissance).
  * gapM > 0 : le groupe est devant. Rien ne bouge à moins de 5 m, sinon rattrapage doux et borné.
+ * Au-delà de 100 m, plus personne ne se voit : celui de derrière revient bien plus vite et celui de devant l'attend.
  */
 export function togetherFactor(gapM: number) {
   const g = Math.abs(gapM) < 5 ? 0 : gapM - Math.sign(gapM) * 5;
-  return 1 + Math.max(-0.4, Math.min(1, g / 60));
+  const far = Math.max(0, Math.abs(g) - 100) / 100;
+  return g > 0 ? 1 + Math.min(1, g / 60) + Math.min(3, far) : 1 + Math.max(-0.4, g / 60) - Math.min(0.4, far * 0.3);
 }
