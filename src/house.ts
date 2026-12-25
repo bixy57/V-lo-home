@@ -1,6 +1,7 @@
 // « Ma maison » : apparence choisie dans l'appli, gardée seulement sur l'appareil, et dessinée sur le bâtiment du départ enregistré.
 import type { Buf, V3 } from './buf';
-import { rect, type Bld, type TownGround } from './town';
+import { rect } from './rect';
+import type { Bld, TownGround } from './town';
 
 export interface HouseLook {
   /** plain-pied, à étage, ou demi-niveau */

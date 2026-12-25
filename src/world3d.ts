@@ -444,11 +444,12 @@ export class World3D {
     // sol sous le départ et l'arrivée (derrière la caméra au départ)
     for (const e of loop ? [] : [S[0], S[S.length - 1]]) {
       // éventail tourné vers l'extérieur du parcours : il suit le terrain et s'enfonce là où passe une autre partie de la route
-      const out = e === S[0] ? -1 : 1, A = 28, R = [0, 4, 8, 14, 24, 42, 70, 110, 170, 260, 420], P: number[] = [], C: number[] = [], U: number[] = [], I: number[] = [];
+      const out = e === S[0] ? -1 : 1, A = 44, R = [0, 4, 8, 14, 24, 36, 50, 66, 84, 105, 130, 160, 195, 240, 300, 360, 420], away: boolean[] = [], P: number[] = [], C: number[] = [], U: number[] = [], I: number[] = [];
       for (const [j, r] of R.entries()) for (let a = 0; a <= A; a++) {
         const t = ((a / A) * 2 - 1) * 1.62, x = e.x + (e.dirX * Math.cos(t) - e.dirZ * Math.sin(t)) * out * r, z = e.z + (e.dirZ * Math.cos(t) + e.dirX * Math.sin(t)) * out * r, q = this.nearest(x, z);
+        away.push(!!q && Math.abs(q.d - e.d) > 20 && (Math.abs(q.d - e.d) > r * 1.3 + 20 || Math.abs(q.o) < 30)); // là, le terrain d'une autre partie du parcours est déjà posé
         P.push(x, this.groundY(x, z, q) - (q && Math.abs(q.d - e.d) > 20 ? 4 : 0.02), z); C.push(0.89, 0.91, 0.76); U.push(x / 7, z / 7);
-        if (j && a) { const k = j * (A + 1) + a, i = k - A - 1; I.push(i - 1, i, k, i - 1, k, k - 1); }
+        if (j && a) { const k = j * (A + 1) + a, i = k - A - 1; for (const f of [[i - 1, i, k], [i - 1, k, k - 1]]) if (!f.some((v) => away[v])) I.push(...f); }
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
@@ -906,6 +907,7 @@ export class World3D {
   /** Vraies rues d'une partie du parcours : elles remplacent le décor inventé. */
   addReal(data: RealData) {
     const town = (this.town ??= this.newTown());
+    if (data.tint) { town.paint(data); return; }
     town.add(data);
     if (data.m?.length) {
       if (!this.marks) { this.marks = new Landmarks({ lat: this.origin.lat, lon: this.origin.lon, y: (x, z) => this.groundY(x, z), route: (x, z) => Math.abs(this.nearest(x, z)?.o ?? 999) }, this.soft || this.quality === 'light'); this.marks.setNight(this.ambience.time); this.scene.add(this.marks.group); }
@@ -1017,7 +1019,7 @@ export class World3D {
         const o = side * (oMin + n(k, salt + 2) ** 1.6 * (oMax - oMin));
         const p = this.at(d);
         v.set(p.x - p.dirZ * o, p.y + this.hAt(d, o) - 0.02, p.z + p.dirX * o);
-        if (this.town && !this.grows(v.x, v.z, d, o)) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return n(k, salt + 6); }
+        if ((this.town && !this.grows(v.x, v.z, d, o)) || (mesh !== stones && n(k, salt + 7) > 0.06 && this.ortho?.bare(v.x, v.z))) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return n(k, salt + 6); }
         q.setFromAxisAngle(up, n(k, salt + 3) * 6.28);
         const s = size * (0.6 + n(k, salt + 4) * 0.9);
         sc.set(s, s * (0.8 + n(k, salt + 5) * 0.5), s);

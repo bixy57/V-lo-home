@@ -15,6 +15,8 @@ const blank = (n: number) => {
   return t;
 };
 
+const TONE = 16;
+
 class Level {
   readonly tex: THREE.DataTexture;
   /** centre (m), puis position du centre dans la carte (0 à 1) */
@@ -37,6 +39,9 @@ export class Ortho {
   private wait = new Map<string, number>();
   private empty = blank(TILE);
   private kx: number;
+  /** teinte moyenne du sol tous les 13 m environ, tirée d'un niveau large : dit où l'herbe ne pousse pas */
+  private tones = new Map<string, Uint8ClampedArray>();
+  private mini = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   /** nombre de cases reçues (contrôle) */
   get loaded() { return this.good; }
   get pending() { return this.busy; }
@@ -61,6 +66,13 @@ export class Ortho {
   private tile(l: Level, x: number, z: number) {
     const n = 2 ** l.z, lat = ((this.lat - z / 110540) * Math.PI) / 180;
     return { tx: ((this.lon + x / this.kx + 180) / 360) * n, ty: ((1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2) * n, n, lat };
+  }
+  /** Pierre, éboulis ou dalle : clair et presque gris sur la photo. */
+  bare(x: number, z: number) {
+    const { tx, ty } = this.tile(this.levels[1], x, z), X = Math.floor(tx), Y = Math.floor(ty), t = this.tones.get(`${X},${Y}`);
+    if (!t) return false;
+    const i = (Math.floor((ty - Y) * TONE) * TONE + Math.floor((tx - X) * TONE)) * 4, hi = Math.max(t[i], t[i + 1], t[i + 2]), lo = Math.min(t[i], t[i + 1], t[i + 2]);
+    return hi > 120 && (hi - lo) / hi < 0.14;
   }
   private center(l: Level, x: number, z: number) {
     const { tx, ty, n, lat } = this.tile(l, x, z), g = l.grid;
@@ -105,6 +117,11 @@ export class Ortho {
         this.put(l, s, t); t.dispose();
         l.slots.set(s, k.slice(1));
         this.good++; this.on.value = 1;
+        if (l === this.levels[1] && this.mini) {
+          this.mini.canvas.width = this.mini.canvas.height = TONE; this.mini.imageSmoothingQuality = 'high'; this.mini.drawImage(bmp, 0, 0, TONE, TONE);
+          if (this.tones.size > 200) this.tones.clear();
+          this.tones.set(k.slice(1), this.mini.getImageData(0, 0, TONE, TONE).data);
+        }
       }
       bmp.close(); this.wait.delete(id);
     } catch {
@@ -145,7 +162,8 @@ export class Ortho {
               photo *= mix(clamp(grain, 0.5, 1.6), 1.0, far);
               // tout près, l'herbe dessinée reprend la main là où la photo est grise (bord de route)
               float dull = 1.0 - smoothstep(0.05, 0.3, (photo.g - photo.b) / (photo.g + 0.02));
-              photo = mix(photo, diffuseColor.rgb, mix(0.3, 0.6, dull) * (1.0 - far));`}
+              float pale = dull * smoothstep(0.22, 0.36, dot(photo, vec3(0.3, 0.59, 0.11))); // pierre claire : c'est bien sa couleur, pas d'herbe dessus
+              photo = mix(photo, diffuseColor.rgb, mix(0.3, 0.6, dull) * (1.0 - 0.9 * pale) * (1.0 - far));`}
             #endif
             diffuseColor.rgb = mix(diffuseColor.rgb, photo, min(1.0, oC.a)${roof ? ' * smoothstep(0.1, 0.35, abs(vOrtUp))' : ''});
           }
