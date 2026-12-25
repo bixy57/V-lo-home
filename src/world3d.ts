@@ -265,6 +265,7 @@ export class World3D {
   private flora?: THREE.Material;
   private near?: THREE.InstancedMesh[];
   private town?: Town;
+  private homeLook?: Parameters<World3D['flyover']>[0];
   private tour?: { x: number; z: number; y: number; r: number; up: number; aim: number; a0: number; a1: number; near?: boolean; t: number; out: number };
   private marks?: Landmarks;
   /** maison du cycliste, lue sur son appareil : jamais envoyée ni enregistrée ailleurs */
@@ -329,7 +330,7 @@ export class World3D {
     this.length = route.lengthM;
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
-    this.town?.dispose(); this.town = undefined; this.tour = undefined;
+    this.town?.dispose(); this.town = undefined; this.tour = undefined; this.homeLook = undefined;
     this.marks?.dispose(); this.marks = undefined;
     this.others.forEach((o) => { this.scene.remove(o.group); o.dispose(); });
     this.others.clear();
@@ -902,6 +903,7 @@ export class World3D {
 
   /** Survol d'un monument : la caméra tourne autour, puis revient derrière le cycliste. */
   flyover(l?: { lat: number; lon: number; r: number; up: number; aim: number; a0: number; a1: number; home?: boolean }) {
+    this.homeLook = undefined;
     if (!l) { if (this.tour) this.tour.out = Math.max(this.tour.out, 0.001); return; }
     if (!this.samples.length || this.loop) return;
     const kx = 111320 * Math.cos((this.origin.lat * Math.PI) / 180), x = (l.lon - this.origin.lon) * kx, z = -(l.lat - this.origin.lat) * 110540;
@@ -911,7 +913,7 @@ export class World3D {
       this.tour = { ...l, x: own.x, z: own.z, y: this.groundY(own.x, own.z), a0: a + THREE.MathUtils.degToRad(l.a0), a1: a + THREE.MathUtils.degToRad(l.a1), near: true, t: 0, out: 0 };
       return;
     }
-    if (l.home) return;
+    if (l.home) { this.homeLook = l; return; } // ma rue n'est pas encore chargée : le survol commencera avec elle
     this.tour = { ...l, x, z, y: this.groundY(x, z), a0: THREE.MathUtils.degToRad(l.a0), a1: THREE.MathUtils.degToRad(l.a1), t: 0, out: 0 };
   }
 
@@ -1449,6 +1451,7 @@ export class World3D {
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
+    if (this.homeLook && this.town?.homeSpot()) this.flyover(this.homeLook);
     if (this.tour) {
       const T = this.tour, LAST = 11; T.t += Math.min(dt, 0.1);
       if (T.t > LAST && !T.out) T.out = 0.001;

@@ -1,7 +1,10 @@
 // Lien téléphone → télé : le téléphone diffuse la route et les compteurs, la télé dessine.
 import { SteadyChannel, NetStatus } from './multiplayer';
 import type { Kit } from './avatar';
-import type { Route, RoutePoint } from './route';
+import type { Look } from './demo';
+import type { HouseLook } from './house';
+import { parseGpx, type Route, type RoutePoint } from './route';
+import { LIBRARY, fetchLibraryGpx } from './library';
 import type { Marker } from './world3d';
 import type { Signal } from './call';
 import type { LiveSky } from './weather';
@@ -15,7 +18,12 @@ export interface TvSetup {
   routeName?: string;
   /** nom du décor livré avec l'appli (public/real) */
   decor?: string;
+  /** trajet qui précède ce parcours livré, quand il part de chez moi */
+  lead?: [number, number, number, number][];
+  lengthM?: number;
   climbM?: number;
+  /** mon départ et ma maison, pour les dessiner sur l'écran relié ; rien n'y est enregistré */
+  home?: { lat: number; lon: number; look?: HouseLook };
   /** parcours imaginaire, ou paysage inventé demandé : pas de vraies rues */
   real?: boolean;
   kit: Kit;
@@ -33,6 +41,8 @@ export interface TvTick {
   pos?: string; others: TvRider[];
   /** compte à rebours du départ (s) */
   cd?: number;
+  /** dernier survol demandé en mode démo : numéro, et monument (absent : retour derrière le cycliste) */
+  fly?: { n: number; look?: Look };
   /** soleil et météo du moment */
   sky?: LiveSky;
 }
@@ -55,6 +65,20 @@ export function packRoute(r: Route): [number, number, number, number][] {
     last = p.d;
   });
   return out;
+}
+const quad = (p: RoutePoint): [number, number, number, number] => [+p.d.toFixed(2), +p.lat.toFixed(6), +p.lon.toFixed(6), +p.ele.toFixed(2)];
+/** Parcours livré avec l'appli : l'écran charge lui-même le tracé complet, on n'envoie que ce qui le précède. */
+export const packLead = (r: Route) => (r.base ? r.points.slice(0, r.points.length - r.base.points.length).map(quad) : undefined);
+/** Tracé complet d'un parcours livré ; rien s'il manque ou ne correspond pas : la trace allégée suffit alors. */
+export async function fullRoute(s: TvSetup): Promise<Route | undefined> {
+  const lib = LIBRARY.find((r) => r.id === s.decor);
+  if (!lib || !s.lengthM) return undefined;
+  try {
+    const base = parseGpx(await fetchLibraryGpx(lib), lib.name), off = s.lengthM - base.lengthM;
+    if (off < -1 || (off > 1 && !s.lead?.length)) return undefined;
+    const points: RoutePoint[] = off > 1 ? [...s.lead!.map(([d, lat, lon, ele]) => ({ d, lat, lon, ele })), ...base.points.map((p) => ({ ...p, d: p.d + off }))] : base.points;
+    return { ...base, name: s.routeName ?? base.name, points, lengthM: s.lengthM, climbM: s.climbM ?? base.climbM };
+  } catch { return undefined; }
 }
 export function unpackRoute(s: TvSetup): Route | undefined {
   if (!s.pts?.length) return undefined;
@@ -93,7 +117,7 @@ export class TvLink {
   sendSetup(force = false) {
     if (!this.net) return;
     const s = this.getSetup();
-    const key = JSON.stringify([s.routeName, s.decor, s.pts?.length, s.real, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
+    const key = JSON.stringify([s.routeName, s.decor, s.home, s.pts?.length, s.real, s.kit, s.ambience, s.cam, s.ftp, s.markers.length]);
     if (!force && key === this.setupKey) return;
     this.setupKey = key;
     this.net.send('setup', s);
