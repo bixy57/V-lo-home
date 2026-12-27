@@ -2117,10 +2117,11 @@ $<HTMLInputElement>('gpx').onchange = (e) => {
 };
 
 // ---- Mes parcours : traces importées, gardées sur l'appareil ----
+const loadMine = (m: Pick<MyRoute, 'name' | 'gpx'>) => useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true });
 async function openMine(m: Pick<MyRoute, 'name' | 'gpx'>) {
   if (withGroup()) return;
   $('minimap').classList.remove('hidden');
-  try { await useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true }); }
+  try { await loadMine(m); }
   catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return; }
   renderLibrary(); void renderMine();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2293,6 +2294,7 @@ const group = setupGroup({
     await useRoute(parseGpx(await fetchLibraryGpx(r), r.name));
     if (route && !r.virtual) rememberClimb(r, route.climbM, route.lengthM / 1000);
   },
+  async loadMine(m) { await loadMine(m); void renderMine(); },
   openRide() { selectMode('route'); showPage('ride'); },
   page: () => currentPage,
   showPage,
