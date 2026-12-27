@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Kit } from './avatar';
+import { lamplit } from './look';
 import { BODY } from './riderbody';
 import { ATLAS, BB, BIND, BONES, CRANK, HOOD, makeBones, setPose, Swatch, SWATCHES, v3 } from './riderpose';
 
@@ -206,7 +207,7 @@ function wear(kit: Kit, size: number) {
   if (!o) {
     const map = atlas(size, (ctx) => paintKit(ctx, kit));
     map.colorSpace = THREE.SRGBColorSpace;
-    o = { mat: new THREE.MeshStandardMaterial({ map, roughnessMap: glossMap(), roughness: 1, vertexColors: true }), used: 0 };
+    o = { mat: lamplit(new THREE.MeshStandardMaterial({ map, roughnessMap: glossMap(), roughness: 1, vertexColors: true }), 0.3), used: 0 };
     outfits.set(key, o);
   }
   o.used++;
@@ -215,8 +216,8 @@ function wear(kit: Kit, size: number) {
 
 // ---------- Vélo ----------
 const M = {
-  parts: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 }),
-  paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.12 }),
+  parts: lamplit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 }), 0.3),
+  paint: lamplit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.12 }), 0.3),
   far: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
   light: new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }),
   spoke: new THREE.LineBasicMaterial({ color: '#aab1b8', transparent: true, opacity: 0.6 }),
