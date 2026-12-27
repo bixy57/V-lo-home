@@ -14,6 +14,12 @@ export interface Bot {
   lane?: number;
   /** décalage de phase pour la variation d'allure */
   phase: number;
+  /** place autour de toi dans le peloton (m) */
+  slot: number;
+  /** mètres de liberté en plus vers l'avant, en ce moment */
+  free?: number;
+  /** puissance du moment (W) */
+  watts?: number;
   /** niveau relatif à toi */
   wkgRel: number;
   /** réserve d'effort au-dessus de son allure (J) */
@@ -24,8 +30,11 @@ export interface Bot {
 }
 
 const NAMES = ['Lou', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];
-/** Niveau relatif à ta FTP/kg : quelques plus forts que toi, la plupart un peu en dessous. */
-const LEVELS = [0.62, 0.72, 0.85, 1.04, 0.95, 0.9, 0.8, 1.08, 0.97, 0.88, 0.76, 1.0, 0.92, 0.83, 1.06, 0.7, 0.94, 0.86, 0.98];
+/** Niveau relatif à ta FTP/kg : le premier est le meilleur, 10 % plus fort que toi ; les autres roulent autour de ton niveau. */
+export const BEST = 1.1;
+const LEVELS = [BEST, 0.95, 1.0, 0.9, 1.04, 0.97, 0.88, 1.02, 0.93, 0.99, 0.86, 1.05, 0.96, 0.91, 1.01, 0.87, 0.98, 0.94, 1.03];
+/** Place de chacun autour de toi (m) : devant si positif, derrière si négatif. */
+const SLOTS = [9, -7, 5, -12, 14, 3, -16, 18, -4, 11, -20, 22, 7, -9, 16, -24, 26, -14, 20];
 const ROLES: Role[] = ['rouleur', 'grimpeur', 'sprinteur'];
 export const LANES = [-2.4, -1.2, 0, 1.2, 2.4];
 export const MY_LANE = 1.2;
@@ -43,14 +52,46 @@ export function makeBots(n: number, myWkg: number, startD: number, packStart: bo
   for (let i = 0; i < n; i++) {
     const wkg = myWkg * LEVELS[i % LEVELS.length];
     const first = NAMES[i % NAMES.length];
-    const d = packStart ? startD + (myRow - slots[i].row) * 2 : startD + 25 + i * 40;
-    bots.push({ id: `bot-${i + 1}`, first, lane: packStart ? LANES[slots[i].lane] : undefined, name: `${first} · ${wkg.toFixed(1)} W/kg`, wkg, role: ROLES[i % 3], d: Math.max(0, d), v: packStart ? 0 : 7, phase: i * 1.7, wkgRel: LEVELS[i % LEVELS.length], reserve: RESERVE });
+    const d = packStart ? startD + (myRow - slots[i].row) * 2 : startD + SLOTS[i % SLOTS.length];
+    bots.push({ id: `bot-${i + 1}`, first, lane: packStart ? LANES[slots[i].lane] : undefined, name: `${first} · ${wkg.toFixed(1)} W/kg`, wkg, role: ROLES[i % 3], d: Math.max(0, d), v: packStart ? 0 : 7, phase: i * 1.7, wkgRel: LEVELS[i % LEVELS.length], slot: SLOTS[i % SLOTS.length], reserve: RESERVE });
   }
   return bots;
 }
 
+/** En course, le peloton reste groupé jusque-là ; ensuite chacun fait son sprint. */
+export const FINALE_M = 1000;
+
+/**
+ * Effort du peloton par rapport au tien : il suit ta puissance des 30 dernières secondes environ,
+ * donc il se promène quand tu te promènes et accélère quand tu accélères.
+ */
+export function packEffort(prev: number, myW: number, ftp: number) {
+  const now = Math.max(0.35, Math.min(1.3, myW / Math.max(1, ftp)));
+  return prev + (now - prev) / 30;
+}
+
+/**
+ * Rester avec toi : chacun roule librement autour de sa place, et plus il s'en écarte, plus il se cale sur ta vitesse
+ * (il lève le pied devant, il revient derrière). Renvoie sa nouvelle vitesse (m/s), une fois par seconde.
+ * `free` : mètres de liberté en plus vers l'avant (le meilleur en montée, une attaque, un sprint).
+ */
+export function stayWithMe(b: Bot, from: number, aheadM: number, myV: number, free: number) {
+  // la liberté va et vient peu à peu : jamais de coup de frein en haut d'une côte
+  const f = (b.free = (b.free ?? 0) + Math.max(-0.7, Math.min(2, free - (b.free ?? 0))));
+  const off = aheadM - b.slot, room = 5;
+  const e = off > room + f ? off - room - f : off < -room ? off + room : 0;
+  // à l'arrêt, tout le monde t'attend
+  const pull = myV < 0.5 ? 1 : Math.min(1, Math.abs(e) / 12);
+  const back = Math.max(-3, Math.min(5, -e * 0.15));
+  const aim = b.v + (Math.max(0, myV + back) - b.v) * pull;
+  // ni coup de frein ni démarrage brutal
+  return Math.max(0, from + Math.max(-3, Math.min(2.5, aim - from)));
+}
+
 /** Ce que voit un partenaire autour de lui. */
 export interface BotView {
+  /** effort du peloton par rapport à la FTP (1 = à fond) */
+  effort: number;
   massKg: number;
   grade: number;
   t: number;
@@ -65,13 +106,13 @@ export interface BotView {
 
 /**
  * Puissance d'un partenaire, comme un vrai coureur de groupe :
- * - il tient sa propre allure (W/kg fixé par rapport à toi) quand il est seul ;
+ * - il tient sa propre allure (son niveau × l'effort du peloton) quand il est seul ;
  * - s'il a une roue devant lui, il la suit en dosant son effort (jusqu'à +25 % tant qu'il a des réserves) ;
  * - en tête de groupe il partage le travail au lieu de s'envoler ;
  * - grimpeurs et sprinteurs s'emploient à l'approche des primes, et les plus forts attaquent parfois.
  */
 export function botWatts(b: Bot, v: BotView) {
-  const base = b.wkg * v.massKg * (1 + 0.03 * Math.sin(v.t / 37 + b.phase)) *
+  const base = b.wkg * v.massKg * v.effort * (1 + 0.03 * Math.sin(v.t / 37 + b.phase)) *
     (v.grade > 3 ? (b.role === 'grimpeur' ? 1.1 : 1.04) : v.grade < -2 ? 0.55 : 1);
   let cap = base * 1.25;
   let want = base;
