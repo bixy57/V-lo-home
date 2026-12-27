@@ -162,6 +162,22 @@ test('test FTP en rampe : puissance croissante, résultat, FTP mise à jour', as
   await expect(p.locator('#chip-ftp')).toContainText('210'); // 75 % de la meilleure minute
 });
 
+test('test FTP quitté en route : le suivant repart de zéro', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#sim-start').click();
+  await mode(p, 'ftp');
+  await p.locator('#ft-type').selectOption('ramp');
+  await p.locator('#ft-go').click();
+  await p.evaluate(() => { const v = (window as unknown as { __velo: { power(w: number): void; warp(n: number): void } }).__velo; v.power(400); v.warp(700); });
+  await termine(p);
+  await p.locator('#close-summary').click();
+  await expect(p.locator('#ft-result-text')).toContainText('300 W');
+  await p.locator('#ft-close').click();
+  await p.locator('#ft-go').click();
+  await expect(p.locator('#btn-start')).toContainText('Pause');
+  await expect(p.locator('#ft-est')).toHaveText('--');
+});
+
 test('ceinture cardio : le cœur s’affiche et s’enregistre', async ({ page: p }) => {
   await connecte(p);
   await bt(p, { prochain: 'cardio', bpm: 141, watts: 150, cadence: 85, kmh: 27 });
@@ -193,4 +209,32 @@ test('tapis : la vitesse de la bande fait avancer, la sortie compte comme une co
   await expect.poll(async () => (await sorties(p))[0]?.sport).toBe('run');
   const [s] = await sorties(p);
   expect(Math.abs((s.distanceM / s.durationS) * 3.6 - 10)).toBeLessThan(1);
+});
+
+test('T900C : la bande ne part que sur un geste, STOP l’arrête, une reconnexion ne la relance pas', async ({ page: p }) => {
+  const kmh = () => p.evaluate(() => (window as unknown as { __bt: { kmh: number } }).__bt.kmh);
+  await bt(p, { prochain: 'domyos' });
+  await p.locator('#open-devices').click();
+  await p.locator('#btn-belt').click();
+  await p.locator('#belt-find').click();
+  await expect(p.locator('#belt-state')).toContainText('DOMYOS-FAUX est connecté');
+  await p.locator('#belt-ok').click();
+  await p.locator('#rd-go').click();
+  await surLaRoute(p);
+  await p.waitForTimeout(4000);
+  expect(await kmh()).toBe(0); // connecté, en route : la bande reste arrêtée
+  await p.locator('#belt-go').click();
+  await expect.poll(kmh).toBe(1); // départ au plus lent
+  await expect(p.locator('#btn-start')).toContainText('Pause');
+  await bt(p, { touche: 0x0f }); // console : 10 km/h
+  await expect.poll(kmh).toBeGreaterThan(1);
+  expect(await kmh()).toBeLessThan(4); // par paliers, jamais d'un coup
+  await expect.poll(kmh).toBeGreaterThan(3);
+  await bt(p, { touche: 0x07 }); // console : STOP
+  await expect.poll(kmh, { timeout: 2000 }).toBe(0);
+  await p.waitForTimeout(3000);
+  expect(await kmh()).toBe(0); // l'accélération en cours est bien oubliée
+  await p.evaluate(() => (window as unknown as { __bt: { dernier: { coupe(): void } } }).__bt.dernier.coupe());
+  await p.waitForTimeout(7000);
+  expect(await kmh()).toBe(0);
 });

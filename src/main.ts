@@ -1320,6 +1320,8 @@ function askStop(o: { menus?: () => void; solo?: () => void; then?: () => void }
 /** `quiet` : enregistre sans montrer le bilan (une autre sortie commence aussitôt). */
 async function stopRide(quiet = false) {
   running = false;
+  // test FTP en cours : il finit avec la sortie, sinon le suivant reprendrait ses mesures
+  if (ftpTest && !ftpTest.done) { if (mode === 'ftp') finishFtpTest(); else { ftpTest = null; ftView('setup'); } }
   void floating.close();
   wakeLock?.release();
   if (samples.length > 10) {

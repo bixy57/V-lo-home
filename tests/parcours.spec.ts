@@ -61,12 +61,17 @@ test('un nom de parcours reçu ne peut pas glisser de code dans la page', async 
 
 test('chaque parcours livré avec l’appli s’ouvre', async ({ page: p }) => {
   await aller(p, 'route');
-  const n = await p.locator('#lib-list .lib-card').count();
-  expect(n).toBeGreaterThan(20);
-  await p.locator('#lib-list .lib-card').filter({ hasText: 'Critérium du Port' }).first().click();
-  await expect(p.locator('#route-summary')).toContainText('Critérium du Port');
-  await p.locator('#ride-route').click();
-  await expect(p.locator('#rt-left')).not.toHaveText('--');
+  const cartes = p.locator('#lib-list .lib-card'), n = await cartes.count();
+  let calcule = false, livres = 0;
+  p.on('request', (r) => { if (r.url().includes('brouter')) calcule = true; });
+  for (let i = 0; i < n; i++) {
+    const nom = (await cartes.nth(i).locator('.n').textContent())!, resume = p.locator('#route-summary');
+    calcule = false;
+    await cartes.nth(i).click();
+    await expect.poll(async () => calcule || (await resume.textContent())!.startsWith(nom), { message: nom }).toBe(true);
+    if (!calcule) livres++; // les autres demandent leur tracé à BRouter, coupé pendant les essais
+  }
+  expect(livres).toBeGreaterThan(20);
 });
 
 test('course en solo : départ, peloton groupé, classement, enregistrement', async ({ telephone }) => {
@@ -96,4 +101,22 @@ test('changer de mode en route garde la séance', async ({ page: p }) => {
   await p.locator('#btn-start').click();
   await expect(p.locator('#btn-start')).toContainText('Pause');
   expect(await nombre(p, 'm-dist')).toBeGreaterThanOrEqual(0);
+});
+
+test('téléphone de 360 px : rien ne dépasse de l’écran', async ({ telephone }) => {
+  const p = await telephone({ contexte: { viewport: { width: 360, height: 780 } } });
+  for (const nom of ['home', 'route', 'group', 'workouts', 'history']) {
+    await aller(p, nom);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth), nom).toBeLessThanOrEqual(360);
+  }
+  await expect(p.locator('#open-profile')).toBeInViewport({ ratio: 1 });
+});
+
+test('serveur de tracés débordé : l’appli réessaie toute seule', async ({ page: p }) => {
+  let refus = 0;
+  await p.route('https://brouter.de/**', (r) => (r.request().method() === 'POST' ? r.fulfill({ json: { profileid: 'essai' }, headers: { 'access-control-allow-origin': '*' } })
+    : refus++ < 1 ? r.fulfill({ status: 400, headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ body: gpx('x'), headers: { 'access-control-allow-origin': '*' } })));
+  await aller(p, 'route');
+  await p.locator('#lib-list .lib-card').filter({ hasText: 'Côtes de Toul' }).click();
+  await expect(p.locator('#route-summary')).toContainText('Côtes de Toul');
 });

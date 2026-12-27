@@ -2,6 +2,7 @@
 // Spécification : Bluetooth SIG, Fitness Machine Service 1.0.
 
 import { every } from './background';
+import { diag } from './devices';
 
 const FTMS_SERVICE = 0x1826;
 const INDOOR_BIKE_DATA = 0x2ad2;
@@ -204,6 +205,7 @@ export class Trainer extends SteadyDevice {
   private onResponse(v: DataView) {
     if (v.getUint8(0) !== 0x80) return;
     const op = v.getUint8(1), result = v.getUint8(2);
+    if (result !== 0x01 && op !== 0x13) diag(`✗ home trainer : commande ${op} refusée (code ${result})`);
     if (op !== 0x13 || !this.calib) return;
     if (result !== 0x01) {
       const msg = result === 0x02 ? 'non pris en charge par ce home trainer' : result === 0x05 ? 'refusé (commande non autorisée)' : `refusé (code ${result})`;

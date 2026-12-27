@@ -33,7 +33,7 @@ export const test = base.extend<{ supabase: FauxSupabase; telephone: (r?: Reglag
 });
 
 /** Le faux home trainer de la page. */
-export const bt = (p: Page, r: Partial<{ prochain: string; watts: number; cadence: number; kmh: number; bpm: number; muet: boolean; refus: boolean }>) =>
+export const bt = (p: Page, r: Partial<{ prochain: string; watts: number; cadence: number; kmh: number; bpm: number; touche: number; muet: boolean; refus: boolean }>) =>
   p.evaluate((x) => { Object.assign((window as unknown as { __bt: object }).__bt, x); }, r);
 export const ordres = (p: Page) => p.evaluate(() => (window as unknown as { __bt: { ordres: number[][] } }).__bt.ordres);
 /** Dernière puissance demandée au home trainer (commande 0x05), en watts. */
