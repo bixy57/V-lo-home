@@ -368,6 +368,7 @@ export class World3D {
     this.loop = loop;
     this.home = real?.home;
     this.length = route.lengthM;
+    this.warming = true; // jusqu'à la fin de la préparation, plus bas
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
     this.town?.dispose(); this.town = undefined; this.tour = undefined; this.homeLook = undefined;
@@ -789,6 +790,7 @@ export class World3D {
     if (!this.me) { this.me = createFigure(this.kit, { frame: this.kit.frame, fine: true }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
+    void this.compile(this.scene).then(() => { this.warming = false; this.warmed?.removeFromParent(); this.warmed = undefined; this.perf = { t: 0, dts: [], skip: 1 }; });
   }
 
   /** pour chaque point de route : point d'un passage précédent au même endroit, ou -1 */
@@ -1056,8 +1058,37 @@ export class World3D {
     return h;
   }
 
+  /** le monde vient d'être construit : image retenue tant que la carte graphique se prépare */
+  private warming = false;
+  private warmed?: THREE.Group;
+  private dummy?: THREE.WebGLRenderTarget;
+  /** des rues viennent d'arriver : on n'en juge pas la fluidité avant cet instant */
+  private settled = 0;
+  /**
+   * Fait préparer les matières par la carte graphique sans rester bloqué dessus : sinon la première image qui s'en
+   * sert reste figée, parfois plusieurs secondes sous Windows. Au bout de 6 s, on continue quand même.
+   */
+  private compile(what: THREE.Object3D) {
+    const r = this.renderer, was = r.getRenderTarget();
+    // au palier 4 l'image passe par un tampon, et les matières s'y préparent autrement
+    if (this.tier === 3) r.setRenderTarget((this.dummy ??= new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType })));
+    let wait: THREE.Material[] = [];
+    try { wait = [...r.compile(what, this.camera, this.scene)]; } catch { /* préparées à la première image, comme avant */ }
+    r.setRenderTarget(was);
+    // compileAsync de three plante si une matière est jetée pendant l'attente (parcours changé) : on interroge nous-mêmes
+    const end = performance.now() + 6000, props = r.properties as { get(m: unknown): { currentProgram?: { isReady(): boolean } } };
+    return new Promise<void>((ok) => {
+      const look = () => {
+        wait = wait.filter((m) => { const g = props.get(m).currentProgram; return !!g && !g.isReady(); });
+        if (!wait.length || performance.now() > end) ok(); else setTimeout(look, 10);
+      };
+      setTimeout(look, 10);
+    });
+  }
+
   /** Vraies rues d'une partie du parcours : elles remplacent le décor inventé. */
   addReal(data: RealData) {
+    this.settled = performance.now() + 3000;
     const town = (this.town ??= this.newTown());
     if (data.tint) { town.paint(data); return; }
     town.add(data);
@@ -1100,6 +1131,8 @@ export class World3D {
       alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), deck: (i) => this.deck[i] === 1, floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, bare: (x, z) => !!this.ortho?.bare(x, z),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
+    const s = t.samples();
+    if (this.warming) this.scene.add((this.warmed = s)); else { t.ready = false; void this.compile(s).then(() => { t.ready = true; }); }
     t.setDetail([0.35, 0.65, 1][this.lod]);
     t.setNight(this.ambience.time);
     return t;
@@ -1234,7 +1267,7 @@ export class World3D {
     let tier = q === 'light' ? 0 : this.top;
     if (q === 'auto') { // on repart de ce qui était fluide la dernière fois sur cet appareil
       try {
-        const g = JSON.parse(localStorage.getItem('gfxAuto') ?? 'null') as { t: number; pr: number } | null;
+        const g = JSON.parse(localStorage.getItem('gfxAuto2') ?? 'null') as { t: number; pr: number } | null;
         if (g && TIERS[g.t] && g.pr > 0) { tier = Math.min(this.top, g.t); this.pr = Math.min(max, Math.max(this.floor, g.pr)); }
       } catch { /* réglages de départ */ }
     }
@@ -1295,6 +1328,12 @@ export class World3D {
     this.fps = p.dts.length / p.t;
     this.perf = { t: 0, dts: [], skip: 0 };
     if (p.skip || this.quality !== 'auto' || this.soft) return; // première seconde : le décor se met en place
+    // le décor arrive : ses à-coups ne disent rien de l'appareil. On ne baisse que si même une image ordinaire est lente.
+    if (now < this.settled || this.town?.busy) {
+      this.fastT = 0;
+      if (1 / p.dts[p.dts.length >> 1] > 24) { this.slowT = 0; return; }
+      if (++this.slowT < 3) return;
+    }
     const max = Math.min(2, devicePixelRatio), low = Math.min(max, Math.max(this.floor, 1));
     if (fps < 50) { this.slowT++; this.fastT = 0; } else if (fps > 56) { this.fastT++; this.slowT = 0; } else this.slowT = this.fastT = 0;
     if (this.slowT >= 2 || fps < 30) {
@@ -1313,7 +1352,7 @@ export class World3D {
       else return;
       this.lastUp = now;
     } else return;
-    localStorage.setItem('gfxAuto', JSON.stringify({ t: this.tier, pr: this.pr }));
+    localStorage.setItem('gfxAuto2', JSON.stringify({ t: this.tier, pr: this.pr }));
   }
   private setPr(v: number) { this.pr = v; this.renderer.setPixelRatio(v); }
 
@@ -1568,7 +1607,7 @@ export class World3D {
   private frame(dt: number) {
     if (!this.samples.length || !this.me) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h || this.warming) return;
     if (this.canvas.width !== Math.round(w * this.renderer.getPixelRatio())) {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
@@ -1587,7 +1626,7 @@ export class World3D {
     this.me.update(dt, this.cadence, vis, p.slope * 100);
 
     // rues : en roulant, on ne prend que quelques millisecondes par image pour en construire de nouvelles
-    this.town?.step(p.x, p.z, [380, 560, 760][this.lod], dt, vis < 0.5 ? 14 : 3.5);
+    this.town?.step(p.x, p.z, [380, 560, 760][this.lod], dt, vis < 0.5 ? 7 : 3.5);
     this.marks?.step(p.x, p.z, dt, TIERS[this.tier].far);
     // pendant un survol, les photos fines sont entre la caméra et le monument
     if (this.tour) this.ortho?.step((this.tour.x + this.camera.position.x) / 2, (this.tour.z + this.camera.position.z) / 2); else this.ortho?.step(p.x, p.z);

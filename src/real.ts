@@ -2,11 +2,8 @@
 // Sources : fichiers livrés avec l'appli (public/real), BD TOPO et relief de l'IGN pour les autres parcours en France (ign.ts),
 // OpenStreetMap par Overpass pour les commerces et le reste du monde, relief EU-DEM publié par Mapzen. Tout est ramené au même format compact.
 import { positionAt, type Route } from './route';
-import { fromIgn } from './ign';
 import { findSpans, type Spans } from './spans';
-import { scan } from './lidar';
-import { facades } from './facade';
-import { abroad, beside, neighbourBridges, neighbours, zoneOf } from './voisins';
+import { neighbourBridges } from './voisins';
 
 /** Suite de points en décimètres depuis l'origine (x vers l'est, y vers le nord), codés en écarts successifs. */
 type Ring = number[];
@@ -120,7 +117,7 @@ async function tile(key: string, france: boolean) {
 
 let index: Promise<Record<string, { lat: number; lon: number; len: number; via: [number, number][] }>> | undefined;
 /** Parcours livré avec ses rues : reconnu à son départ, sa longueur et ses points de passage (dans un sens ou l'autre). */
-async function shipped(route: Route): Promise<RealData | undefined> {
+export async function shipped(route: Route): Promise<RealData | undefined> {
   if (route.real) { const f = await fetch(`./real/${route.real}.json`); if (f.ok) return f.json(); }
   index ??= fetch('./real/index.json').then((r) => (r.ok ? r.json() : {})).catch(() => { index = undefined; return {}; });
   const all = await index, p = route.points[0], k = kxAt(p.lat);
@@ -136,12 +133,12 @@ async function shipped(route: Route): Promise<RealData | undefined> {
 // ---------- OpenStreetMap (Overpass) ----------
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-const CHUNK = 3000;
-const CACHE = 'vraies-rues-16';
+export const CHUNK = 3000;
+export const CACHE = 'vraies-rues-16';
 
 interface El { type: string; id: number; tags?: Record<string, string>; lat?: number; lon?: number; geometry?: ({ lat: number; lon: number } | null)[]; members?: { type: string; role: string; geometry?: ({ lat: number; lon: number } | null)[] }[] }
 
-function query(route: Route, from: number, to: number, extra = false) {
+export function query(route: Route, from: number, to: number, extra = false) {
   const pts: string[] = [];
   for (let d = from; d < to; d += 100) { const p = positionAt(route, d); pts.push(`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`); }
   const e = positionAt(route, to); pts.push(`${e.lat.toFixed(5)},${e.lon.toFixed(5)}`);
@@ -281,7 +278,7 @@ export function fromOverpass(els: El[], lat: number, lon: number): RealData {
 }
 
 let best = 0;
-async function ask(q: string, signal: AbortSignal): Promise<El[]> {
+export async function ask(q: string, signal: AbortSignal): Promise<El[]> {
   let err: unknown;
   for (let i = 0; i < SERVERS.length; i++) {
     const s = (best + i) % SERVERS.length;
@@ -296,13 +293,13 @@ async function ask(q: string, signal: AbortSignal): Promise<El[]> {
   }
   throw err;
 }
-async function hash(s: string) {
+export async function hash(s: string) {
   const b = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
 /** Extrait d'un fichier livré autour d'un morceau du parcours : tout, ou seulement ce que l'IGN ne donne pas. */
-function part(all: RealData, route: Route, from: number, to: number, full: boolean): RealData {
+export function part(all: RealData, route: Route, from: number, to: number, full: boolean): RealData {
   const k = kxAt(all.lat), path: [number, number][] = [];
   for (let d = from; ; d = Math.min(to, d + 60)) { const p = positionAt(route, d); path.push([(p.lon - all.lon) * k * 10, (p.lat - all.lat) * KZ * 10]); if (d >= to) break; }
   const near = (x: number, y: number, m = 3500) => path.some((q) => Math.hypot(q[0] - x, q[1] - y) < m);
@@ -313,138 +310,4 @@ function part(all: RealData, route: Route, from: number, to: number, full: boole
     a: all.a.filter(([kind, r]) => (full || own.has(kind)) && ring(r, 5000)), l: all.l.filter(([kind, r]) => (full || (kind !== 'stream' && kind !== 'river')) && ring(r)),
     n: all.n.filter((q) => near(q[1], q[2])), p: all.p.filter((q) => near(q[2], q[3])),
   };
-}
-
-/** Charge les vraies rues du parcours, morceau par morceau, en commençant là où l'on roule. */
-const small = () => Math.min(screen.width, screen.height) < 600;
-
-export class RealStream {
-  private stop = new AbortController();
-  /** null : en cours ; vrai : tout est là ; faux : rien n'a pu être chargé */
-  state: 'loading' | 'done' | 'failed' = 'loading';
-  dem?: Dem;
-  readonly chunks: RealData[] = [];
-  onChunk?: (c: RealData) => void;
-  /** relief et premier morceau (ou leur échec) : le monde peut être construit */
-  readonly ready: Promise<void>;
-  /** position actuelle sur le parcours (m) */
-  d = 0;
-
-  constructor(private route: Route) {
-    const dem = Dem.load(route).then((m) => { this.dem = m; }, () => {});
-    let first: () => void = () => {};
-    const one = new Promise<void>((r) => (first = r));
-    void this.run(first).catch(() => { this.state = 'failed'; }).finally(first);
-    this.ready = Promise.all([dem, one]).then(() => {});
-  }
-  cancel() { this.stop.abort(); this.onChunk = undefined; }
-
-  private push(c: RealData) { this.chunks.push(c); this.onChunk?.(c); }
-
-  private path(from: number, to: number) {
-    const o = this.route.points[0], k = kxAt(o.lat), path: [number, number][] = [];
-    for (let d = from; ; d = Math.min(to, d + 15)) { const s = positionAt(this.route, d); path.push([(s.lon - o.lon) * k, (s.lat - o.lat) * KZ]); if (d >= to) return path; }
-  }
-
-  private painting: Promise<void> = Promise.resolve();
-  /** Couleur des façades d'après les photos de rue : un plus, qui arrive une fois le décor en place. */
-  private walls(c: RealData, from: number, to: number, store: Cache | undefined, key: string) {
-    this.painting = this.painting.then(async () => {
-      if (this.stop.signal.aborted) return;
-      const limit = AbortSignal.timeout(90000), found = await facades(c, this.path(from, to), AbortSignal.any([this.stop.signal, limit]), small() ? 8 : 30);
-      if (!found || this.stop.signal.aborted) return;
-      for (const [i, hue] of found) c.b[i][4] = hue;
-      if (!limit.aborted) { c.seen = true; await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
-      if (found.size) this.push({ lat: c.lat, lon: c.lon, from, to, b: [], w: [], a: [], l: [], n: [], p: [], t: [], tint: [...found].map(([i, hue]) => [c.b[i][5][0], c.b[i][5][1], hue]) });
-    }).catch(() => {});
-    return this.painting;
-  }
-
-  private queue: Promise<void> = Promise.resolve();
-  /** Commerces, passages piétons, arbres isolés : un plus, demandé après coup et sans insister. */
-  private extras(from: number, to: number, store?: Cache) {
-    this.queue = this.queue.then(async () => {
-      if (this.stop.signal.aborted) return;
-      const q = query(this.route, from, to, true), key = `./vraies-rues/${await hash(q)}`, p = this.route.points[0];
-      let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined);
-      if (!c) {
-        c = { ...fromOverpass(await ask(q, this.stop.signal), p.lat, p.lon), from, to };
-        await store?.put(key, new Response(JSON.stringify(c))).catch(() => {});
-        await new Promise((r) => setTimeout(r, 1200));
-      }
-      if (!this.stop.signal.aborted) this.push(c);
-    }).catch(() => {});
-    return this.queue;
-  }
-
-  private async run(first: () => void) {
-    const all = await shipped(this.route).catch(() => undefined);
-    if (this.stop.signal.aborted) return;
-    // parcours livré : en France, maisons et forêts viennent de l'IGN, plus fidèle ; le fichier livré garde le reste, et tout si l'IGN ne répond pas
-    const rich = !!all && !all.m?.length && covered(all.lat, all.lon);
-    if (all && !rich) { this.push(all); this.state = 'done'; return; }
-    const zone = await zoneOf(this.route).catch(() => undefined);
-    // morceaux de 3 km, coupés aussi à la frontière : chaque côté a ses propres sources
-    const cuts = [0];
-    for (let d = CHUNK; d < this.route.lengthM; d += CHUNK) cuts.push(d);
-    if (zone) for (let d = 25, was = abroad(zone, this.route, 0); d < this.route.lengthM; d += 25) { const now = abroad(zone, this.route, d); if (now !== was) { was = now; cuts.push(d); } }
-    cuts.sort((x, y) => x - y);
-    const starts = cuts.filter((d, i) => !i || d - cuts[i - 1] > 0), end = (i: number) => starts[i + 1] ?? this.route.lengthM;
-    const todo = new Set(starts.keys()), fails = new Map<number, number>();
-    const store = await caches.open(CACHE).catch(() => undefined);
-    void caches.delete('vraies-rues-1').catch(() => {});
-    while (todo.size && !this.stop.signal.aborted) {
-      let here = 0; while (here + 1 < starts.length && starts[here + 1] <= this.d) here++;
-      const i = [...todo].sort((a, b) => (a < here ? 1e6 : 0) + a - (b < here ? 1e6 : 0) - b)[0];
-      // assez d'avance : on ne sollicite pas le serveur pour des kilomètres peut-être jamais roulés
-      if (starts[i] - this.d > 3 * CHUNK) { await new Promise((r) => setTimeout(r, 3000)); continue; }
-      const from = starts[i], to = end(i), q = query(this.route, from, to);
-      const key = `./vraies-rues/${await hash(q)}`;
-      try {
-        if (zone) { // pays voisin : décor livré avec l'appli ; vu aussi depuis la France quand on longe la frontière
-          const there = abroad(zone, this.route, (from + to) / 2), got = await neighbours(zone, this.route, from, to, this.stop.signal).catch((e) => { if (there) throw e; return []; });
-          if (this.stop.signal.aborted) return;
-          if (there && !got.length) throw new Error('décor voisin indisponible');
-          for (const g of got) this.push(there ? g : { ...g, from: 0, to: -100 }); // to négatif : ne couvre pas ce bout de route
-          if (there) {
-            todo.delete(i);
-            // maisons françaises en face, sans relevé laser ni commerces
-            if (beside(zone, this.route, from, to)) void fromIgn(this.route, from, to, this.stop.signal, false).then((c) => { if (c && !this.stop.signal.aborted) this.push(c); }, () => {});
-            first();
-            continue;
-          }
-        }
-        let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined), fresh = !c, whole = false;
-        const ign = !c && await fromIgn(this.route, from, to, this.stop.signal).catch(() => undefined);
-        // relevé laser : quatorze secondes au plus, sinon le décor s'en passe cette fois
-        if (ign) {
-          const path = this.path(from, to);
-          whole = await scan(ign, path, AbortSignal.any([this.stop.signal, AbortSignal.timeout(14000)]), small()).catch(() => false);
-        }
-        if (ign) { c = ign; fresh = false; if (whole) await store?.put(key, new Response(JSON.stringify(c))).catch(() => {}); }
-        const p = this.route.points[0];
-        if (fresh && all) c = part(all, this.route, from, to, true);
-        else if (fresh) {
-          c = { ...fromOverpass(await ask(q, this.stop.signal), p.lat, p.lon), from, to };
-          await store?.put(key, new Response(JSON.stringify(c))).catch(() => {});
-          if (todo.size > 1) await new Promise((r) => setTimeout(r, 1200)); // serveur gratuit et partagé
-        }
-        if (!c) continue;
-        if (this.stop.signal.aborted) return;
-        todo.delete(i);
-        this.push(c);
-        if (!fresh && !c.seen && covered(p.lat, p.lon)) void this.walls(c, from, to, whole || !ign ? store : undefined, key);
-        // après les maisons : les commerces s'y accrochent
-        if (!fresh && all) this.push(part(all, this.route, from, to, false));
-        else if (!fresh && covered(p.lat, p.lon)) void this.extras(from, to, store);
-      } catch {
-        const f = (fails.get(i) ?? 0) + 1;
-        fails.set(i, f);
-        if (f >= 3) todo.delete(i); // ce morceau garde le paysage inventé
-        else { first(); await new Promise((r) => setTimeout(r, 8000 * f)); }
-      }
-      first();
-    }
-    this.state = this.chunks.length ? 'done' : 'failed';
-  }
 }

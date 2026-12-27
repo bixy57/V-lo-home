@@ -191,6 +191,16 @@ const inside = (r: number[], x: number, z: number) => {
   return c;
 };
 const inArea = (a: Area, x: number, z: number) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1 && inside(a.rings[0], x, z) && !a.rings.some((r, i) => i > 0 && inside(r, x, z));
+/** Cases d'une grille (N x N, côté S) dont le centre est dans la surface : ligne par ligne, d'un bord à l'autre, au lieu de tester chaque case. */
+function rows(a: Area, X: number, Z: number, S: number, N: number, f: (i: number, j: number) => void) {
+  const from = Math.max(0, Math.ceil((a.z0 - Z) / S - 0.5)), to = Math.min(N - 1, Math.floor((a.z1 - Z) / S - 0.5));
+  for (let j = from; j <= to; j++) {
+    const z = Z + (j + 0.5) * S, cut: number[] = [];
+    for (const r of a.rings) for (let i = 0, q = r.length - 2; i < r.length; q = i, i += 2) if (r[i + 1] > z !== r[q + 1] > z) cut.push(((r[q] - r[i]) * (z - r[i + 1])) / (r[q + 1] - r[i + 1]) + r[i]);
+    cut.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < cut.length; k += 2) for (let i = Math.max(0, Math.ceil((cut[k] - X) / S - 0.5)), e = Math.min(N - 1, Math.floor((cut[k + 1] - X) / S - 0.5)); i <= e; i++) f(i, j);
+  }
+}
 const areaOf = (r: number[]) => { let s = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };
 
 /** Contour rétréci de t mètres, ou rien s'il se replie. */
@@ -677,7 +687,7 @@ export class Town {
         if (p.ax < X - 9 || p.ax > X + CELL + 9 || p.az < Z - 9 || p.az > Z + CELL + 9) continue;
         const h = p.w / 2 + 0.6; for (let t = 0; t <= 1; t += 0.34) for (let e = -h; e <= h + 0.1; e += Math.max(1, h)) set(p.ax + (p.bx - p.ax) * t + p.nax * e, p.az + (p.bz - p.az) * t + p.naz * e);
       }
-      for (const a of c.a) if (a.k === AREA.water || a.k === AREA.paved || a.k === AREA.square) for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (inArea(a, X + (i + 0.5) * S, Z + (j + 0.5) * S)) o[j * N + i] = 1;
+      for (const a of c.a) if (a.k === AREA.water || a.k === AREA.paved || a.k === AREA.square) rows(a, X, Z, S, N, (i, j) => { o[j * N + i] = 1; });
     }
     return c.occ[Math.floor((z - Z) / S) * N + Math.floor((x - X) / S)] === 1;
   }
@@ -700,6 +710,19 @@ export class Town {
     for (const c of this.live) c.group?.traverse((o) => { if (o.userData.night) o.visible = on; });
   }
 
+  /** Un petit échantillon de chaque matière : prépare la carte graphique avant que les rues n'apparaissent. */
+  samples() {
+    const G = new THREE.Group(), M = this.mats, b = new Buf(), c = new THREE.Color('#fff');
+    b.color('#ffffff').box(0, 0, 0, 0.1, 0.1, 0.1);
+    for (const m of [M.walls, M.roof, M.pave, M.slab, M.asph, M.over, M.mark, M.prop, M.water, M.glow, M.pool, M.lights[0]]) G.add(new THREE.Mesh(b.mesh(m)!.geometry, m));
+    for (const [g, m] of [[M.tree[0], M.flora], [M.bush, M.flora], [M.car, M.prop]] as const) { const e = new THREE.InstancedMesh(g, m, 1); e.setColorAt(0, c); G.add(e); }
+    return G;
+  }
+  /** faux tant que la carte graphique prépare les matières : on ne construit pas encore */
+  ready = true;
+  /** des carrés attendent d'être construits autour du cycliste */
+  get busy() { return !this.ready || this.want.length > 0; }
+
   /** À chaque image : construit ce qui approche, retire ce qui est loin, fait vivre les feux. */
   step(x: number, z: number, reach: number, dt: number, ms: number) {
     this.t += dt; this.sortT -= dt;
@@ -715,7 +738,7 @@ export class Town {
       for (const c of [...this.live]) if (dist(c) > reach + 420) this.drop(c);
     }
     const end = performance.now() + ms;
-    while (this.want.length && performance.now() < end) {
+    while (this.ready && this.want.length && performance.now() < end) {
       const c = this.want[0];
       c.job ??= this.build(c);
       this.live.add(c);
