@@ -317,6 +317,8 @@ body.running #btn-start { background: rgba(255,255,255,.16); color: var(--text);
 .ft-row b { display: block; font: 700 1.9rem/1 var(--num); }
 .ft-free { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0; } .ft-free button { background: rgba(255,255,255,.14); min-width: 60px; }
 #mode-ftp select { width: 100%; margin-top: 8px; } #ft-stop, #ft-close { width: 100%; margin-top: 6px; }
+.ft-say { margin: 4px 0 10px; font-size: 1.1rem; line-height: 1.35; } .ft-say.warn { padding: 10px 12px; border-radius: 10px; background: var(--sign); color: #15191c; font-weight: 600; }
+.ft-how { margin: 0 0 12px; line-height: 1.45; }
 .ft-result-text { margin: 6px 0 10px; } .ft-result-text b { font: 700 2.2rem/1 var(--num); color: var(--sign); }
 #ft-setup .big { min-height: 48px; }
 /* test FTP : son propre bouton lance le chrono */

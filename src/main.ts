@@ -33,7 +33,7 @@ import { setupQuiRoule } from './quiroule';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
-import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
+import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS, judgeRamp, rampAdvice, type EffortS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { haltsOf, fromHome, NEAR_HOME, type Halt, type Look } from './demo';
 import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
@@ -587,7 +587,7 @@ function currentErgTarget(): number | undefined {
 }
 
 // ---- Test FTP ----
-interface FtpTestState { type: TestType; start: number; baseFtp: number; measured: Record<number, number[]>; done: boolean; result: number | null }
+interface FtpTestState { type: TestType; start: number; baseFtp: number; measured: Record<number, number[]>; /** montée de la rampe, pour juger l'effort */ ramp: EffortS[]; done: boolean; result: number | null }
 let ftpTest: FtpTestState | null = null;
 let ftpSlope = 2;
 let lowCadenceS = 0;
@@ -610,12 +610,21 @@ $('ft-go').onclick = () => {
   if (!trainer?.connected) { ready.open(false); return; } // une fois l'appareil choisi, le test part tout seul
   if (belt()) { toast('Le test FTP se fait sur le vélo.'); return; }
   if (!running) $('btn-start').click();
-  ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, done: false, result: null };
+  ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, ramp: [], done: false, result: null };
   lowCadenceS = 0;
   ftView('live');
   applyResistance();
   renderFtpTest();
 };
+/** Ce que vaut une rampe, et comment sa FTP est calculée. */
+function rampHtml(s: EffortS[]) {
+  const j = judgeRamp(s, hrMaxOf(profile));
+  if (!j) return '';
+  const head = { sure: 'Résultat fiable.', maybe: 'Résultat à confirmer.', early: 'Résultat peu fiable.' }[j.level];
+  return `<b>${head}</b> ${j.why}<br><b>Comment c’est calculé.</b> Ta meilleure minute est à ${j.bestMinute} W, et on tient environ 75 % de cette puissance pendant une heure : ${j.ftp} W. C’est une estimation, à quelques pour cent près.`;
+}
+/** Une rampe déjà enregistrée, jugée d'après la sortie : la montée commence après 5 min d'échauffement. */
+const rideRamp = (r: Ride) => (/^Test FTP — Rampe.* : \d+ W$/.test(r.name) ? rampHtml(r.samples.filter((x) => x.t > 300)) : '');
 function finishFtpTest() {
   if (!ftpTest || ftpTest.done) return;
   ftpTest.done = true;
@@ -628,6 +637,8 @@ function finishFtpTest() {
   $('ft-result-text').innerHTML = r
     ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).${isSim() ? '<br>C’était une simulation : ce chiffre n’est pas le tien.' : ''}`
     : 'Test trop court pour calculer une FTP fiable. Réessaie en allant au bout de l’effort.';
+  $('ft-how').innerHTML = !r ? '' : ftpTest.type === 'ramp' ? rampHtml(ftpTest.ramp)
+    : `<b>Comment c’est calculé.</b> ${ftpTest.type === 'twenty' ? '95 % de ta moyenne sur 20 minutes' : '90 % de ta moyenne sur les deux efforts de 8 minutes'}. C’est juste si tu as donné tout ce que tu pouvais, sans t’écrouler avant la fin.`;
   $<HTMLButtonElement>('ft-apply').classList.toggle('hidden', !r);
   ftView('result');
 }
@@ -650,6 +661,7 @@ function tickFtpTest() {
   if (!ph) { finishFtpTest(); return; }
   if (ph.phase.measured) {
     (ftpTest.measured[ph.index] ??= []).push(live.powerW ?? 0);
+    if (ftpTest.type === 'ramp') ftpTest.ramp.push({ power: live.powerW, cadence: live.cadenceRpm, hr: live.heartRate });
     // Rampe : fin automatique si la cadence s'effondre pendant 8 s
     if (ftpTest.type === 'ramp' && ph.t > 60) {
       lowCadenceS = (live.cadenceRpm ?? 0) < 45 ? lowCadenceS + 1 : 0;
@@ -659,7 +671,7 @@ function tickFtpTest() {
 }
 
 function renderFtpTest() {
-    if (!ftpTest || ftpTest.done) return;
+  if (!ftpTest || ftpTest.done) return;
   const t = elapsed - ftpTest.start;
   const ph = phaseAt(ftpTest.type, t);
   if (!ph) return;
@@ -673,7 +685,15 @@ function renderFtpTest() {
   $('ft-target').textContent = target !== undefined ? `${target} W` : 'libre';
   const cur = ftpTest.measured[ph.index];
   const avg = cur?.length ? Math.round(cur.reduce((a, b) => a + b, 0) / cur.length) : undefined;
-  $('ft-avg').textContent = ph.phase.measured && avg !== undefined ? `${avg} W` : '--';
+  const ramp = ftpTest.type === 'ramp';
+  $('ft-avg-l').textContent = ramp ? 'Meilleure minute' : 'Moyenne effort';
+  $('ft-avg').textContent = ramp ? (cur && cur.length >= 60 ? `${judgeRamp(ftpTest.ramp, 200)!.bestMinute} W` : '--') : ph.phase.measured && avg !== undefined ? `${avg} W` : '--';
+  const say = ramp && ph.phase.measured ? rampAdvice(ph.t, target ?? 0, ftpTest.ramp)
+    : { text: ramp ? 'Échauffement : pédale tranquille. Ensuite, les watts montent chaque minute.'
+      : ph.phase.measured ? 'Donne le maximum que tu peux garder jusqu’à la fin du temps. Ne t’arrête pas avant.'
+      : ph.phase.wkg ? 'Pédale tranquille, ce passage ne compte pas dans le résultat.' : 'Force sans te vider : ce passage prépare l’effort qui compte.', warn: false };
+  $('ft-say').textContent = say.text;
+  $('ft-say').classList.toggle('warn', say.warn);
   const order = Object.keys(ftpTest.measured).map(Number).sort((a, b) => a - b).map((k) => ftpTest!.measured[k]);
   const est = ftpTest.type === 'ramp' ? computeFtp('ramp', order)
     : avg !== undefined && ph.phase.measured ? Math.round(avg * (ftpTest.type === 'twenty' ? 0.95 : 0.9)) : null;
@@ -1823,6 +1843,7 @@ function rideReport(r: Ride, all: Ride[]) {
     return `<b class="${Math.abs(d) < 10 ** -dec ? '' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(dec)} ${unit}</b>`;
   };
   return `<div class="rep-head"><h3>${esc(r.name)}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
+    ${(() => { const h = rideRamp(r); return h && `<p class="rep-cmp rep-ftp">${h}</p>`; })()}
     <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km`)}${kpi('Vitesse', `${spd.toFixed(1).replace('.', ',')} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
     ${run ? kpi('Allure', `${pace(spd)} /km`) : `${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}`}
     ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} ${run ? 'kcal' : 'kJ'}`)}</div>
