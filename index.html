@@ -161,8 +161,8 @@
             <div class="zones" id="zones"><span></span><span></span><span></span><span></span><span></span><span></span></div>
             <div class="power-row">
               <div class="side"><b id="m-hr">--</b><small>bpm</small><em id="mm-hr">moy – · max –</em></div>
-              <div class="main"><b id="m-power">--</b><small>watts<span class="wkg"> · <span id="m-wkg">--</span> W/kg</span></small><em id="mm-power">moy – · max –</em></div>
-              <div class="side"><b id="m-cadence">--</b><small>tr/min</small><em id="mm-cad">moy – · max –</em></div>
+              <div class="main"><b id="m-power">--</b><small class="u-run">min/km</small><small class="u-bike">watts<span class="wkg"> · <span id="m-wkg">--</span> W/kg</span></small><em id="mm-power">moy – · max –</em></div>
+              <div class="side"><b id="m-cadence">--</b><small class="u-run">pas/min</small><small class="u-bike">tr/min</small><em id="mm-cad">moy – · max –</em></div>
             </div>
             <canvas id="power-chart" class="power-chart"></canvas>
           </div>
@@ -229,9 +229,10 @@
             </div>
             <div id="sim-effort" class="setter hidden">
               <button data-e="-1" aria-label="Moins fort"><svg class="i"><use href="#i-minus"/></svg></button>
-              <div><b id="se-v">--</b><small>effort simulé</small></div>
+              <div><b id="se-v">--</b><small id="se-l">effort simulé</small></div>
               <button data-e="1" aria-label="Plus fort"><svg class="i"><use href="#i-plus"/></svg></button>
             </div>
+            <button id="belt-go" class="ghost wide hidden">Lancer le tapis</button>
             <div id="mode-slope" class="mode setter hidden">
               <button data-delta="-0.5" aria-label="Pente moins forte"><svg class="i"><use href="#i-minus"/></svg></button>
               <div><b><span id="slope-target">0,0</span> %</b><small>pente simulée</small></div>
@@ -910,6 +911,12 @@
           <span class="tile-sub">Puissance · cadence · résistance</span>
           <span id="tile-trainer" class="tile-state">Rechercher</span>
         </button>
+        <button id="btn-belt" class="tile">
+          <span class="tile-title">Tapis de course</span>
+          <span class="tile-icon"><svg class="i"><use href="#i-user"/></svg></span>
+          <span class="tile-sub">Domyos T900C, tapis Bluetooth, ou vitesse réglée à la main</span>
+          <span id="tile-belt" class="tile-state">Rechercher</span>
+        </button>
         <button id="btn-pm" class="tile">
           <span class="tile-title">Capteur de puissance</span>
           <span class="tile-icon"><svg class="i"><use href="#i-gauge"/></svg></span>
@@ -1020,6 +1027,17 @@
       </div>
     </div>
 
+    <div id="belt-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Courir sur un tapis</h2>
+        <p id="belt-state" role="status"></p>
+        <p id="belt-key" class="hint hidden">Accroche la clé de sécurité à ta tenue. L’appli transmet les touches du tapis : garde-la ouverte à l’écran pendant la course. Si STOP ne répond pas, tire la clé.</p>
+        <button id="belt-find" class="big">Chercher mon tapis</button>
+        <button id="belt-hand" class="big ghost">Régler la vitesse à la main</button>
+        <button id="belt-ok" class="big">C’est bon</button>
+        <div class="rd-foot"><button id="belt-all" class="linkbtn">Pas dans la liste ?</button><button id="belt-off" class="linkbtn">Déconnecter</button><button id="belt-close" class="linkbtn">Fermer</button></div>
+      </div>
+    </div>
     <div id="ready-sheet" class="sheet hidden">
       <div class="sheet-body ready">
         <h2 id="rd-title" class="sheet-title">Prêt à rouler ?</h2>
@@ -1028,6 +1046,7 @@
         <button id="rd-hr" class="rd-row"><svg class="i"><use href="#i-heart"/></svg><span><b>Ceinture cardio</b><small></small></span><em></em></button>
         <p id="rd-how" role="status"></p>
         <button id="rd-go" class="big">Tout autoriser</button>
+        <button id="rd-run" class="big ghost">Je cours sur un tapis</button>
         <button id="rd-sim" class="big ghost">Essayer sans vélo</button>
         <div class="rd-foot"><button id="rd-more" class="linkbtn">Autres appareils</button><button id="rd-close" class="linkbtn">Fermer</button></div>
       </div>

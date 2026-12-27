@@ -6,7 +6,7 @@ import type { Route } from './route';
 import type { Kit } from './avatar';
 import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBale, fence, cow, wind } from './flora';
 import { kitFor, frameFor } from './kits';
-import { createRider, Rider3D } from './rider3d';
+import { createFigure, outdated, Figure } from './figure';
 import { Life, LifeView } from './life';
 import { Glide } from './glide';
 import { SV_PITCH, SV_ZOOM } from './streetview';
@@ -190,7 +190,7 @@ function houseGeo(wall: string, roof: string) {
   return colorize([walls, roofG, chimney, door, ...win, ...side], [wall, roof, '#9b4a35', '#5a3b28', '#2d3a46']);
 }
 
-type Other = Rider3D & { glide: Glide; shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
+type Other = Figure & { glide: Glide; shownD: number; lat: number; shadow: boolean; absGap: number; skip?: number; acc?: number; far?: boolean; casters: THREE.Object3D[] };
 
 export interface Marker { d: number; kind: 'finish' | 'sprint' | 'climb'; label: string }
 /** Heure du jour d'après l'heure réelle (lever/coucher moyens en Lorraine selon le mois). */
@@ -237,7 +237,7 @@ export class World3D {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(62, 1, 0.1, 12000);
   private samples: Sample[] = [];
-  me?: Rider3D;
+  me?: Figure;
   private others = new Map<string, Other>();
   /** nombre de cyclistes qui projettent une ombre (les plus proches) */
   shadowRiders = 6;
@@ -774,7 +774,7 @@ export class World3D {
     weatherizeAll(this.worldGroup, road.material as THREE.Material);
     for (const m of this.near) weatherizeAll(m);
 
-    if (!this.me) { this.me = createRider(this.kit, { frame: this.kit.frame, fine: true }); this.scene.add(this.me.group); }
+    if (!this.me) { this.me = createFigure(this.kit, { frame: this.kit.frame, fine: true }); this.scene.add(this.me.group); }
     this.camPos.set(0, 0, 0);
     this.shownD = this.d;
   }
@@ -1114,7 +1114,7 @@ export class World3D {
   setKit(k: Kit) {
     this.kit = k;
     if (this.me) { this.scene.remove(this.me.group); this.me.dispose(); }
-    this.me = createRider(k, { frame: k.frame, fine: true });
+    this.me = createFigure(k, { frame: k.frame, fine: true });
     this.scene.add(this.me.group);
   }
 
@@ -1326,7 +1326,7 @@ export class World3D {
     };
   }
 
-  private place(r: Rider3D, d: number, lateral: number) {
+  private place(r: Figure, d: number, lateral: number) {
     const p = this.at(d);
     r.group.position.set(p.x - p.dirZ * lateral, p.y + 0.02, p.z + p.dirX * lateral);
     r.group.rotation.set(0, Math.atan2(p.dirX, p.dirZ), 0);
@@ -1547,6 +1547,7 @@ export class World3D {
     this.updateNear();
     this.adapt();
     (this.life ??= this.addLife()).update(dt, this.lifeView());
+    if (outdated(this.me, this.kit)) this.setKit(this.kit);
     const p = this.place(this.me, this.shownD, myLane);
     this.me.update(dt, this.cadence, vis, p.slope * 100);
 
@@ -1568,8 +1569,9 @@ export class World3D {
       if (Math.abs(gap) > 900) continue;
       seen.add(o.id);
       let r = this.others.get(o.id);
+      if (r && outdated(r, o.kit)) { this.scene.remove(r.group); r.dispose(); this.others.delete(o.id); r = undefined; } // passé du vélo au tapis, ou l'inverse
       if (!r) {
-        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { glide: new Glide(o.d), shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
+        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { glide: new Glide(o.d), shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
         r.group.traverse((m) => { if (m.castShadow) r!.casters.push(m); });
         this.others.set(o.id, r);
         this.scene.add(r.group);
@@ -1763,8 +1765,8 @@ export class RiderStage {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
-  private me: Rider3D;
-  private others = new Map<string, Rider3D & { shownGap: number }>();
+  private me: Figure;
+  private others = new Map<string, Figure & { shownGap: number }>();
   private running = false;
   private last = performance.now();
   cadence = 0;
@@ -1772,7 +1774,7 @@ export class RiderStage {
   grade = 0;
   otherStates: { id: string; name: string; gap: number; kit?: Kit }[] = [];
 
-  constructor(private canvas: HTMLCanvasElement, kit: Kit) {
+  constructor(private canvas: HTMLCanvasElement, private kit: Kit) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1788,7 +1790,7 @@ export class RiderStage {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), new THREE.ShadowMaterial({ opacity: 0.22 }));
     ground.rotation.x = -Math.PI / 2; ground.position.z = 60; ground.receiveShadow = true;
     this.scene.add(ground);
-    this.me = createRider(kit, { frame: kit.frame, fine: true });
+    this.me = createFigure(kit, { frame: kit.frame, fine: true });
     this.scene.add(this.me.group);
     // à peu près la hauteur et l'inclinaison de la caméra Street View (≈ 2,3 m, légèrement vers le bas)
     this.camera.position.set(-0.5, 2.3, -4.8);
@@ -1797,8 +1799,9 @@ export class RiderStage {
   }
 
   setKit(k: Kit) {
+    this.kit = k;
     this.scene.remove(this.me.group); this.me.dispose();
-    this.me = createRider(k, { frame: k.frame, fine: true }); this.scene.add(this.me.group);
+    this.me = createFigure(k, { frame: k.frame, fine: true }); this.scene.add(this.me.group);
     this.me.group.position.x = -0.9;
   }
 
@@ -1829,14 +1832,16 @@ export class RiderStage {
       this.camera.updateProjectionMatrix();
     }
     this.rush.update(dt, calmMotion.matches ? 0 : this.speedMs);
+    if (outdated(this.me, this.kit)) this.setKit(this.kit);
     this.me.update(dt, this.cadence, this.speedMs, this.grade);
     const seen = new Set<string>();
     for (const o of this.otherStates) {
       if (o.gap < -3 || o.gap > 120) continue;
       seen.add(o.id);
       let r = this.others.get(o.id);
+      if (r && outdated(r, o.kit)) { this.scene.remove(r.group); r.dispose(); this.others.delete(o.id); r = undefined; } // passé du vélo au tapis, ou l'inverse
       if (!r) {
-        r = Object.assign(createRider(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownGap: o.gap });
+        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownGap: o.gap });
         this.others.set(o.id, r);
         this.scene.add(r.group);
       }

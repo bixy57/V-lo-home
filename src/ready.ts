@@ -19,6 +19,9 @@ export interface ReadyHost {
   /** me met prêt dans mon groupe, ou me ramène sur la route avec lui */
   groupReady(): void;
   openDevices(): void;
+  /** tapis de course branché : relié en Bluetooth, ou vitesse réglée à la main */
+  belt(): 'auto' | 'hand' | '';
+  openBelt(): void;
 }
 
 type Av = 'granted' | 'prompt' | 'denied' | 'none';
@@ -59,14 +62,15 @@ export function setupReady(h: ReadyHost) {
   }
 
   function render() {
-    const t = h.trainer();
+    const t = h.trainer(), belt = h.belt();
     $('h-ready-sub').textContent = h.riding() ? 'Ta sortie est en cours, touche pour y revenir'
       : h.inGroup() ? 'Touche ici pour partir avec ton groupe'
-      : t === 'sim' ? 'Simulation prête, touche et ça part' : t ? `${t} connecté, touche et pédale` : 'Touche ici, je te guide';
+      : t === 'sim' ? 'Simulation prête, touche et ça part' : belt ? 'Tapis prêt, touche et cours' : t ? `${t} connecté, touche et pédale` : 'Touche ici, je te guide';
     if (!isOpen()) return;
     row('rd-bt', !hasBt ? 'off' : t ? 'ok' : busy === 'bt' ? 'wait' : 'todo',
       !hasBt ? 'Ce navigateur ne sait pas s’y connecter. Ouvre l’appli dans Chrome, sur Android ou sur ordinateur.'
-        : t === 'sim' ? 'Simulation, sans vélo' : t ? `${t} connecté` : 'Branche-le et donne un tour de pédale pour le réveiller');
+        : t === 'sim' ? 'Simulation, sans vélo' : belt === 'hand' ? 'Vitesse réglée à la main' : t ? `${t} connecté` : 'Branche-le et donne un tour de pédale pour le réveiller');
+    $('rd-bt').querySelector('b')!.textContent = belt ? 'Tapis de course' : 'Home trainer';
     row('rd-av', av === 'granted' ? 'ok' : av === 'none' ? 'off' : busy === 'av' ? 'wait' : 'todo',
       av === 'granted' ? 'Autorisés' : av === 'none' ? 'Introuvables sur cet appareil'
         : av === 'denied' ? 'Refusés. Touche l’icône à gauche de l’adresse du site, puis Autorisations.' : 'Pour se parler et se voir en groupe');
@@ -82,14 +86,16 @@ export function setupReady(h: ReadyHost) {
     go.textContent = busy ? 'Réponds à la fenêtre du navigateur…'
       : steps.length === 2 ? 'Tout autoriser' : needAv() ? 'Autoriser le micro et la caméra'
       : needBt() ? (group ? 'Connecter mon home trainer' : 'Connecter et rouler')
-      : group ? (h.riding() ? 'Continuer avec le groupe' : t ? 'Je suis prêt' : 'Rouler sans vélo') : t ? 'Rouler' : 'Rouler sans vélo';
+      : group ? (h.riding() ? 'Continuer avec le groupe' : t ? 'Je suis prêt' : 'Rouler sans vélo') : belt ? 'Courir' : t ? 'Rouler' : 'Rouler sans vélo';
     $('rd-title').textContent = !steps.length && t ? 'Tout est prêt' : 'Prêt à rouler ?';
     $('rd-how').textContent = problem || (steps.length === 2 ? `Le navigateur ouvre deux fenêtres : ${steps[0]}, et ${steps[1]}.`
       : steps.length ? `Le navigateur ouvre une fenêtre : ${steps[0]}.`
       : t && group && !h.riding() ? 'Touche « Je suis prêt ». Dès que tout le monde l’est, ça part tout seul.'
-      : t && !group ? (t === 'sim' ? 'Le cycliste roule tout seul.' : 'Touche « Rouler » et pédale : ça part tout seul.') : '');
+      : t && !group ? (t === 'sim' ? 'Le cycliste roule tout seul.' : belt === 'hand' ? 'Tu avances à la vitesse que tu règles.' : belt ? 'Touche « Courir » et lance la bande : ça part tout seul.' : 'Touche « Rouler » et pédale : ça part tout seul.') : '');
     $('rd-how').classList.toggle('warnbox', !!problem);
     show('rd-sim', !t && hasBt);
+    show('rd-run', !t);
+    ($('rd-run') as HTMLButtonElement).disabled = !!busy;
     ($('rd-sim') as HTMLButtonElement).disabled = !!busy;
   }
 
@@ -122,6 +128,7 @@ export function setupReady(h: ReadyHost) {
   $('rd-hr').onclick = () => void step('hr', h.connectHr);
   $('rd-av').onclick = () => void doAv();
   $('rd-sim').onclick = async () => { await h.simulate(); leave(); };
+  $('rd-run').onclick = () => { close(); h.openBelt(); };
   $('rd-more').onclick = () => { close(); h.openDevices(); };
   $('rd-close').onclick = close;
   $('ready-sheet').onclick = (e) => { if (e.target === $('ready-sheet') && !busy) close(); };
@@ -144,5 +151,5 @@ export function setupReady(h: ReadyHost) {
   // garde l'historique des sorties même si le téléphone manque de place (aucune fenêtre dans Chrome)
   void navigator.storage?.persist?.().catch(() => {});
   render();
-  return { open: (withGroup?: boolean) => void open(withGroup), render, hint: () => toast('Pédale : ça part tout seul.') };
+  return { open: (withGroup?: boolean) => void open(withGroup), render, hint: () => toast(h.belt() ? 'Lance la bande : ça part tout seul.' : 'Pédale : ça part tout seul.') };
 }

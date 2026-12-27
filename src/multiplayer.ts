@@ -21,8 +21,8 @@ export interface Member {
   name: string;
   kit?: Kit;
   ready?: boolean;
-  /** home trainer connecté (ou simulation) */
-  trainer?: 'on' | 'sim' | '';
+  /** home trainer connecté, simulation, ou tapis de course */
+  trainer?: 'on' | 'sim' | 'run' | '';
   host?: boolean;
   /** heure de départ connue (ms) : les retardataires l'apprennent ainsi */
   startAt?: number;

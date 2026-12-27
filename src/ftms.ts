@@ -52,15 +52,15 @@ export function parseHeartRate(v: DataView): number {
   return flags & 0x01 ? v.getUint16(1, true) : v.getUint8(1);
 }
 
-const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Une opération Bluetooth peut ne jamais répondre après une coupure : on n'attend pas indéfiniment. */
-const within = <T>(p: Promise<T>, ms: number) => new Promise<T>((res, rej) => {
+export const within = <T>(p: Promise<T>, ms: number) => new Promise<T>((res, rej) => {
   const t = setTimeout(() => rej(new Error('pas de réponse')), ms);
   p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
 });
 
 /** Appareil Bluetooth qui se rebranche tout seul quand la liaison tombe (portée, téléphone endormi…). */
-abstract class SteadyDevice {
+export abstract class SteadyDevice {
   protected device?: BluetoothDevice;
   private wanted = false;
   private ready = false;
@@ -75,14 +75,28 @@ abstract class SteadyDevice {
   /** petite lecture pour vérifier que l'appareil répond vraiment */
   protected abstract probe(): Promise<unknown>;
 
+  protected get request(): RequestDeviceOptions { return { filters: [{ services: [this.filter] }] }; }
+  /** essais de connexion avant de renoncer */
+  protected tries = 1;
+
   get connected() { return this.ready && !!this.device?.gatt?.connected; }
   get reconnecting() { return this.retrying; }
 
   async connect() {
-    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [this.filter] }] });
+    this.device = await navigator.bluetooth.requestDevice(this.request);
     this.name = this.device.name ?? this.label;
+    const gatt = this.device.gatt!;
+    for (let n = 1; ; n++) {
+      try {
+        await this.open(await (this.tries > 1 ? within(gatt.connect(), 12000) : gatt.connect()));
+        break;
+      } catch (e) {
+        if (n >= this.tries || (e as Error).name === 'NoBeltError') { if (this.tries > 1) gatt.disconnect(); throw e; }
+        gatt.disconnect();
+        await pause(1000);
+      }
+    }
     this.device.addEventListener('gattserverdisconnected', this.lost);
-    await this.open(await this.device.gatt!.connect());
     this.ready = this.wanted = true;
   }
 
