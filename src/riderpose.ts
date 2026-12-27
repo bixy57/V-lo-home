@@ -104,6 +104,8 @@ export const ATLAS = {
   size: 1024,
   torso: [0, 0, 1024, 512],
   sleeve: [0, 512, 512, 192],
+  /** manche droite à part, pour les maillots à deux couleurs */
+  sleeveR: [512, 768, 512, 192],
   shorts: [512, 512, 512, 256],
   sock: [0, 704, 512, 128],
   swatchY: 960,

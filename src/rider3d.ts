@@ -59,15 +59,27 @@ function ridge(ctx: Ctx, x0: number, w: number, y: number, amp: number, down: nu
   ctx.lineTo(x0 + w, down); ctx.closePath();
 }
 
+/** Tache de couleur aux bords fondus, pleine jusqu'à la fraction `core` de son rayon. */
+function cloud(ctx: Ctx, x: number, y: number, rx: number, ry: number, color: string, alpha = 1, core = 0) {
+  const c = new THREE.Color(color).convertLinearToSRGB(), rgb = [c.r, c.g, c.b].map((v) => Math.round(v * 255)).join();
+  ctx.save(); ctx.translate(x, y); ctx.scale(rx, ry);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  g.addColorStop(core, `rgba(${rgb},${alpha})`); g.addColorStop(core + (1 - core) * 0.45, `rgba(${rgb},${alpha * 0.7})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g; ctx.fillRect(-1, -1, 2, 2); ctx.restore();
+}
+/** Bleu nuit des maillots à deux couleurs. */
+const NIGHT = '#131d2e';
+
 function paintKit(ctx: Ctx, kit: Kit) {
-  const base = kit.base, accent = accentOf(kit), dark = mix(base, '#0b0e14', 0.62), ink = luma(base) > 0.62 ? '#14181f' : '#ffffff';
+  const fade = kit.pattern === 'fade', duo = kit.pattern === 'duo', plain = fade || duo;
+  const base = kit.base, accent = accentOf(kit), dark = fade ? accent : duo ? NIGHT : mix(base, '#0b0e14', 0.62), ink = luma(base) > 0.62 ? '#14181f' : '#ffffff';
   const [, , w, h] = ATLAS.torso;
   // ---- buste : le milieu du dos est au centre, la fermeture éclair sur les bords, le cou en haut ----
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
   ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
   // courbes de niveau ton sur ton
   ctx.strokeStyle = luma(base) > 0.5 ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.12)'; ctx.lineWidth = 2.5;
-  for (let k = 0; k < 15; k++) {
+  if (!plain) for (let k = 0; k < 15; k++) {
     ctx.beginPath();
     for (let x = 0; x <= w; x += 8) {
       const a = (x / w) * PI2, y = 40 + k * 21 + Math.sin(a * 2 + 1) * 26 + Math.sin(a * 3 + k * 0.22) * 15 + Math.sin(a * 7 + k * 0.5) * 5;
@@ -89,6 +101,27 @@ function paintKit(ctx: Ctx, kit: Kit) {
       for (let i = 0; i < 3; i++) {
         ctx.lineWidth = 26 - i * 8;
         ctx.beginPath(); ctx.moveTo(w / 2 - 300, 150 + i * 32); ctx.lineTo(w / 2, 206 + i * 32); ctx.lineTo(w / 2 + 300, 150 + i * 32); ctx.stroke();
+      }
+      break;
+    case 'fade': { // haut clair, bas sombre, reliés par de fines hachures qui s'épaississent
+      const y0 = 172, y1 = 300, g = ctx.createLinearGradient(0, y0 + 30, 0, y1);
+      g.addColorStop(0, base); g.addColorStop(1, accent);
+      ctx.fillStyle = g; ctx.fillRect(0, y0 + 30, w, h);
+      ctx.fillStyle = accent; ctx.fillRect(0, y1, w, h);
+      ctx.fillStyle = accent; ctx.globalAlpha = 0.85;
+      for (let x = -160; x < w; x += 13) { // hachure : un long triangle penché, pointe en haut
+        ctx.beginPath(); ctx.moveTo(x + 150, y0); ctx.lineTo(x + 11, y1 + 6); ctx.lineTo(x, y1 + 6); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'duo': // deux couleurs fondues, une par épaule, sur un bas sombre
+      ctx.fillStyle = dark; ctx.fillRect(0, 0, w, h);
+      for (const o of [-w, 0, w]) { // l'image boucle autour du buste
+        // le tour des manches (rayon 60 autour de ces deux points) garde la couleur pleine, sinon la couture se voit
+        cloud(ctx, o + 198, 58, 300, 270, accent, 1, 0.3); cloud(ctx, o + 826, 58, 300, 290, base, 1, 0.3);
+        cloud(ctx, o + 700, 235, 170, 80, base, 0.7); cloud(ctx, o + 350, 150, 110, 70, mix(accent, '#ffffff', 0.45), 0.55);
+        cloud(ctx, o + 690, 120, 100, 60, mix(base, accent, 0.5), 0.6); cloud(ctx, o + 60, 160, 90, 60, mix(accent, '#ffffff', 0.45), 0.5);
       }
       break;
     default: // trois crêtes l'une derrière l'autre
@@ -113,28 +146,34 @@ function paintKit(ctx: Ctx, kit: Kit) {
   ctx.stroke();
   ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(w / 2 - 34, 287, 68, 5);
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, 5, h); ctx.fillRect(w - 5, 0, 5, h);
-  ctx.fillStyle = accent; ctx.fillRect(0, 369, w, 6);
+  if (fade) { ctx.fillStyle = '#c2262e'; ctx.fillRect(w / 2 - 128, 274, 256, 5); } // liseré rouge des poches
+  if (!plain) { ctx.fillStyle = accent; ctx.fillRect(0, 369, w, 6); }
   ctx.restore();
   // ---- manches : ourlet souligné ----
-  const [mx, my, mw, mh] = ATLAS.sleeve;
-  ctx.fillStyle = base; ctx.fillRect(mx, my, mw, mh);
-  ctx.fillStyle = accent; ctx.fillRect(mx, my + mh * 0.68, mw, 9);
-  ctx.fillStyle = dark; ctx.fillRect(mx, my + mh * 0.77, mw, mh);
+  for (const [mx, my, mw, mh] of [ATLAS.sleeve, ATLAS.sleeveR]) {
+    const own = duo && mx === 0 ? accent : base; // à deux couleurs : la gauche dans la seconde
+    ctx.save(); ctx.beginPath(); ctx.rect(mx, my, mw, mh); ctx.clip();
+    ctx.fillStyle = own; ctx.fillRect(mx, my, mw, mh);
+    if (!plain) { ctx.fillStyle = accent; ctx.fillRect(mx, my + mh * 0.68, mw, 9); }
+    ctx.fillStyle = dark; ctx.fillRect(mx, my + mh * (plain ? 0.72 : 0.77), mw, mh);
+    ctx.restore();
+  }
   // ---- cuissard : élastique souligné en bas ----
   const [cx, cy, cw, ch] = ATLAS.shorts, side = mix(base, '#ffffff', luma(base) < 0.25 ? 0.18 : 0);
   ctx.save(); ctx.beginPath(); ctx.rect(cx, cy, cw, ch); ctx.clip();
   ctx.fillStyle = '#15181d'; ctx.fillRect(cx, cy, cw, ch);
-  ctx.fillStyle = side; ctx.fillRect(cx, cy + ch * 0.84, cw, ch * 0.075); ctx.fillRect(cx, cy + ch * 0.79, cw, ch * 0.02);
+  if (plain) { ctx.fillStyle = '#23272e'; ctx.fillRect(cx, cy + ch * 0.82, cw, ch); }
+  else { ctx.fillStyle = side; ctx.fillRect(cx, cy + ch * 0.84, cw, ch * 0.075); ctx.fillRect(cx, cy + ch * 0.79, cw, ch * 0.02); }
   ctx.restore();
   // ---- chaussettes ----
   const [sx, sy, sw, sh] = ATLAS.sock;
   ctx.fillStyle = '#f3f4f5'; ctx.fillRect(sx, sy, sw, sh);
-  ctx.fillStyle = side; ctx.fillRect(sx, sy + 16, sw, 11); ctx.fillRect(sx, sy + 34, sw, 5);
+  if (!plain) { ctx.fillStyle = side; ctx.fillRect(sx, sy + 16, sw, 11); ctx.fillRect(sx, sy + 34, sw, 5); }
   // ---- aplats ----
   const helmet = kit.helmet ?? '#f7f7f7';
   const flat: Record<Swatch, string> = {
-    skin: '#dba681', hair: '#3a2a20', shoe: '#f4f5f6', sole: '#1b1d21', helmet, helmetTrim: helmet.toLowerCase() === base.toLowerCase() ? accent : base,
-    lens: '#10131a', glove: '#1b1e23', dark: '#121418', accent: base, black: '#15181d', collar: dark,
+    skin: '#dba681', hair: kit.hair ?? '#3a2a20', shoe: '#f4f5f6', sole: '#1b1d21', helmet, helmetTrim: plain ? '#23272e' : helmet.toLowerCase() === base.toLowerCase() ? accent : base,
+    lens: kit.lens ?? '#10131a', glove: kit.glove ?? '#1b1e23', dark: '#121418', accent: fade ? accent : base, black: '#15181d', collar: fade ? base : dark,
   };
   SWATCHES.forEach((s, i) => { ctx.fillStyle = flat[s]; ctx.fillRect(i * ATLAS.swatch, ATLAS.swatchY, ATLAS.swatch, ATLAS.swatch); });
 }
@@ -162,7 +201,7 @@ const glossMap = () => (gloss ??= atlas(256, (ctx) => {
 // les tenues servent à plusieurs cyclistes (peloton) : une seule image par tenue
 const outfits = new Map<string, { mat: THREE.MeshStandardMaterial; used: number }>();
 function wear(kit: Kit, size: number) {
-  const key = JSON.stringify([size, kit.base, kit.stripe, kit.pattern, kit.helmet]);
+  const key = JSON.stringify([size, kit.base, kit.stripe, kit.pattern, kit.helmet, kit.hair, kit.lens, kit.glove]);
   let o = outfits.get(key);
   if (!o) {
     const map = atlas(size, (ctx) => paintKit(ctx, kit));
@@ -184,20 +223,29 @@ const M = {
 };
 const C = { carbon: '#1a1c20', black: '#101215', metal: '#aeb4bb', steel: '#d4d8dc', gum: '#b98a56', bottle: '#eef2f5' };
 
+/** Couleur d'une pièce : unie, ou selon l'endroit du vélo (et `up`, si la surface regarde vers le haut). */
+type Paint = string | ((p: THREE.Vector3, up: number) => THREE.Color);
+const sst = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
 /** Assemble des pièces colorées en un seul maillage (un appel de dessin). */
 class Assembly {
   private geos: THREE.BufferGeometry[] = [];
-  add(g: THREE.BufferGeometry, color: string, place?: (m: THREE.Object3D) => void) {
+  add(g: THREE.BufferGeometry, color: Paint, place?: (m: THREE.Object3D) => void) {
     if (place) { const o = new THREE.Object3D(); place(o); o.updateMatrix(); g.applyMatrix4(o.matrix); }
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    const n = g.attributes.position.count, c = new THREE.Color(color), a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    const n = g.attributes.position.count, a = new Float32Array(n * 3), one = typeof color === 'string' ? new THREE.Color(color) : null, p = v3(0, 0, 0);
+    for (let i = 0; i < n; i++) (one ?? (color as Exclude<Paint, string>)(p.fromBufferAttribute(g.attributes.position, i), g.attributes.normal.getY(i))).toArray(a, i * 3);
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
     this.geos.push(g);
     return this;
   }
   /** Tube profilé qui suit une ligne ; w = demi-largeur, d = demi-profondeur à chaque point. */
-  tube(pts: THREE.Vector3[], w: number[], d: number[], color: string, sides = 10) {
+  tube(pts: THREE.Vector3[], w: number[], d: number[], color: Paint, sides = 10) {
+    if (typeof color !== 'string') { // un dégradé a besoin de points intermédiaires
+      const N = 5, cut = <T,>(l: T[], mid: (a: T, b: T, t: number) => T) => l.flatMap((a, i) => (i + 1 < l.length ? Array.from({ length: N }, (_, j) => mid(a, l[i + 1], j / N)) : [a]));
+      const num = (a: number, b: number, t: number) => a + (b - a) * t;
+      pts = cut(pts, (a, b, t) => a.clone().lerp(b, t)); w = cut(w, num); d = cut(d, num);
+    }
     const pos: number[] = [], idx: number[] = [], n = pts.length, T = v3(0, 0, 0), S = v3(0, 0, 0), D = v3(0, 0, 0);
     const ring = (i: number, k: number) => {
       T.copy(pts[Math.min(n - 1, i + 1)]).sub(pts[Math.max(0, i - 1)]).normalize();
@@ -234,12 +282,12 @@ const ramp = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, 
 const lathe = (profile: [number, number][], seg: number) => new THREE.LatheGeometry(profile.map(([x, r]) => new THREE.Vector2(r, x)), seg).rotateZ(-Math.PI / 2);
 
 interface Wheel { group: THREE.Group; spin: THREE.Group; spokes: THREE.LineSegments; blur: THREE.Mesh; blurMat: THREE.MeshBasicMaterial }
-function wheel(accent: string, seg: number, spokeMat: THREE.Material): Wheel {
+function wheel(accent: string, seg: number, spokeMat: THREE.Material, wall = C.gum): Wheel {
   const R = WHEEL_R, a = new Assembly();
   a.add(lathe([[-0.0125, R - 0.018], [-0.0115, R - 0.007], [-0.006, R - 0.001], [0, R], [0.006, R - 0.001], [0.0115, R - 0.007], [0.0125, R - 0.018]], seg), '#17181a'); // pneu
   for (const s of [-1, 1]) {
     const flip = (p: [number, number][]) => (s > 0 ? p.reverse() : p).map(([x, r]) => [x * s, r] as [number, number]);
-    a.add(lathe(flip([[0.0135, R - 0.021], [0.0128, R - 0.01]]), seg), C.gum); // flanc couleur gomme
+    a.add(lathe(flip([[0.0135, R - 0.021], [0.0128, R - 0.01]]), seg), wall); // flanc couleur gomme
     a.add(lathe(flip([[0.003, R - 0.079], [0.009, R - 0.072], [0.0145, R - 0.045], [0.0135, R - 0.021]]), seg), C.carbon); // jante haute
     a.add(lathe(flip([[0.0128, R - 0.0605], [0.0148, R - 0.052]]), seg), accent); // filet de couleur
     a.add(lathe(flip([[0.0245, 0.048], [0.0245, 0.07]]), 24), C.metal); // disque de frein
@@ -261,8 +309,8 @@ function wheel(accent: string, seg: number, spokeMat: THREE.Material): Wheel {
   return { group, spin, spokes, blur, blurMat };
 }
 
-function buildBike(frameColor: string, accent: string, fine: boolean) {
-  const paint = new Assembly(), parts = new Assembly();
+function buildBike(frameColor: Paint, accent: string, fine: boolean, look: Pick<Kit, 'fade' | 'bottles'> = {}) {
+  const paint = new Assembly(), parts = new Assembly(), tip: Paint = look.fade ? frameColor : accent;
   // cadre : tubes profilés, haubans abaissés, pointes de fourche et bases à la couleur du maillot
   const down = [BB.clone().add(v3(0, 0.005, 0.01)), BB.clone().lerp(HEAD_BOT, 0.5).add(v3(0, -0.006, 0.006)), HEAD_BOT.clone().add(v3(0, 0.02, -0.012))];
   paint.tube(down, [0.027, 0.022, 0.02], [0.036, 0.032, 0.034], frameColor);
@@ -274,11 +322,11 @@ function buildBike(frameColor: string, accent: string, fine: boolean) {
     const x = (v: THREE.Vector3, k: number) => v.clone().setX(s * k), low = SEAT_TOP.clone().lerp(BB, 0.24);
     const cs = [x(BB, 0.026).add(v3(0, 0, -0.02)), x(BB.clone().lerp(REAR, 0.45), 0.034), x(REAR, 0.058)];
     paint.tube([cs[0], cs[1]], [0.011, 0.009], [0.019, 0.013], frameColor);
-    paint.tube([cs[1], cs[2]], [0.009, 0.008], [0.013, 0.011], accent);
+    paint.tube([cs[1], cs[2]], [0.009, 0.008], [0.013, 0.011], tip);
     paint.tube([x(low, 0.012), x(low.clone().lerp(REAR, 0.35), 0.034), x(REAR, 0.058)], [0.009, 0.007, 0.007], [0.015, 0.012, 0.011], frameColor);
     const crown = x(HEAD_BOT, 0.02).add(v3(0, -0.012, 0.004)), knee = x(HEAD_BOT.clone().lerp(FRONT, 0.55), 0.044).add(v3(0, 0, -0.006));
     paint.tube([crown, x(HEAD_BOT.clone().lerp(FRONT, 0.2), 0.037), knee], [0.016, 0.012, 0.009], [0.027, 0.023, 0.018], frameColor);
-    paint.tube([knee, x(FRONT, 0.052)], [0.009, 0.007], [0.018, 0.01], accent);
+    paint.tube([knee, x(FRONT, 0.052)], [0.009, 0.007], [0.018, 0.01], tip);
     parts.add(new THREE.BoxGeometry(0.018, 0.05, 0.03), C.black, (o) => { if (s > 0) o.position.set(0.035, REAR.y + 0.055, REAR.z + 0.055); else { o.position.set(0.035, FRONT.y + 0.06, FRONT.z - 0.045); } }); // étriers de frein
   }
   // tige et selle : bec étroit, arrière large et creusé
@@ -306,6 +354,7 @@ function buildBike(frameColor: string, accent: string, fine: boolean) {
     const dir = b.clone().sub(a).normalize(), at = a.clone().lerp(b, t).add(off), p = (k: number) => at.clone().addScaledVector(dir, k);
     parts.tube([p(0), p(0.1), p(0.112), p(0.15), p(0.165)], [0.035, 0.035, 0.032, 0.035, 0.022], [0.035, 0.035, 0.032, 0.035, 0.022], C.bottle, 12);
     parts.tube([p(0.165), p(0.19)], [0.016, 0.012], [0.016, 0.012], accent, 8);
+    if (look.bottles) ['#6d3fa3', '#ee7b22', '#f3cf2c', '#86bd3e'].forEach((c, i) => parts.tube([p(0.092 - i * 0.02), p(0.072 - i * 0.02)], [0.0357, 0.0357], [0.0357, 0.0357], c, 12));
   };
   bottle(BB, HEAD_BOT, 0.2, v3(0, 0.055, -0.042)); bottle(BB, SEAT_TOP, 0.24, v3(0, 0.02, 0.06));
   // transmission, à droite : cassette, dérailleur, chaîne
@@ -319,6 +368,39 @@ function buildBike(frameColor: string, accent: string, fine: boolean) {
   const light = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.022, 3, 8), M.light);
   light.position.copy(SEAT_TOP).lerp(SADDLE, 0.5).add(v3(0, 0, -0.025)); light.rotation.x = -0.35;
   return { paint: paint.build(M.paint), parts: parts.build(M.parts), light };
+}
+
+/** Avant du cadre en couleur, arrière noir : le fondu tombe au milieu du tube horizontal et au bas du tube diagonal. */
+function faded(color: string, kind: NonNullable<Kit['fade']>): Paint {
+  const front = new THREE.Color(color), back = new THREE.Color('#15171b'), c = new THREE.Color();
+  const line = v3(0, 0, 0);
+  return (p, up) => {
+    if (kind === 'front') return c.lerpColors(back, front, sst(-0.02, 0.12, p.z));
+    // dessus du tube horizontal et haut de la douille noirs ; dessous, la couleur file presque jusqu'à la selle
+    const t = (p.z - SEAT_TOP.z) / (HEAD_TOP.z - SEAT_TOP.z), top = p.y - line.lerpVectors(SEAT_TOP, HEAD_TOP, t).y;
+    if (p.z < HEAD_TOP.z + 0.03 && top > -0.07) return c.lerpColors(back, front, (top > 0.004 || up > 0.35 ? 0 : 1) * sst(-0.2, 0.02, p.z));
+    return c.lerpColors(back, front, sst(-0.05, 0.13, p.z));
+  };
+}
+
+/** Monture de lunettes, posée sur le bord du verre (repère de la tête) : le verre lui-même est peint sur le corps. */
+function buildRim(color: string) {
+  const a = new Assembly(), R = (deg: number) => (deg * Math.PI) / 180;
+  const edge = (deg: number, s: 1 | -1) => {
+    const t = R(deg), z = -0.006 + 0.1115 * Math.cos(t), nose = s < 0 ? Math.exp(-((deg / 9) ** 2)) : 0;
+    return v3(0.0862 * Math.sin(t), 0.002 + s * (0.0255 - Math.max(0, 0.05 - z) * 0.12) + nose * 0.012, z + nose * 0.007);
+  };
+  for (const s of [1, -1] as const) {
+    const l = Array.from({ length: 23 }, (_, i) => edge(-77 + i * 7, s));
+    a.tube(l, l.map(() => 0.0034), l.map(() => 0.0032), color, 6);
+  }
+  for (const s of [-1, 1]) {
+    a.tube([edge(77 * s, 1), edge(77 * s, -1)], [0.0034, 0.0034], [0.0036, 0.0036], color, 6);
+    a.tube([v3(s * 0.0845, 0.004, 0.02), v3(s * 0.0862, 0.006, -0.028)], [0.0028, 0.0028], [0.006, 0.0045], color, 6);
+  }
+  const m = a.build(M.parts);
+  m.castShadow = false;
+  return m;
 }
 
 function buildCrank(accent: string) {
@@ -361,12 +443,12 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string; fin
   const frameColor = opts.frame ?? '#20252c';
   // sur le cadre, la couleur du maillot, ou sa seconde couleur si elle se confond avec la peinture
   const near = (a: string, b: string) => { const p = new THREE.Color(a), q = new THREE.Color(b); return Math.hypot(p.r - q.r, p.g - q.g, p.b - q.b) < 0.18; };
-  const accent = [kit.base, accentOf(kit), '#ff7a1a'].find((c) => !near(c, frameColor))!;
+  const accent = kit.fade ? C.carbon : [kit.base, accentOf(kit), '#ff7a1a'].find((c) => !near(c, frameColor))!;
   const spokeMat = M.spoke.clone(); // rayons propres à ce vélo : ils s'effacent avec la vitesse
-  const rearW = wheel(accent, fine ? 56 : 32, spokeMat), frontW = wheel(accent, fine ? 56 : 32, spokeMat);
+  const wall = kit.fade ? C.carbon : C.gum, rearW = wheel(accent, fine ? 56 : 32, spokeMat, wall), frontW = wheel(accent, fine ? 56 : 32, spokeMat, wall);
   rearW.group.position.copy(REAR); frontW.group.position.copy(FRONT);
-  const bike = buildBike(frameColor, accent, fine);
-  const crank = buildCrank(accent);
+  const bike = buildBike(kit.fade ? faded(frameColor, kit.fade) : frameColor, accent, fine, kit);
+  const crank = buildCrank(kit.fade ? '#2a2d33' : accent);
   crank.position.copy(BB);
   body.add(rearW.group, frontW.group, bike.paint, bike.parts, bike.light, crank);
 
@@ -384,6 +466,7 @@ export function createRider(kit: Kit, opts: { frame?: string; name?: string; fin
   rider.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(BONES.map((n) => bones[n] as THREE.Bone));
   skin.bind(skeleton, new THREE.Matrix4());
+  if (kit.rim) bones.head.add(buildRim(kit.rim));
 
   let label: THREE.Sprite | undefined;
   if (opts.name) {
