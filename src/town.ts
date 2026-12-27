@@ -407,6 +407,7 @@ export class Town {
       const b: Bld = { k: String(k || ''), h: hd / 10, roof, rc, wc, pts, area, cx, cz, n, min, seed: Math.abs(cx * 3.7 + cz * 1.3) % 9973, rise: rise === undefined ? undefined : rise / 10, fl, st, ang: ang === undefined || ang === null ? undefined : (ang * Math.PI) / 180,
         tw: tw ? { x: X0 + tw[0] * sx, z: Z0 + tw[1] / 10, h: tw[2] / 10 } : undefined, cloud, ox: X0, oz: Z0 };
       fresh.push(b); this.byCorner.set(`${ring[0]},${ring[1]}`, b);
+      if (de && !b.st && (!k || k === 'h' || k === 'a') && rnd(b.seed + 90) < 0.8) b.st = STYLE.modern; // en Sarre : enduit lisse et volets roulants, rarement des volets battants
       const c = this.cell(key(cx, cz)); c.b.push(b); touched.add(c);
       let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); z0 = Math.min(z0, pts[i + 1]); z1 = Math.max(z1, pts[i + 1]); }
       this.overlap(x0, x1, z0, z1, (q) => { q.over.push(b); q.occ = undefined; });
@@ -1396,7 +1397,7 @@ export class Town {
     if (!b.role || b.min > 95) return;
     const S = SIGN[b.role], generic = (b.de ? GENERIC_DE : GENERIC)[b.role] ?? '', text = ((b.de ? SIGN_DE[b.role] : S.text) ?? (b.name || generic)).toUpperCase();
     const w = Math.min(l * 0.86, Math.max(2.2, 0.8 + text.length * 0.3)), top = b.role === 'pompiers' ? 3.75 : k === 'p' || k === 'e' || k === 'g' ? 3.4 : 2.98;
-    const bg = b.role === 'commerce' ? ['#2f4858', '#7a2e39', '#365a3d', '#3b3f45', '#805b1f'][Math.floor(r(3) * 5)] : S.bg;
+    const bg = b.role === 'commerce' ? /^TABAC/.test(text) ? '#c4202b' : ['#2f4858', '#7a2e39', '#365a3d', '#3b3f45', '#805b1f'][Math.floor(r(3) * 5)] : S.bg;
     labels.push({ text, bg, fg: S.fg, at: at(0, 0.09, top), ux: -ux, uz: -uz, w, h: w / Math.max(4.2, Math.min(9, text.length * 0.55)) });
     if (shop && b.min > 4.4 + 1.1) { // store de la vitrine
       const c = [bg, '#f1ece0'], a = Math.min(l / 2 - 0.2, 3.2), m = 8;

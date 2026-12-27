@@ -29,6 +29,9 @@ def place(r):
   if re.search(KIND_DE[2][0],n):return'boulangerie'
   if c=='fire_station':return'pompiers' if not re.search('(?i)jugend|verein',n) else None
   return cat(r)
+# Lieux repris un par un d'après la photo aérienne officielle : (lat, lon) du bâtiment, genre, mur, toit
+FIX=[(49.152697,6.836794,'h','#ffe59a','#bf6f4c'),(49.152529,6.836569,'s','#fff0bd',0)]
+EXTRA=[('commerce','Tabac Express',49.15262,6.83692),('cafe','Grenz Café',49.152515,6.8366)]
 POINT={'crossing','traffic_signals','stop','give_way','street_lamp','bus_stop','bench','fountain','fire_hydrant','post_box','water_tower','communication_tower','recycling'}
 def tile(ij):
   i,j=ij;la,lo=i*LA,j*LO;cell=box(lo,la,lo+LO,la+LA)
@@ -53,6 +56,8 @@ def tile(ij):
     for q in polys(make_valid(transform(P,g))):
       if q.area<9:continue
       q=q.simplify(.25)
+      c=g.centroid;fix=next((f for f in FIX if math.hypot((c.y-f[0])*110540,(c.x-f[1])*72700)<6),None)
+      if fix:o['b'].append([fix[2],round((r['height'] or 0)*10),0,fix[4],fix[3],enc(q.exterior.coords[:-1])]);continue
       o['b'].append([kind(r),round((r['height'] or (r['num_floors'] or 0)*3)*10),r['roof_shape'] or 0,r['roof_color'] or 0,r['facade_color'] or 0,enc(q.exterior.coords[:-1])])
   for r,g in pick('segment'):
     k=W.get(r['class'])
@@ -93,6 +98,8 @@ def tile(ij):
     c=place(r)
     if c and mine(g) and(r['confidence'] or 0)>=(.85 if c=='commerce' else .6) and r['basic_category']!='winery' and r.get('operating_status')!='permanently_closed':
       x,y=P(g.x,g.y);o['p'].append([c,r['names']['primary'][:32],round(x*10),round(y*10)])
+  for c,n,y,x in EXTRA:
+    if la<=y<la+LA and lo<=x<lo+LO:x,y=P(x,y);o['p'].insert(0,[c,n,round(x*10),round(y*10)])
   for r,g in pick('division'):
     if r['subtype'] in('locality','neighborhood','macrohood') and r.get('class') in('village','town','city',None) and mine(g):x,y=P(g.x,g.y);o['t'].append([r['names']['primary'],round(x*10),round(y*10)])
   s=json.dumps(o,ensure_ascii=False,separators=(',',':'));open(f'{OUT}{i}_{j}.json','w').write(s)
