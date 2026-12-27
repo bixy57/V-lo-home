@@ -1,4 +1,5 @@
 // Sauvegarde des sorties dans IndexedDB (sur le téléphone, rien ne part sur Internet).
+import { baseDe } from './profils';
 
 export interface Sample {
   t: number; // secondes depuis le départ
@@ -27,7 +28,7 @@ export interface Ride {
   sport?: 'run';
 }
 
-const DB = 'velo-maison';
+const DB = baseDe('velo-maison');
 const STORE = 'rides';
 
 function open(): Promise<IDBDatabase> {

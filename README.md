@@ -26,6 +26,11 @@ Le gros bouton de l'accueil enchaîne tout (`src/ready.ts`) : choix du home trai
 premier coup de pédale. Le navigateur impose ses propres fenêtres, et Chrome redemande le home trainer à chaque ouverture de l'appli.
 Au premier lancement, deux questions seulement : poids et habitude du vélo (la FTP est estimée, à affiner par le test).
 
+### Plusieurs personnes sur le même appareil
+Mon profil > « Changer de personne » (`src/quiroule.ts`). Chacun a sa FTP, son personnage, ses plans et ses sorties ; dès qu'il y a deux
+profils, l'appli demande « Qui roule ? » à l'ouverture. La première personne garde les noms de stockage d'origine, les autres sont rangées
+à part (`src/profils.ts`, avec la liste des réglages communs à l'appareil : tout nouveau réglage est personnel, sauf s'il y est ajouté).
+
 ### Écran de roulage sur téléphone
 Seuls restent la vitesse, le cardio, les watts, la cadence et la pente (et ta place en course). Touche ces compteurs ou l'icône
 en bas à droite pour tout afficher (modes, carte, profil, détails) ; l'écran se replie seul après 12 secondes, ou en touchant la route.
