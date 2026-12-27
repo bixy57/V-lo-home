@@ -72,6 +72,8 @@ test('appel : proposé à deux, accepté, l’image de l’autre arrive', async 
   const code = await cree(a);
   const b = await telephone({ nom: 'Sacha', adresse: `?event=${code}` });
   await connecte(b);
+  await expect(a.locator('#lob-riders')).toContainText('Sacha');
+  await a.locator('#lob-ready').click(); // la question vient une fois prêt
   await expect(a.locator('#ask-txt')).toContainText('Sacha');
   await a.locator('#ask-yes').click();
   await a.locator('#ask-yes').click();

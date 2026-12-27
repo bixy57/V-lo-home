@@ -1089,7 +1089,9 @@ $<HTMLInputElement>('ph-ftp').onchange = (e) => setFtp(Number((e.target as HTMLI
 setFtp(ftp);
 
 // ---- Enregistrement ----
-$('btn-start').onclick = async () => {
+$('btn-start').onclick = async (e) => {
+  // rien de branché : partir ferait tourner le chrono à 0 km/h, on demande d'abord avec quoi rouler
+  if (e.isTrusted && !startedAt && !race && !trainer && !powerMeter?.connected && !hrStrap?.connected) { ready.open(false); return; }
   if (race?.state === 'grid') return; // le départ est donné par le compte à rebours
   if (race?.state === 'end') { showRaceEnd(); return; }
   waitPedal = false;
@@ -1135,7 +1137,7 @@ document.addEventListener('click', () => setTimeout(syncKeep, 0));
 every(2000, syncKeep);
 
 /** « Prêt à rouler » : la sortie part au premier coup de pédale, une seule fois. */
-let waitPedal = false;
+let waitPedal = false, waitMode: Mode = 'free';
 function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : waitPedal ? (belt() ? 'Lance le tapis' : 'Pédale pour partir') : 'Démarrer'; }
 startLabel();
 
@@ -1277,7 +1279,7 @@ every(1000, () => {
   renderAuto();
   if (wasRunning && !running) restFirst = true;
   wasRunning = running;
-  if (waitPedal && (currentPage !== 'ride' || mode !== 'free' || startedAt || isSim())) { waitPedal = false; startLabel(); } // parti faire autre chose
+  if (waitPedal && (currentPage !== 'ride' || mode !== waitMode || startedAt || isSim())) { waitPedal = false; startLabel(); } // parti faire autre chose
   if (!trainer?.connected || isSim() || trainer instanceof ManualBelt) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
   const pedaling = trainer instanceof Treadmill ? trainer.moving : (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
   if (waitPedal && pedaling) { $('btn-start').click(); return; }
@@ -1760,7 +1762,7 @@ async function renderHistory() {
   for (const r of rides.slice(0, 60)) {
     const li = document.createElement('li');
     const d = new Date(r.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${r.sport ? `${pace((r.distanceM / r.durationS) * 3.6)} /km</span><span class="hl-tss">Course</span>` : `${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`}`;
+    li.innerHTML = `<span>${esc(r.name)}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${r.sport ? `${pace((r.distanceM / r.durationS) * 3.6)} /km</span><span class="hl-tss">Course</span>` : `${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`}`;
     li.onclick = () => openRide(r, all);
     ul.append(li);
   }
@@ -1816,7 +1818,7 @@ function rideReport(r: Ride, all: Ride[]) {
     const good = better === 'up' ? d >= 0 : d <= 0;
     return `<b class="${Math.abs(d) < 10 ** -dec ? '' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(dec)} ${unit}</b>`;
   };
-  return `<div class="rep-head"><h3>${r.name}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
+  return `<div class="rep-head"><h3>${esc(r.name)}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
     <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km`)}${kpi('Vitesse', `${spd.toFixed(1).replace('.', ',')} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
     ${run ? kpi('Allure', `${pace(spd)} /km`) : `${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}`}
     ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} ${run ? 'kcal' : 'kJ'}`)}</div>
@@ -3627,12 +3629,12 @@ const ready = setupReady({
   openBelt,
   ride() {
     if (startedAt) { showPage('ride'); return; }
-    selectMode('free');
+    if (currentPage !== 'ride') selectMode('free'); // demandé depuis la route : on garde le parcours ou la séance choisis
     showPage('ride');
     unlockAudio();
     if (isSim()) { $('btn-start').click(); return; }
     if (trainer instanceof ManualBelt) { $('btn-start').click(); toast('Règle avec moins et plus la vitesse affichée par ton tapis.'); return; }
-    waitPedal = true;
+    waitPedal = true; waitMode = mode;
     startLabel();
     ready.hint();
   },
@@ -3957,7 +3959,7 @@ async function loadGhost(r: Route) {
       const k = wkStats(w);
       const card = document.createElement('button');
       card.className = `wk-card${w.id === workout.id ? ' sel' : ''}`;
-      card.innerHTML = `<b>${w.name}</b><span class="hint">${fmtTime(k.t)} · TSS ${k.tss}</span><canvas></canvas>`;
+      card.innerHTML = `<b>${esc(w.name)}</b><span class="hint">${fmtTime(k.t)} · TSS ${k.tss}</span><canvas></canvas>`;
       card.onclick = () => { select.value = w.id; select.onchange?.(new Event('change')); render2(); $('page-workouts').scrollIntoView({ behavior: 'smooth' }); };
       box.append(card);
       requestAnimationFrame(() => drawWorkoutOn(card.querySelector('canvas')!, w, false));

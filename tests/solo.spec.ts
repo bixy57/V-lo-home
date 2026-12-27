@@ -99,7 +99,7 @@ test('séance importée : chaque bloc impose ses watts, puis la séance se termi
   await aller(p, 'workouts');
   await p.locator('#wk-file').setInputFiles({ name: 'essai.zwo', mimeType: 'text/xml', buffer: Buffer.from(SEANCE) });
   await expect(p.locator('#workout-select')).toContainText('Essai court');
-  await p.locator('#workout-select').selectOption({ label: 'Essai court' });
+  await p.locator('#workout-select').selectOption({ label: 'Essai court (0:12)' });
   await connecte(p);
   await bt(p, { watts: 120, cadence: 88, kmh: 25 });
   await p.locator('#ride-workout').click();

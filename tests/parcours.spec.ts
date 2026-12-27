@@ -20,9 +20,13 @@ test('trace GPX : importée, gardée après rechargement, roulée jusqu’au bou
   await aller(p, 'route');
   await p.locator('#my-list .lib-card').click();
   await p.locator('#ride-route').click();
+  // rien de branché : « Démarrer » demande avec quoi rouler, et garde le parcours choisi
   await p.locator('#btn-start').click();
+  await p.locator('#rd-sim').click();
+  await expect(p.locator('.tab[data-mode="route"]')).toHaveClass(/active/);
+  await expect(p.locator('#btn-start')).toContainText('Pause');
   await p.evaluate(() => { const v = (window as unknown as { __velo: Velo }).__velo; v.power(250); v.warp(60); });
-  expect(await nombre(p, 'rt-left')).toBeLessThan(1.7);
+  expect(await nombre(p, 'rt-left')).toBeLessThan(1.7); // 1,76 km au départ
   await p.evaluate(() => (window as unknown as { __velo: Velo }).__velo.warp(400));
   await expect(p.locator('#btn-start')).toHaveText('Reprendre'); // arrêt à l'arrivée
   await termine(p);

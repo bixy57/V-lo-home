@@ -11,7 +11,7 @@ const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 
 export class FauxSupabase {
   sorties: Ligne[] = [];
-  resultats: Record<string, unknown>[] = [];
+  resultats: Ligne[] = [];
   /** canaux fermés parce que l'appli a mis sa présence à jour trop souvent */
   tropDeFiches = 0;
   private canaux = new Map<string, Set<Abonne>>();
@@ -20,29 +20,34 @@ export class FauxSupabase {
   async brancher(c: BrowserContext) {
     await c.routeWebSocket(/supabase\.co\/realtime/, (ws) => this.socket(ws));
     await c.route(/supabase\.co\/rest\/v1\//, async (route) => {
-      const q = route.request(), u = new URL(q.url()), table = u.pathname.split('/rest/v1/')[1];
+      const q = route.request(), table = new URL(q.url()).pathname.split('/rest/v1/')[1];
       if (q.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: cors });
       const rend = (d: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(d) });
-      const seul = (q.headers()['accept'] ?? '').includes('pgrst.object');
+      const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+      const montre = (e: Ligne, trace = false) => Object.fromEntries(['id', 'code', 'title', 'kind', 'start_at', 'route_name', 'created_by', 'created_at', ...(trace ? ['route_points'] : [])].map((k) => [k, e[k]]));
+      const ms = (v: unknown) => Date.parse(String(v)), h = 3600e3;
+      // les mêmes règles que les fonctions de supabase/migrations
       if (table === 'rpc/delete_event') {
         const { p_code, p_key } = q.postDataJSON() as { p_code: string; p_key: string };
-        const h = createHash('sha256').update(`${p_key}:${p_code}`).digest('hex'), avant = this.sorties.length;
-        this.sorties = this.sorties.filter((e) => e.code !== p_code || e.owner_hash !== h);
+        const avant = this.sorties.length;
+        this.sorties = this.sorties.filter((e) => e.code !== p_code || e.owner_hash !== sha(`${p_key}:${p_code}`));
         return rend(this.sorties.length < avant);
       }
-      const lignes = table === 'events' ? this.sorties : table === 'event_results' ? this.resultats : [];
-      if (q.method() === 'POST') {
-        const l = { id: `id-${++this.ref}`, is_public: true, created_at: new Date().toISOString(), ...(q.postDataJSON() as object) } as unknown as Ligne;
-        (lignes as Ligne[]).push(l);
-        return rend(seul ? l : [l], 201);
+      if (table === 'rpc/event_by_code') {
+        const c = (q.postDataJSON() as { p_code: string }).p_code.trim().toUpperCase();
+        return rend(this.sorties.filter((e) => e.code === c && Math.max(ms(e.start_at), ms(e.created_at)) > Date.now() - 24 * h).map((e) => montre(e, true)));
       }
-      const trouve = (lignes as Ligne[]).filter((l) => [...u.searchParams].every(([k, v]) => {
-        const m = /^(eq|gte)\.(.*)$/s.exec(v);
-        if (!m) return true; // select, order, limit
-        return m[1] === 'eq' ? String(l[k]) === m[2] : Date.parse(String(l[k])) >= Date.parse(m[2]);
-      }));
-      if (!seul) return rend(trouve);
-      return trouve.length === 1 ? rend(trouve[0]) : rend({ code: 'PGRST116', message: 'no rows', details: `The result contains ${trouve.length} rows` }, 406);
+      if (table === 'rpc/my_events') {
+        const { p_ids, p_circles } = q.postDataJSON() as { p_ids: string[]; p_circles: string[] }, cercles = p_circles.map(sha);
+        return rend(this.sorties.filter((e) => ms(e.start_at) > Date.now() - 2 * h && (p_ids.includes(String(e.id))
+          || (ms(e.start_at) < ms(e.created_at) - 60e3 && cercles.includes(String(e.circle_hash))))).map((e) => montre(e)));
+      }
+      if (table === 'rpc/results_of') return rend(this.resultats.filter((r) => r.event_id === (q.postDataJSON() as { p_event: string }).p_event));
+      if (q.method() === 'POST' && (table === 'events' || table === 'event_results')) {
+        (table === 'events' ? this.sorties : this.resultats).push({ created_at: new Date().toISOString(), ...(q.postDataJSON() as object) } as unknown as Ligne);
+        return route.fulfill({ status: 201, headers: cors });
+      }
+      return rend([]); // le reste (classements des segments) est vide, et la table des sorties ne se lit pas
     });
   }
 
