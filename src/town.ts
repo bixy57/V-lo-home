@@ -174,12 +174,12 @@ const paveTex = () => smallTex((x) => {
 
 // ---------- Contenu d'un carré ----------
 
-export interface Bld { /** garage sur la rue : pied de la porte et sens de la sortie */ gar?: { x: number; z: number; nx: number; nz: number; w: number }; /** faîte ou pente relevés (radians), clocher, toit point par point et son origine */ ang?: number; tw?: { x: number; z: number; h: number }; cloud?: number[]; ox?: number; oz?: number; k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
+export interface Bld { /** garage sur la rue : pied de la porte et sens de la sortie */ gar?: { x: number; z: number; nx: number; nz: number; w: number }; /** faîte ou pente relevés (radians), clocher, toit point par point et son origine */ ang?: number; tw?: { x: number; z: number; h: number }; cloud?: number[]; ox?: number; oz?: number; k: string; h: number; roof: string | 0; rc: string | 0; wc: string | 0; pts: number[]; area: number; cx: number; cz: number; n: Near; min: number; role?: PlaceKind; name?: string; /** en Allemagne */ de?: boolean; home?: boolean; seed: number; rise?: number; fl?: number; st?: number }
 interface Piece { k: number; ax: number; az: number; bx: number; bz: number; nax: number; naz: number; nbx: number; nbz: number; w: number; s: number }
 interface Area { y?: number; /** part de sapins, si on la connaît */ con?: number; k: number; rings: number[][]; size: number; x0: number; x1: number; z0: number; z1: number }
 interface Line { k: string; pts: number[] }
 interface Spot { ring?: number[]; k: string; x: number; z: number; n: Near; name?: string; h?: number }
-interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' }
+interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' | 'ort' | 'ortsende' }
 interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; job?: Generator<void>; dirty?: boolean }
 
 const inside = (r: number[], x: number, z: number) => {
@@ -213,6 +213,9 @@ const SIGN: Record<PlaceKind, { bg: string; fg: string; text?: string }> = {
   cafe: { bg: '#24463a', fg: '#f7ecd2' }, restaurant: { bg: '#6d2323', fg: '#fdf0d5' }, commerce: { bg: '#2f4858', fg: '#fff' },
 };
 const GENERIC: Partial<Record<PlaceKind, string>> = { gare: 'GARE', essence: 'STATION-SERVICE', hotel: 'HÔTEL', banque: 'BANQUE', boulangerie: 'BOULANGERIE', cafe: 'CAFÉ', restaurant: 'RESTAURANT', commerce: 'BOUTIQUE' };
+/** De l'autre côté de la frontière, les enseignes sont en allemand. */
+const SIGN_DE: Partial<Record<PlaceKind, string>> = { mairie: 'RATHAUS', pompiers: 'FEUERWEHR', police: 'POLIZEI', gendarmerie: 'POLIZEI', pharmacie: 'APOTHEKE', ecole: 'SCHULE' };
+const GENERIC_DE: Partial<Record<PlaceKind, string>> = { gare: 'BAHNHOF', essence: 'TANKSTELLE', hotel: 'HOTEL', banque: 'BANK', boulangerie: 'BÄCKEREI', cafe: 'CAFÉ', restaurant: 'RESTAURANT', commerce: 'GESCHÄFT' };
 const SHOPS = new Set<PlaceKind>(['pharmacie', 'banque', 'boulangerie', 'cafe', 'restaurant', 'commerce', 'hotel']);
 
 const WALLS = ['#f0e6d2', '#e8d8b8', '#f4efe4', '#ddc9a5', '#ead0b0', '#e6e0d4', '#d9c3a2', '#efdcc4', '#d8d6cf'];
@@ -309,7 +312,7 @@ export class Town {
   private rank: Uint8Array;
   /** hors des rues bordées de maisons : 1 allée stabilisée, 2 allée ou petite rue goudronnée, sans lignes peintes */
   plain: Uint8Array;
-  private towns: { name: string; x: number; z: number }[] = [];
+  private towns: { name: string; x: number; z: number; de: boolean }[] = [];
   /** noms de rues : celui de la rue suivie en chaque point, plaques à poser aux carrefours et au début de chaque rue */
   private own: (string | undefined)[];
   private corners = new Map<number, { d: number; sg: number; name: string }[]>();
@@ -368,7 +371,7 @@ export class Town {
     for (let i = from; i <= to; i++) { this.covered[i] = 1; if (D.scan) this.scanned[i] = 1; }
     // deux morceaux voisins contiennent les mêmes objets à leur frontière
     const once = (tag: number, x: number, z: number) => { const k = ((Math.round(x * 2) + 2 ** 20) * 2 ** 21 + Math.round(z * 2) + 2 ** 20) * 8 + tag; if (this.seen.has(k)) return false; this.seen.add(k); return true; };
-    const touched = new Set<Cell>();
+    const touched = new Set<Cell>(), de = D.land === 'de';
 
     const known = this.known;
     const fresh: Bld[] = [];
@@ -474,10 +477,10 @@ export class Town {
         if ((k === 'pompiers' && b.k === 'f') || (k === 'gare' && b.k === 'g') || (k === 'mairie' && b.k === 'p')) d -= 25;
         if (d < bd) { bd = d; best = b; }
       }
-      if (best) { best.role = k; best.name = name; }
-      else if (k === 'essence') { const n = g.near(px, pz); if (n && Math.abs(n.o) > 13) { const c = this.cell(key(px, pz)); c.s.push({ k: 'essence', x: px, z: pz, n, name }); touched.add(c); } }
+      if (best) { best.role = k; best.name = name; best.de = de; }
+      else if (k === 'essence') { const n = g.near(px, pz); if (n && Math.abs(n.o) > 13) { const c = this.cell(key(px, pz)); c.s.push({ k: 'essence', x: px, z: pz, n, name: name || (de ? 'TANKSTELLE' : '') }); touched.add(c); } }
     }
-    for (const [name, x, y] of D.t) { const [px, pz] = pt(x, y); if (!this.towns.some((t) => t.name === name)) this.towns.push({ name, x: px, z: pz }); }
+    for (const [name, x, y] of D.t) { const [px, pz] = pt(x, y); if (!this.towns.some((t) => t.name === name)) this.towns.push({ name, x: px, z: pz, de }); }
 
     for (const [name, ele, x, y] of D.c ?? []) {
       const [px, pz] = pt(x, y);
@@ -1094,12 +1097,12 @@ export class Town {
     while (b + 1 < n && u[b + 1]) b++;
     if ((b - a) * this.g.step < 180) return;
     const m = this.g.sample((a + b) >> 1), s = this.g.sample(i);
-    let name = '', bd = 1500;
-    for (const t of this.towns) { const d = Math.min(Math.hypot(t.x - m.x, t.z - m.z), Math.hypot(t.x - s.x, t.z - s.z)); if (d < bd) { bd = d; name = t.name; } }
+    let name = '', bd = 1500, de = false;
+    for (const t of this.towns) { const d = Math.min(Math.hypot(t.x - m.x, t.z - m.z), Math.hypot(t.x - s.x, t.z - s.z)); if (d < bd) { bd = d; name = t.name; de = t.de; } }
     if (!name) return;
     const p = e(s, HALF + 1.5, 0), w = Math.min(2.4, 0.7 + name.length * 0.13);
     for (const k of [-1, 1]) prop.color('#9aa2a8').pole(p[0] - s.dirZ * k * w * 0.35, p[1] - 0.3, p[2] + s.dirX * k * w * 0.35, 0.035, 2.4);
-    this.panel(labels, prop, [p[0] - s.dirX * 0.06, p[1] + 1.75, p[2] - s.dirZ * 0.06], s, w, 0.6, name, '#fbfbf8', '#17191b', false, start ? 'town' : 'end');
+    this.panel(labels, prop, [p[0] - s.dirX * 0.06, p[1] + 1.75, p[2] - s.dirZ * 0.06], s, w, de ? 0.8 : 0.6, name, de ? '#ffd21a' : '#fbfbf8', '#17191b', false, de ? (start ? 'ort' : 'ortsende') : start ? 'town' : 'end');
   }
 
   /** Station-service : auvent, pompes et totem. */
@@ -1391,7 +1394,7 @@ export class Town {
       const w = Math.min(1.5, l * 0.4); prop.color('#ffc914').quad(at(-w, 0.05, 2.95), at(w, 0.05, 2.95), at(w, 1.2, 2.55), at(-w, 1.2, 2.55), [n[0] * 0.4, 0.9, n[2] * 0.4]);
     }
     if (!b.role || b.min > 95) return;
-    const S = SIGN[b.role], generic = GENERIC[b.role] ?? '', text = (S.text ?? (b.name || generic)).toUpperCase();
+    const S = SIGN[b.role], generic = (b.de ? GENERIC_DE : GENERIC)[b.role] ?? '', text = ((b.de ? SIGN_DE[b.role] : S.text) ?? (b.name || generic)).toUpperCase();
     const w = Math.min(l * 0.86, Math.max(2.2, 0.8 + text.length * 0.3)), top = b.role === 'pompiers' ? 3.75 : k === 'p' || k === 'e' || k === 'g' ? 3.4 : 2.98;
     const bg = b.role === 'commerce' ? ['#2f4858', '#7a2e39', '#365a3d', '#3b3f45', '#805b1f'][Math.floor(r(3) * 5)] : S.bg;
     labels.push({ text, bg, fg: S.fg, at: at(0, 0.09, top), ux: -ux, uz: -uz, w, h: w / Math.max(4.2, Math.min(9, text.length * 0.55)) });
@@ -1481,12 +1484,12 @@ export class Town {
     L.forEach((l, i) => {
       const px = (i % cols) * 512, py = Math.floor(i / cols) * 64;
       x.fillStyle = l.bg; x.fillRect(px, py, 512, 64);
-      if (l.kind === 'street') { x.strokeStyle = l.fg; x.lineWidth = 3; x.strokeRect(px + 7, py + 7, 498, 50); }
+      if (l.kind === 'street' || l.kind === 'ort' || l.kind === 'ortsende') { x.strokeStyle = l.fg; x.lineWidth = 3; x.strokeRect(px + 7, py + 7, 498, 50); }
       else if (l.kind) { x.strokeStyle = '#d2222d'; x.lineWidth = 9; x.strokeRect(px + 6, py + 6, 500, 52); }
       x.fillStyle = l.fg; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = "700 42px 'Barlow Condensed', sans-serif";
       // la case est étirée à la forme du panneau : on compense pour que les lettres gardent leurs proportions
       const ratio = (l.w / l.h) / 8; x.save(); x.translate(px + 256, py + 35); x.scale(1 / ratio, 1); x.fillText(l.text, 0, 0, 470 * ratio); x.restore();
-      if (l.kind === 'end') { x.strokeStyle = '#d2222d'; x.lineWidth = 8; x.beginPath(); x.moveTo(px + 10, py + 56); x.lineTo(px + 502, py + 8); x.stroke(); }
+      if (l.kind === 'end' || l.kind === 'ortsende') { x.strokeStyle = '#d2222d'; x.lineWidth = 8; x.beginPath(); x.moveTo(px + 10, py + 56); x.lineTo(px + 502, py + 8); x.stroke(); }
       const [ax, ay, az] = l.at, w = l.w / 2, h = l.h / 2, u0 = (px + 2) / 1024, u1 = (px + 510) / 1024, v1 = 1 - (py + 2) / H, v0 = 1 - (py + 62) / H;
       // (ux,uz) : de gauche à droite pour qui lit le panneau
       B.color('#ffffff').quad([ax - l.ux * w, ay - h, az - l.uz * w], [ax + l.ux * w, ay - h, az + l.uz * w], [ax + l.ux * w, ay + h, az + l.uz * w], [ax - l.ux * w, ay + h, az - l.uz * w], [-l.uz, 0, l.ux], [u0, v0, u1, v0, u1, v1, u0, v1]);

@@ -891,6 +891,24 @@ export class World3D {
         B.color('#a9a59b', 0.7).quad(P(a, -h, -1), P(a, h, -1), P(b, h, -1), P(b, -h, -1), [0, -1, 0]); B.color(v.rail ? '#8d857b' : '#62666b').quad(P(a, -h, 0), P(a, h, 0), P(b, h, 0), P(b, -h, 0), [0, 1, 0]);
         for (const sg of [-1, 1]) { const N: V3 = [-uz * sg, 0, ux * sg]; B.color('#c9c5bb').quad(P(a, h * sg, -1), P(b, h * sg, -1), P(b, h * sg, 0.25), P(a, h * sg, 0.25), N); B.quad(P(a, h * sg - 0.2 * sg, 0), P(b, h * sg - 0.2 * sg, 0), P(b, h * sg - 0.2 * sg, 0.25), P(a, h * sg - 0.2 * sg, 0.25), [-N[0], 0, -N[2]]); const m = P([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], (h - 0.1) * sg, 0.25); B.color('#7f8b90'); for (const y of [0.4, 0.85]) B.box(m[0], m[1] + y, m[2], len / 2, 0.06, 0.03, ux, uz); for (let t = 0; t < len; t += 2) { const f = t / len, q = P([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], (h - 0.1) * sg, 0.2); B.box(q[0], q[1], q[2], 0.03, 0.9, 0.03, ux, uz); } }
       }
+      if (v.ramp) { // piles tous les 30 m environ, jamais sur la route, puis rampes qui rejoignent le sol
+        const long = L.slice(1).reduce((t, q, i) => t + Math.hypot(q[0] - L[i][0], q[2] - L[i][2]), 0), gap = long / Math.max(1, Math.round(long / 30)); let next = gap, run = 0;
+        for (let i = 0; i + 1 < L.length; i++) {
+          const [a, b] = [L[i], L[i + 1]], len = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, ux = (b[0] - a[0]) / len, uz = (b[2] - a[2]) / len;
+          for (; next < run + len && next < long - 5; next += gap) { const x = a[0] + ux * (next - run), z = a[2] + uz * (next - run), n = this.nearest(x, z); if (n && Math.abs(n.o) < ROAD_W / 2 + 2.5) continue; B.color('#b4b0a6').box(x, a[1] - v.up - 7, z, 0.6, v.up + 6.1, Math.max(0.8, v.half - 0.6), ux, uz); }
+          run += len;
+        }
+        for (const [q, r] of [[L[0], L[1]], [L[L.length - 1], L[L.length - 2]]]) {
+          const l = Math.hypot(q[0] - r[0], q[2] - r[2]) || 1, ux = (q[0] - r[0]) / l, uz = (q[2] - r[2]) / l, h = v.half + 0.5, at = (t: number, o: number, y: number): V3 => [q[0] + ux * t - uz * o, y, q[2] + uz * t + ux * o];
+          const free = [0, 12, 24, 36, 48].every((t) => { const n = this.nearest(q[0] + ux * t, q[2] + uz * t); return !n || Math.abs(n.o) > h + 9; }); if (!free) continue;
+          const end = this.groundY(q[0] + ux * 48, q[2] + uz * 48) + 0.1; if (!(q[1] - end > 1.2)) continue;
+          for (let t = 0; t < 48; t += 8) {
+            const y0 = q[1] + (end - q[1]) * (t / 48), y1 = q[1] + (end - q[1]) * ((t + 8) / 48), s = (y: number) => h + Math.max(0, y - end) * 1.3; // talus herbeux de chaque côté
+            B.color(v.rail ? '#8d857b' : '#62666b').quad(at(t, -h, y0), at(t, h, y0), at(t + 8, h, y1), at(t + 8, -h, y1), [0, 1, 0]);
+            for (const g of [-1, 1]) B.color('#7d8a55').quad(at(t, g * h, y0), at(t + 8, g * h, y1), at(t + 8, g * s(y1), end - 0.6), at(t, g * s(y0), end - 0.6), [-uz * g * 0.6, 0.8, ux * g * 0.6]);
+          }
+        }
+      }
       for (const [q, r] of [[L[0], L[1]], [L[L.length - 1], L[L.length - 2]]]) { const l = Math.hypot(r[0] - q[0], r[2] - q[2]) || 1, n = this.nearest(q[0], q[2]); if (n && Math.abs(n.o) < ROAD_W / 2 + 1.2) continue; B.color('#b4b0a6').box(q[0], q[1] - v.up - 6, q[2], 0.5, v.up + 5.2, v.half + 0.5, (r[0] - q[0]) / l, (r[2] - q[2]) / l); }
     }
     for (let i = 1; i < S.length - 1; i++) {
