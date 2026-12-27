@@ -24,7 +24,7 @@ import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
 import { $, esc, ico, toast, drawElevation } from './ui';
-import { kitFor } from './kits';
+import { apart, kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
@@ -1003,9 +1003,18 @@ const feltGrade = (g: number) => Math.round(Math.max(-5, g * (difficulty / 100))
 const freeLoop = virtualLoop();
 const freeGrade = () => Math.round(gradeAt(freeLoop, distance % freeLoop.lengthM) * 10) / 10 + 0; // + 0 : jamais « -0,0 »
 
+/** En sortie de groupe, tout le monde reste sur la même route : une autre séance ou un autre parcours ferait quitter les autres. */
+function withGroup() {
+  if (!group.live) return false;
+  toast('Tu roules avec ton groupe. Pour faire autre chose, termine d’abord cette sortie.');
+  showPage('ride');
+  return true;
+}
+
 // ---- Onglets et réglages ----
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
   b.onclick = () => {
+    if (b.dataset.mode !== 'route' && withGroup()) return;
     mode = b.dataset.mode as Mode;
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
@@ -1143,7 +1152,7 @@ function resetRide() {
   running = false;
   endKeep();
   wakeLock?.release();
-  groupWk = null; endRaceMode();
+  groupWk = null; endRaceMode(); scenery.setFriends(false);
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
@@ -1256,8 +1265,8 @@ setTimeout(() => void findDraft().then((d) => {
   if (!d || startedAt) return;
   const close = () => $('draft-sheet').classList.add('hidden');
   $('draft-info').textContent = `${d.route?.name ?? 'Sortie libre'} · ${fmtTime(d.elapsed)} · ${(d.distance / 1000).toFixed(1).replace('.', ',')} km`;
-  $('draft-go').onclick = async () => { close(); await restoreDraft(d); showPage('ride'); if (!trainer?.connected) $('devices').classList.remove('hidden'); };
-  $('draft-save').onclick = async () => { close(); await restoreDraft(d); $('btn-stop').click(); };
+  $('draft-go').onclick = async () => { close(); if (withGroup()) return; await restoreDraft(d); showPage('ride'); if (!trainer?.connected) $('devices').classList.remove('hidden'); };
+  $('draft-save').onclick = async () => { close(); if (withGroup()) return; await restoreDraft(d); $('btn-stop').click(); };
   $('draft-del').onclick = () => { if (confirm('Supprimer cette séance interrompue ?')) { close(); void clearDraft(); } };
   $('draft-sheet').classList.remove('hidden');
 }).catch(() => {}), 800);
@@ -1375,7 +1384,7 @@ async function stopRide(quiet = false) {
     renderPlan();
   }
   startedAt = '';
-  groupWk = null; endRaceMode();
+  groupWk = null; endRaceMode(); scenery.setFriends(false);
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -2059,6 +2068,7 @@ async function withHome(r: Route): Promise<Route> {
 }
 
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
+  if (withGroup()) return;
   $('route-info').textContent = 'Chargement du parcours…';
   try {
     await useRoute(await withHome(parseGpx(await getGpx(), fallbackName)));
@@ -2101,6 +2111,7 @@ $<HTMLInputElement>('gpx').onchange = (e) => {
 
 // ---- Mes parcours : traces importées, gardées sur l'appareil ----
 async function openMine(m: Pick<MyRoute, 'name' | 'gpx'>) {
+  if (withGroup()) return;
   $('minimap').classList.remove('hidden');
   try { await useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true }); }
   catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return; }
@@ -2283,6 +2294,7 @@ const group = setupGroup({
     showPage('ride');
     if (startedAt) resetRide();
     groupWk = wk ? { ...wk, shift: 0 } : null;
+    scenery.setFriends(true);
     $('btn-start').click();
     routeD = joinD = fromM;
   },
@@ -2303,8 +2315,12 @@ const group = setupGroup({
     toast('Le groupe est ouvert dans un autre onglet : cette page se met en pause.');
   },
   kit: () => scenery.overlay.kit,
-  weight: () => profile.weightKg,
-  setWeight(kg) { profile = { ...profile, weightKg: kg, ftp: Math.round((kg * 2.5) / 5) * 5 }; saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); },
+  setBody(kg, cm, age) {
+    // FTP inconnue : estimation prudente, qui baisse avec l'âge ; l'accueil propose ensuite le test
+    const guess = Math.max(50, Math.round((kg * 2.4 * (1 - 0.008 * Math.max(0, age - 35))) / 5) * 5);
+    profile = { ...profile, weightKg: kg, heightCm: cm, age, ftp: guess };
+    saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); fillProfileForm();
+  },
   fmtTime,
   workouts: () => [...loadCustom(), ...WORKOUTS.filter((w) => w.id !== 'ftp-ramp')],
   workout: () => workout.id,
@@ -2343,7 +2359,8 @@ function renderRiders() {
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
     ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];
-  const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders, ...g];
+  // en petit groupe, les amis prennent la file voisine de la mienne : c'est là que la caméra les voit
+  const raw = [...mp.active().map((o) => ({ ...o, lane: group.friendly ? 0 : undefined, kit: apart(o.id, scenery.overlay.kit, o.kit) })), ...botRiders, ...g];
   lanes = assignLanes(raw, routeD, lanes);
   const others = raw.map((o) => ({ ...o, lane: lanes.get(o.id) }));
   scenery.setOthers(others);
@@ -2886,6 +2903,7 @@ $('plan-start').onclick = () => {
 };
 
 function startPlanSession(key: string, workoutId: string) {
+  if (withGroup()) return;
   const w = findWorkout(workoutId);
   if (!w) return;
   workout = w;
@@ -3208,7 +3226,7 @@ function renderMyWorkouts() {
       const b = document.createElement('button');
       b.className = cls; b.textContent = txt; b.title = title; b.onclick = fn; btns.append(b);
     };
-    mk('Rouler', 'secondary', () => { fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
+    mk('Rouler', 'secondary', () => { if (withGroup()) return; fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
     mk('Modifier', 'ghost', () => openEditor(w), 'Modifier');
     mk('⤓', 'ghost', () => downloadZwo(w), 'Exporter .zwo');
     mk('Supprimer', 'ghost', () => {
@@ -3610,6 +3628,7 @@ $('h-today-go').onclick = () => {
     return;
   }
   if (t.key) { startPlanSession(t.key, t.w.id); return; }
+  if (withGroup()) return;
   if (t.w.id === 'ftp-ramp') { selectMode('ftp'); showPage('ride'); return; }
   workout = t.w;
   select.value = t.w.id;
@@ -3698,7 +3717,7 @@ let paintHud = () => {};
     obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
     obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age);
     $('onboard').classList.remove('hidden');
-  } else if (!localStorage.getItem('onboarded')) localStorage.setItem('onboarded', '1');
+  } else if (!localStorage.getItem('onboarded') && !/[?&]event=/.test(location.search)) localStorage.setItem('onboarded', '1'); // un invité remplit sa fiche en rejoignant
 }
 
 // page de départ : l'accueil (sauf liens spéciaux)

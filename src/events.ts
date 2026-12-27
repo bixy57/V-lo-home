@@ -52,17 +52,44 @@ export function routeFromEvent(e: VeloEvent): Route {
   return { name: e.route_name, points: pts, lengthM: pts[pts.length - 1]?.d ?? 0, climbM: Math.round(climb) };
 }
 
+// ---- Mes sorties : pas de compte, donc une clé secrète gardée sur l'appareil ; le serveur n'en a que l'empreinte ----
+const KEY = 'mpKey', OWN = 'mpOwn';
+function ownerKey() {
+  let k = localStorage.getItem(KEY);
+  if (!k) { k = crypto.randomUUID() + crypto.randomUUID(); localStorage.setItem(KEY, k); }
+  return k;
+}
+/** empreinte différente pour chaque sortie : elle ne relie pas entre elles les sorties d'un même appareil */
+async function ownerHash(code: string) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${ownerKey()}:${code}`));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+/** codes des sorties créées sur cet appareil, les seules qu'il peut supprimer */
+export const ownCodes = (): string[] => { try { return JSON.parse(localStorage.getItem(OWN) ?? '[]'); } catch { return []; } };
+
+/** Supprime ma sortie pour tout le monde. Faux si le serveur ne la reconnaît pas comme mienne. */
+export async function deleteEvent(code: string): Promise<boolean> {
+  const { data, error } = await db().rpc('delete_event', { p_code: code, p_key: ownerKey() });
+  if (error) throw new Error(error.message);
+  if (data) localStorage.setItem(OWN, JSON.stringify(ownCodes().filter((c) => c !== code)));
+  return !!data;
+}
+
 const newCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 
 export async function createEvent(title: string, kind: 'sortie' | 'course', startAt: Date | null, route: Route, by: string, workout?: Workout): Promise<VeloEvent> {
   const pts: NonNullable<VeloEvent['route_points']> = compress(route);
   if (workout) pts[0] = [pts[0][0], pts[0][1], pts[0][2], packWorkout(workout)];
   for (let i = 0; i < 3; i++) {
+    const code = newCode();
     const { data, error } = await db().from('events').insert({
-      code: newCode(), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(now() - 5 * 60_000)).toISOString(),
+      code, owner_hash: await ownerHash(code), title: title.slice(0, 60), kind, start_at: (startAt ?? new Date(now() - 5 * 60_000)).toISOString(),
       route_name: route.name.slice(0, 80), route_points: pts, created_by: by.slice(0, 24) || 'Cycliste',
     }).select('id, code, title, kind, start_at, route_name, created_by, created_at').single();
-    if (!error) return data as VeloEvent;
+    if (!error) {
+      localStorage.setItem(OWN, JSON.stringify([code, ...ownCodes()].slice(0, 50)));
+      return data as VeloEvent;
+    }
     if (!error.message.includes('duplicate')) throw new Error(error.message);
   }
   throw new Error('Impossible de créer l’événement');

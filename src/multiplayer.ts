@@ -19,6 +19,8 @@ export interface RiderState {
 export interface Member {
   id: string;
   name: string;
+  /** surnom, affiché sous le prénom */
+  nick?: string;
   kit?: Kit;
   ready?: boolean;
   /** home trainer connecté, simulation, ou tapis de course */
@@ -248,11 +250,11 @@ export class Multiplayer {
 
 /**
  * « Rester groupés » : multiplicateur appliqué à ma progression sur la route (jamais à la puissance).
- * gapM > 0 : le groupe est devant. Rien ne bouge à moins de 5 m, sinon rattrapage doux et borné.
+ * gapM > 0 : le groupe est devant. Rien ne bouge à moins de 1 m (côte à côte), sinon rattrapage doux et borné.
  * Au-delà de 100 m, plus personne ne se voit : celui de derrière revient bien plus vite et celui de devant l'attend.
  */
 export function togetherFactor(gapM: number) {
-  const g = Math.abs(gapM) < 5 ? 0 : gapM - Math.sign(gapM) * 5;
+  const g = Math.abs(gapM) < 1 ? 0 : gapM - Math.sign(gapM);
   const far = Math.max(0, Math.abs(g) - 100) / 100;
   return g > 0 ? 1 + Math.min(1, g / 60) + Math.min(3, far) : 1 + Math.max(-0.4, g / 60) - Math.min(0.4, far * 0.3);
 }

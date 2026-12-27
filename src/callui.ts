@@ -4,7 +4,6 @@ import type { Multiplayer } from './multiplayer';
 import type { TvLink, TvCall } from './tvlink';
 import { every, onWake } from './background';
 import { $, esc, ico, show, toast } from './ui';
-import { ringTone } from './coach';
 import type { CallRoute } from './callroute';
 import { diag } from './devices';
 
@@ -25,8 +24,6 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
   });
   mp.onCall = (m) => call.signal(m);
   mp.onAv = (b) => call.av(b);
-  /** Se voir par défaut ; qui coupe sa caméra la retrouve coupée la fois suivante. */
-  const wantCam = () => localStorage.getItem('callCam') !== '0';
 
   // ---- Vignettes ----
   const box = $('call-tiles');
@@ -36,7 +33,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     if (!t) {
       t = document.createElement('div');
       t.innerHTML = '<video muted playsinline autoplay></video><b></b><span></span>';
-      t.onclick = () => $('call').classList.toggle('large');
+      t.onclick = () => { if (aside.parentElement === onRoad) bar(!aside.classList.contains('bar')); else aside.classList.toggle('large'); };
       tiles.set(id, t);
       box.append(t);
     }
@@ -68,7 +65,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
       return ok || r === 'headset' ? `<button data-r="${r}" class="${on ? 'on' : ''}" aria-pressed="${on}"${ok ? '' : ' disabled'}>${ico(OUT[r][0])}<span>${OUT[r][1]}${ok ? '' : '<small>Branche-les ou connecte-les</small>'}</span></button>` : '';
     }).join('') + `<button data-deaf>${ico('mute')}<span>Je n’entends pas<small>Relance le son des deux côtés</small></span></button>`;
   }
-  $('call-out').onclick = () => { picking = !picking; renderRoutes(); };
+  $('call-out').onclick = () => { picking = !picking; renderRoutes(); if (aside.parentElement === onRoad) bar(true); };
   /** « Je n'entends pas » : on relance tout, et on dit où ça coince d'après ce qui est vraiment arrivé. */
   function deaf() {
     picking = false;
@@ -88,32 +85,50 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     renderRoutes();
     void call.setRoute(r);
   };
-  /** Dans le salon, l'appel fait partie de la page ; ailleurs, il flotte par-dessus. */
-  const aside = $('call'), floating = aside.parentElement!, page = $('page-group');
+  /** Dans le salon, l'appel fait partie de la page ; sur la route, les visages sont sous les compteurs (téléphone debout) ; ailleurs, il flotte. */
+  const aside = $('call'), ask_ = $('ask'), floating = aside.parentElement!, page = $('page-group'), road = $('page-ride'), onRoad = $('ride-incall');
+  const upright = matchMedia('(orientation: portrait)');
   function place() {
-    const to = page.classList.contains('hidden') || !mp.joined ? floating : $('lob-incall');
+    const riding = !road.classList.contains('hidden') && upright.matches;
+    const to = riding ? onRoad : page.classList.contains('hidden') || !mp.joined ? floating : $('lob-incall');
+    const askTo = riding ? onRoad : floating;
+    if (ask_.parentElement !== askTo) askTo.prepend(ask_);
     if (aside.parentElement === to) return;
-    to.prepend(aside);
+    if (riding) to.append(aside); else to.prepend(aside);
     aside.classList.remove('large');
+    if (riding && call.me) bar(true);
     for (const v of aside.querySelectorAll('video')) void v.play().catch(() => {}); // déplacée, une vidéo se met en pause
   }
-  new MutationObserver(place).observe(page, { attributeFilter: ['class'] });
-  let askedAt = 0;
-  /** appels déjà annoncés : une coupure de réseau ne refait pas sonner */
-  const seen = new Set<string>();
-  // ---- Appel entrant : ça sonne jusqu'à ce qu'on réponde, qu'on refuse, ou 40 s ----
-  const RING_MS = 40_000;
-  let ringing = 0, stopRing: (() => void) | undefined;
-  function ring(names: string) {
-    $('ring-who').textContent = names;
-    show('ring', true);
-    if (stopRing) return;
-    ringing = Date.now();
-    const once = () => { ringTone(); navigator.vibrate?.([400, 200, 400]); };
-    once();
-    stopRing = every(3000, () => { if (Date.now() - ringing > RING_MS) unring(); else once(); });
+  for (const p of [page, road]) new MutationObserver(place).observe(p, { attributeFilter: ['class'] });
+  upright.addEventListener('change', place);
+  /** Sur la route, les boutons de l'appel s'effacent : on touche un visage pour les revoir. */
+  let barOff = 0;
+  function bar(on: boolean) {
+    clearTimeout(barOff);
+    aside.classList.toggle('bar', on);
+    if (on) barOff = window.setTimeout(() => { if (picking) bar(true); else aside.classList.remove('bar'); }, 6000);
   }
-  function unring() { if (!stopRing) return; stopRing(); stopRing = undefined; navigator.vibrate?.(0); show('ring', false); }
+  let askedAt = 0;
+  /** appels déjà proposés : une coupure de réseau ne repose pas la question */
+  const seen = new Set<string>();
+  // ---- « Veux-tu appeler ? » : une question, puis « avec la caméra ? ». Rien ne sonne. ----
+  const ASK_MS = 45_000;
+  let step: '' | 'call' | 'cam' = '', askedIn = '', roadS = 0, held = false;
+  /** une chose à la fois : la question attend que le prénom et le home trainer soient réglés */
+  const busy = () => ['guest-sheet', 'name-sheet', 'ready-sheet', 'devices', 'belt-sheet'].some((i) => document.getElementById(i)?.classList.contains('hidden') === false);
+  function ask(s: typeof step, who = '', live = false) {
+    if (s !== step) roadS = 0;
+    step = s;
+    show('ask', !!s);
+    if (!s) return;
+    $('ask-txt').textContent = s === 'cam' ? 'Avec la caméra ?' : live ? `${who} : appel en cours. Rejoindre ?` : `Veux-tu appeler ${who} ?`;
+    $('ask-no').textContent = s === 'cam' ? 'Sans visio' : 'Non';
+    $('ask-yes').textContent = s === 'cam' ? 'Avec visio' : 'Oui';
+  }
+  $('ask-yes').onclick = () => { if (step === 'cam') { ask(''); void enter(true); } else ask('cam'); };
+  $('ask-no').onclick = () => { const cam = step === 'cam'; ask(''); if (cam) void enter(false); };
+  // sans réponse sur la route, la question s'efface ; le bouton d'appel reste en haut
+  every(1000, () => { if (held && !busy()) render(); if (step && !road.classList.contains('hidden') && ++roadS * 1000 > ASK_MS) ask(''); });
   function render() {
     const inCall = !!call.me, view = call.view();
     const others = mp.members.filter((m) => m.id !== mp.id && m.call);
@@ -127,7 +142,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
       for (const [id, t] of tiles) if (!keep.has(id)) { t.remove(); tiles.delete(id); }
       show('call-alone', !view.length);
       const rest = mp.members.filter((m) => m.id !== mp.id).map((m) => m.name);
-      $('call-alone').textContent = rest.length ? (Date.now() - askedAt < RING_MS ? `Ça sonne chez ${rest.join(', ')}…` : 'Pas de réponse pour l’instant. Reste en ligne ou raccroche.') : 'Tu es seul dans le groupe : envoie le lien.';
+      $('call-alone').textContent = rest.length ? (Date.now() - askedAt < 60_000 ? `J’ai proposé l’appel à ${rest.join(', ')}…` : 'Pas de réponse pour l’instant. Reste en ligne ou raccroche.') : 'Tu es seul dans le groupe : envoie le lien.';
       const mute = view.find((p) => p.dead);
       $('call-warn').textContent = call.silenced ? 'Touche ici pour entendre les autres' : call.dead ? 'Ton micro ne capte rien : les autres ne t’entendent pas. Touche ici pour le relancer.'
         : mute ? `Le micro de ${mute.name} ne capte rien. Touche ici pour le relancer.` : '';
@@ -149,21 +164,31 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     show('lob-deaf', view.length > 0);
     place();
     const who = others.map((m) => m.name).join(', ');
-    $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Autorise le micro et la caméra…' : others.length ? 'Rejoindre l’appel' : wantCam() ? 'Appeler en visio' : 'Appeler'}`;
+    $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Réponds « Autoriser » à la fenêtre du navigateur…' : others.length ? 'Rejoindre l’appel' : 'Appeler'}`;
     $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Vous vous parlez et vous vous voyez en roulant. Le son sort sur le haut-parleur ; pendant l’appel, tu peux passer au téléphone ou aux écouteurs.';
     const fresh = others.find((m) => !seen.has(m.call!.sid));
-    if (!can || inCall || call.joining || !others.length) unring();
-    else if (fresh || stopRing) ring(who);
-    for (const m of others) seen.add(m.call!.sid);
+    const rest = mp.members.filter((m) => m.id !== mp.id).map((m) => m.name).join(', ');
+    held = can && !inCall && !step && busy();
+    if (!can || inCall || call.joining || !rest) ask('');
+    else if (held) { /* plus tard */ }
+    else if (step === 'cam') { /* la réponse est en cours */ }
+    else if (fresh) { ask('call', who, true); navigator.vibrate?.(200); }
+    else if (step === 'call' || (mp.me.ready && askedIn !== mp.room)) ask('call', others.length ? who : rest, others.length > 0); // une fois prêt, une seule fois par groupe
+    if (step) askedIn = mp.room;
+    if (!held) for (const m of others) seen.add(m.call!.sid);
     toTv();
   }
-  const enter = async (video = wantCam()) => { await o.name(); if (mp.joined) await call.join(video); };
-  $('ride-call').onclick = $('lob-call-go').onclick = () => void enter();
-  $('ring-yes').onclick = () => void enter(false);
-  $('ring-cam').onclick = () => void enter(true);
-  $('ring-no').onclick = unring;
+  async function enter(video: boolean) {
+    await o.name();
+    if (!mp.joined) return;
+    await call.join(video);
+    if (!call.me || aside.parentElement !== onRoad) return;
+    bar(true);
+    if (!localStorage.getItem('callTip')) { localStorage.setItem('callTip', '1'); toast('Touche un visage pour retrouver les boutons de l’appel.'); }
+  }
+  $('ride-call').onclick = $('lob-call-go').onclick = () => ask('cam');
   $('call-mic').onclick = () => void call.toggleMic();
-  $('call-cam').onclick = () => { localStorage.setItem('callCam', call.cam ? '0' : '1'); void call.toggleCam(); };
+  $('call-cam').onclick = () => void call.toggleCam();
   const end = () => { if (!call.me && !call.joining) return; call.hangup(); o.onEnd(); };
   $('call-end').onclick = end;
 

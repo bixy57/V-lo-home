@@ -321,6 +321,10 @@ export class World3D {
   private life?: Life;
   /** course : route fermée, personne en face */
   race = false;
+  /** sortie de groupe */
+  friends = false;
+  private wide = 0;
+  private turn = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.soft, powerPreference: 'high-performance' });
@@ -1339,7 +1343,7 @@ export class World3D {
   private addLife() { const l = new Life(); this.scene.add(l.group); return l; }
   private lifeView(): LifeView {
     return {
-      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race,
+      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race || this.friends,
       grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'snow' || this.ambience.weather === 'fog',
     };
   }
@@ -1642,7 +1646,11 @@ export class World3D {
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
     // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse
     const rush = Math.min(1, Math.max(0, (vis - 3) / 12)); // 0 à 11 km/h, 1 à 54 km/h
-    const back = 4.1 - rush * 1.1, height = 1.85 - rush * 0.5;
+    // en groupe, on recule assez pour voir celui qui roule à côté ou juste derrière : sinon le premier croit être seul
+    let rear = 0;
+    if (this.friends) for (const r of this.others.values()) { const g = r.shownD - this.shownD; if (g > -10 && g < 3) rear = Math.max(rear, 2.4 - g); }
+    this.wide += (rear - this.wide) * Math.min(1, dt * 1.2);
+    const back = 4.1 - rush * 1.1 + this.wide, height = 1.85 - rush * 0.5 + this.wide * 0.1;
     const fov = (cm0(this.camMode) ? 52 + rush * 28 : 58);
     if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 1.6); this.camera.updateProjectionMatrix(); }
     const lat = myLane * 0.75;
@@ -1663,6 +1671,7 @@ export class World3D {
     this.camLook.lerp(look, k);
     const camAbs = this.camPos.clone().add(base), lookAbs = this.camLook.clone().add(base);
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
+    this.keepMates(camAbs, lookAbs, dt);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
     if (this.homeLook && this.town?.homeSpot()) this.flyover(this.homeLook);
@@ -1692,6 +1701,24 @@ export class World3D {
       if (this.post.broken) this.noPost = true;
     } else { this.air(1); this.renderer.render(this.scene, this.camera); this.drawCalls = this.renderer.info.render.calls; }
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
+  }
+  /** Sortie de groupe : dans un virage, un écran de téléphone est trop étroit pour deux. On tourne la caméra juste ce qu'il faut. */
+  private keepMates(cam: THREE.Vector3, look: THREE.Vector3, dt: number) {
+    let turn = 0;
+    if (this.friends && this.camMode === 'chase') {
+      const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect);
+      const yaw = Math.atan2(look.x - cam.x, look.z - cam.z);
+      let lo = Infinity, hi = -Infinity;
+      const near = [...this.others.values()].filter((r) => r.shownD - this.shownD > -10 && r.shownD - this.shownD < 20);
+      for (const { group: { position: q } } of near.length ? [this.me!, ...near] : []) {
+        const dx = q.x - cam.x, dz = q.z - cam.z, a = Math.atan2(dx, dz) - yaw;
+        const rel = Math.atan2(Math.sin(a), Math.cos(a)), room = Math.atan(0.6 / Math.max(1, Math.hypot(dx, dz))); // la largeur d'un cycliste
+        lo = Math.min(lo, rel - room); hi = Math.max(hi, rel + room);
+      }
+      if (near.length) turn = hi - lo > 2 * half ? (hi + lo) / 2 : hi > half ? hi - half : lo < -half ? lo + half : 0;
+    }
+    this.turn += (turn - this.turn) * Math.min(1, dt * 3);
+    if (Math.abs(this.turn) > 1e-4) look.sub(cam).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.turn).add(cam);
   }
   /** Ciel et brume : l'étalonnage les assombrit, on les calcule donc plus lumineux. */
   private air(gain: number) {
