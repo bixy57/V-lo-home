@@ -1,7 +1,7 @@
 // Rouler seul : home trainer, modes, pause, arrêt, enregistrement, export.
 import { readFileSync } from 'node:fs';
 import { Decoder, Stream } from '@garmin/fitsdk';
-import { bt, connecte, consigne, expect, mode, nombre, ordres, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
+import { bt, connecte, consigne, expect, libre, mode, nombre, ordres, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
 
 test('premier lancement : deux questions, puis simulation et départ', async ({ telephone }) => {
   const p = await telephone({ neuf: true });
@@ -14,8 +14,9 @@ test('premier lancement : deux questions, puis simulation et départ', async ({ 
   await expect.poll(() => nombre(p, 'm-speed')).toBeGreaterThan(5);
 });
 
-test('« Prêt à rouler » : connexion, départ au premier coup de pédale, enregistrement', async ({ page: p }) => {
+test('« Rouler seul » : connexion, départ au premier coup de pédale, enregistrement', async ({ page: p }) => {
   await p.locator('#h-ready').click();
+  await p.locator('#go-free').click();
   await p.locator('#rd-go').click();
   await surLaRoute(p);
   await expect(p.locator('#btn-start')).toContainText('Pédale pour partir');
@@ -39,6 +40,7 @@ test('« Prêt à rouler » : connexion, départ au premier coup de pédale, enr
 test('connexion refusée : le motif est expliqué et on peut recommencer', async ({ page: p }) => {
   await bt(p, { refus: true });
   await p.locator('#h-ready').click();
+  await p.locator('#go-free').click();
   await p.locator('#rd-go').click();
   await expect(p.locator('#rd-how')).toContainText('Aucun appareil choisi');
   await bt(p, { refus: false });
@@ -48,9 +50,9 @@ test('connexion refusée : le motif est expliqué et on peut recommencer', async
 
 test('ERG : la puissance demandée arrive au home trainer, la sortie libre la relâche', async ({ page: p }) => {
   await connecte(p);
-  await bt(p, { watts: 150, cadence: 85, kmh: 28 });
-  await p.locator('.h-quick [data-q="free"]').click();
+  await libre(p);
   await mode(p, 'erg');
+  await bt(p, { watts: 150, cadence: 85, kmh: 28 });
   const vise = await nombre(p, 'erg-target');
   await expect.poll(() => consigne(p)).toBe(vise);
   await p.locator('#mode-erg [data-delta]').last().click();
@@ -64,8 +66,8 @@ test('ERG : la puissance demandée arrive au home trainer, la sortie libre la re
 test('pause : le temps et la distance s’arrêtent, puis reprennent', async ({ page: p }) => {
   await connecte(p);
   await bt(p, { watts: 200, cadence: 90, kmh: 32 });
-  await p.locator('.h-quick [data-q="free"]').click();
-  await p.locator('#btn-start').click();
+  await libre(p); // il pédale déjà : ça part tout seul
+  await expect(p.locator('#btn-start')).toContainText('Pause');
   await expect.poll(() => nombre(p, 'm-dist')).toBeGreaterThan(0);
   await p.locator('#btn-start').click();
   await expect(p.locator('#btn-start')).toHaveText('Reprendre');
@@ -80,8 +82,10 @@ test('pause : le temps et la distance s’arrêtent, puis reprennent', async ({ 
 test('coupure Bluetooth en route : les watts tombent à zéro, puis tout se rebranche avec la consigne', async ({ page: p }) => {
   await connecte(p);
   await bt(p, { watts: 170, cadence: 85, kmh: 28 });
-  await p.locator('.h-quick [data-q="free"]').click();
+  await bt(p, { watts: 0, cadence: 0 });
+  await libre(p);
   await mode(p, 'erg');
+  await bt(p, { watts: 170, cadence: 85 });
   await p.locator('#btn-start').click();
   await expect(p.locator('#m-power')).toHaveText('170');
   await p.evaluate(() => { const d = (window as unknown as { __bt: { dernier: { coupe(): void; injoignable: boolean } } }).__bt.dernier; d.injoignable = true; d.coupe(); });
@@ -139,8 +143,8 @@ test('historique : bilan, export .fit relu sans erreur, suppression', async ({ t
 test('appli fermée en pleine sortie : la séance est proposée à la réouverture', async ({ page: p }) => {
   await connecte(p);
   await bt(p, { watts: 190, cadence: 90, kmh: 30 });
-  await p.locator('.h-quick [data-q="free"]').click();
-  await p.locator('#btn-start').click();
+  await libre(p); // il pédale déjà : ça part tout seul
+  await expect(p.locator('#btn-start')).toContainText('Pause');
   await p.waitForTimeout(31_000);
   await p.reload();
   await expect(p.locator('#draft-sheet')).toBeVisible();
@@ -184,8 +188,8 @@ test('ceinture cardio : le cœur s’affiche et s’enregistre', async ({ page: 
   await p.locator('#open-devices').click();
   await p.locator('#btn-hr').click();
   await p.locator('#close-devices').click();
-  await p.locator('.h-quick [data-q="free"]').click();
-  await p.locator('#btn-start').click();
+  await libre(p); // il pédale déjà : ça part tout seul
+  await expect(p.locator('#btn-start')).toContainText('Pause');
   await expect(p.locator('#m-hr')).toHaveText('141');
   await p.waitForTimeout(12_500);
   await termine(p);

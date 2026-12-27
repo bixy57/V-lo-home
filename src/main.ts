@@ -36,7 +36,8 @@ import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, P
 import { haltsOf, fromHome, NEAR_HOME, type Halt, type Look } from './demo';
 import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
 import { keepRoute, myRoutes, dropRoute, type MyRoute } from './myroutes';
-import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, LibraryRoute } from './library';
+import { loadHome, saveHome, homeLoop, geocode, HOME_KMS, LIBRARY, fetchLibraryGpx, approxKm, deptNum, knownClimb, rememberClimb, knownKm, knownShape, rememberShape, isLocal, LibraryRoute } from './library';
+import { placeOf, recentRoutes, routeEffort, libEffort, workoutEffort, effortHtml, regionOf, matches, profileSvg, signHtml, shortName, IMAGINARY, ELSEWHERE, type Recent } from './places';
 import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
 import { coachOn, setCoachOn, say, beep, spokenDur, unlockAudio } from './coach';
@@ -155,9 +156,6 @@ function setStatus() {
   $('status').textContent = parts.length ? parts.join(' · ') : 'Non connecté';
   const t = !!trainer?.connected, h = !!hrStrap?.connected || live.heartRate !== undefined && t;
   $('chip-trainer').classList.toggle('on', t);
-  $('h-connect').classList.toggle('on', t);
-  $('h-connect-txt').textContent = t ? `${trainer instanceof SimulatedTrainer ? 'Simulation active' : `Connecté · ${trainer!.name}`}${hrStrap?.connected ? ' · ceinture cardio' : ''}` : 'Home trainer non connecté';
-  $('h-connect').querySelector('b')!.textContent = t ? 'Appareils' : 'Connecter';
   $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
   const b = trainer?.connected ? belt() : undefined;
   const realT = t && !b && !(trainer instanceof SimulatedTrainer);
@@ -246,7 +244,7 @@ function showPage(p: Page) {
   if (p === 'home') renderToday();
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
-  if (p === 'route') renderRouteCard();
+  if (p === 'route') { renderRouteCard(); void loadRecents(); }
   if (p === 'settings') fillPhys();
   if (p !== 'ride') void setFullscreen(false);
   const tab = p === 'plan' ? 'workouts' : p;
@@ -1080,6 +1078,7 @@ ftpInput.onchange = () => setFtp(Number(ftpInput.value));
 // FTP bien en vue : pastille sur l'écran Rouler et champ dans Parcours › Physique, synchronisés avec le profil
 const ftpQuick = $<HTMLInputElement>('ftp-quick');
 const ftpWkg = () => { $('ftp-wkg').textContent = `${(Number(ftpQuick.value) / profile.weightKg).toFixed(2).replace('.', ',')} W/kg pour ${profile.weightKg} kg`; };
+$('wk-ftp').onclick = () => { if (withGroup()) return; selectMode('ftp'); showPage('ride'); };
 $('chip-ftp').onclick = () => { ftpQuick.value = String(ftp); ftpWkg(); $('ftp-sheet').classList.remove('hidden'); };
 ftpQuick.oninput = ftpWkg;
 document.querySelectorAll<HTMLButtonElement>('[data-fd]').forEach((b) => (b.onclick = () => { ftpQuick.value = String(Math.max(50, Math.min(600, Number(ftpQuick.value) + Number(b.dataset.fd)))); ftpWkg(); }));
@@ -2107,6 +2106,7 @@ async function useRoute(r: Route) {
     setupSegments();
     $('route-info').textContent = `${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
     $('route-summary').textContent = `${route.name} · ${(route.lengthM / 1000).toFixed(1).replace('.', ',')} km · ${route.climbM} m de montée`;
+    $('route-desc').textContent = LIBRARY.find((x) => x.name === r.name)?.description ?? '';
     renderRouteCard();
     await scenery.setRoute(route, keyInput.value.trim());
     applyResistance();
@@ -2120,15 +2120,25 @@ $<HTMLInputElement>('gpx').onchange = (e) => {
   if (files.length) void importRoutes(files);
 };
 
+// ---- Liste des parcours : recherche, filtre, régions ouvertes ----
+let libFilter = 'all', libQuery = '', libHits = 0;
+let recents: Recent[] = [], ridesAll: Ride[] = [], mineAll: MyRoute[] = [];
+let mineSeen = false;
+const regionsOpen = new Set<string>(), regionsFull = new Set<string>();
+const searching = () => libFilter !== 'all' || !!libQuery.trim();
+const libHit = (km: number, e: string, loop: boolean, ...texts: (string | undefined)[]) =>
+  (libFilter === 'all' || (libFilter === 'loop' ? loop : libFilter === e)) && matches(libQuery, km, ...texts);
+
 // ---- Mes parcours : traces importées, gardées sur l'appareil ----
 const loadMine = (m: Pick<MyRoute, 'name' | 'gpx'>) => useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true });
 async function openMine(m: Pick<MyRoute, 'name' | 'gpx'>) {
-  if (withGroup()) return;
+  if (withGroup()) return false;
   $('minimap').classList.remove('hidden');
   try { await loadMine(m); }
-  catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return; }
+  catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return false; }
   renderLibrary(); void renderMine();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (currentPage === 'route') window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
 }
 /** Lit, garde puis ouvre une ou plusieurs traces. */
 async function importRoutes(files: File[]) {
@@ -2146,12 +2156,19 @@ async function importRoutes(files: File[]) {
 }
 async function renderMine() {
   const all = await myRoutes().catch(() => []);
-  $('my-routes').classList.toggle('hidden', !all.length);
-  $('my-list').replaceChildren(...all.map((m) => {
+  mineAll = all;
+  renderRecents();
+  const box = $<HTMLDetailsElement>('my-routes'), hits = all.filter((m) => libHit(m.km, routeEffort(m.km, m.climbM), false, m.name));
+  box.classList.toggle('hidden', !hits.length);
+  if (searching() || route?.mine || (!mineSeen && all.length && all.length <= 3)) box.open = true; // quelques traces : autant les montrer
+  mineSeen ||= !!all.length;
+  $('my-n').textContent = String(hits.length);
+  countFound();
+  $('my-list').replaceChildren(...hits.map((m) => {
     const row = document.createElement('div'); row.className = 'my-row';
     const b = document.createElement('button');
     b.className = 'lib-card' + (route?.mine && route.name === m.name ? ' sel' : '');
-    b.innerHTML = `<span class="borne"><b>${Math.round(m.km)}<small>km</small></b></span><span><span class="n">${esc(m.name)}</span><span class="lib-meta">${m.km.toFixed(1).replace('.', ',')} km · ${m.climbM} m de montée</span></span>`;
+    b.innerHTML = `<span class="borne"><b>${Math.round(m.km)}<small>km</small></b></span><span><span class="n">${esc(m.name)}</span><span class="lib-meta">${effortHtml(routeEffort(m.km, m.climbM))} ${m.climbM} m de montée</span></span>`;
     b.onclick = () => void openMine(m);
     const x = document.createElement('button');
     x.className = 'my-del'; x.innerHTML = ico('trash'); x.setAttribute('aria-label', `Supprimer ${m.name}`);
@@ -2215,56 +2232,104 @@ if (new URLSearchParams(location.search).has('shared')) {
   })().catch(() => {});
 }
 
-let libFilter = 'all';
 function renderLibrary() {
-  const list = $('lib-list');
-  list.innerHTML = '';
-  const items = LIBRARY.filter((r) => libFilter === 'all' || (libFilter === 'loop' ? r.loop : libFilter === 'virtual' ? !!r.virtual : r.terrain === libFilter))
-    .sort((a, b) => deptNum(a) - deptNum(b) || (a.dept ?? '').localeCompare(b.dept ?? '') || approxKm(a) - approxKm(b));
-  let dept = '';
-  for (const r of items) {
-    if (r.dept !== dept) {
-      dept = r.dept ?? '';
-      const h = document.createElement('h4');
-      h.className = 'lib-dept';
-      h.textContent = dept;
-      list.append(h);
+  const list = $('lib-list'), flat = searching();
+  const items = LIBRARY.filter((r) => libHit(knownKm(r) ?? approxKm(r), libEffort(r), !!r.loop, r.name, r.description, r.region, r.dept))
+    .sort((a, b) => (knownKm(a) ?? approxKm(a)) - (knownKm(b) ?? approxKm(b)));
+  libHits = items.length;
+  countFound();
+  const groups = new Map<string, LibraryRoute[]>();
+  for (const r of items) groups.set(regionOf(r), [...(groups.get(regionOf(r)) ?? []), r]);
+  // la région où l'on roule d'abord, puis les plus fournies ; le reste du monde et l'imaginaire ferment la liste
+  const near = recents.find((r) => r.lib && !r.lib.virtual)?.lib, home = near && regionOf(near);
+  const rank = (k: string) => (k === IMAGINARY ? 3 : k === ELSEWHERE ? 2 : k === home ? 0 : 1);
+  const names = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || groups.get(b)!.length - groups.get(a)!.length);
+  if (!regionsOpen.size && names.length && !flat) regionsOpen.add(names[0]);
+  list.replaceChildren(...names.map((k) => {
+    const box = document.createElement('details'), rs = groups.get(k)!, sum = document.createElement('summary'), cards = document.createElement('div');
+    box.className = 'region';
+    box.open = flat || regionsOpen.has(k);
+    box.ontoggle = () => { if (!searching()) { if (box.open) regionsOpen.add(k); else { regionsOpen.delete(k); regionsOpen.add(''); } } };
+    sum.innerHTML = `<b>${esc(k)}</b><span>${rs.length}</span>`;
+    cards.className = 'lib-list';
+    const cut = !flat && !regionsFull.has(k) && rs.length > 5 && !rs.slice(4).some((r) => r.name === route?.name);
+    cards.append(...rs.slice(0, cut ? 4 : undefined).map(libCard));
+    box.append(sum, cards);
+    if (cut) {
+      const more = document.createElement('button');
+      more.className = 'linkbtn center lib-more';
+      more.textContent = `Voir les ${rs.length - 4} autres`;
+      more.onclick = () => { regionsFull.add(k); cards.append(...rs.slice(4).map(libCard)); more.remove(); };
+      box.append(more);
     }
-    const b = document.createElement('button');
-    b.className = 'lib-card' + (route?.name === r.name ? ' sel' : '');
-    const t = r.terrain ?? 'vallonné';
-    const climb = knownClimb(r), km = knownKm(r);
-    b.innerHTML = `<span class="borne t-${t}" title="${t}"><b>${Math.round(Number(km ?? approxKm(r)))}<small>km</small></b></span><span><span class="n"></span><span class="lib-meta"></span><span class="lib-desc"></span></span>`;
-    b.querySelector('.n')!.textContent = r.name;
-    b.querySelector('.lib-meta')!.textContent = `${r.loop ? 'Boucle' : 'Aller simple'}${climb !== undefined ? ` · ${climb} m de montée` : ''}`;
-    b.querySelector('.lib-desc')!.textContent = r.description;
-    b.onclick = async () => {
-      list.querySelectorAll('.lib-card').forEach((c) => c.classList.remove('sel'));
-      b.classList.add('sel');
-      toast('Chargement du parcours…');
-      $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
-      await loadRoute(() => fetchLibraryGpx(r), r.name);
-      void renderMine();
-      if (route?.name === r.name) { $('toast').classList.add('hidden'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-      if (route && !r.virtual) { rememberClimb(r, route.climbM, route.lengthM / 1000); renderLibrary(); }
-    };
-    list.append(b);
-  }
+    return box;
+  }));
   void fillClimbs();
+}
+const cardHtml = (r: LibraryRoute) => {
+  const climb = knownClimb(r), e = libEffort(r);
+  return `<span class="borne b-${e.toLowerCase()}"><b>${Math.round(knownKm(r) ?? approxKm(r))}<small>km</small></b></span><span><span class="n">${esc(r.name)}</span><span class="lib-meta">${effortHtml(e)} ${climb !== undefined ? `${climb} m de montée` : ''}</span></span>${profileSvg(knownShape(r))}`;
+};
+function libCard(r: LibraryRoute) {
+  const b = document.createElement('button');
+  b.className = 'lib-card' + (route?.name === r.name && !route.mine ? ' sel' : '');
+  b.dataset.id = r.id;
+  b.innerHTML = cardHtml(r);
+  b.onclick = () => void openLib(r);
+  return b;
+}
+/** Charge un parcours de l'appli ; vrai s'il est prêt à rouler. */
+async function openLib(r: LibraryRoute) {
+  document.querySelectorAll<HTMLElement>('#lib-list .lib-card').forEach((c) => c.classList.toggle('sel', c.dataset.id === r.id));
+  toast('Chargement du parcours…');
+  $('minimap').classList.toggle('hidden', !!r.virtual); // parcours imaginaire : pas de vraie carte
+  await loadRoute(() => fetchLibraryGpx(r), r.name);
+  void renderMine();
+  if (route?.name !== r.name) return false;
+  $('toast').classList.add('hidden');
+  if (currentPage === 'route') window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (!r.virtual) { rememberClimb(r, route.climbM, route.lengthM / 1000); rememberShape(r, route.points); renderLibrary(); }
+  return true;
+}
+/** Derniers parcours roulés : en images sur la page Parcours, et sur le panneau de l'accueil. */
+async function loadRecents(rides?: Ride[]) {
+  const [rs, mine] = await Promise.all([rides ?? listRides().catch(() => [] as Ride[]), myRoutes().catch(() => [])]);
+  const first = !recents.length;
+  ridesAll = rs; mineAll = mine;
+  renderRecents();
+  if (first && recents.length) { regionsOpen.clear(); renderLibrary(); }
+}
+const openRecent = async (r: Recent) => (r.lib ? openLib(r.lib) : r.mine ? openMine(r.mine) : false);
+function renderRecents() {
+  recents = recentRoutes(ridesAll, mineAll);
+  $('recent').classList.toggle('hidden', !recents.length || searching());
+  $('recent-list').replaceChildren(...recents.map((r) => {
+    const b = document.createElement('button');
+    b.className = 'recent';
+    b.innerHTML = `<i style="background-image:url(./lieux/${placeOf(r)}-carte.webp)"></i><b>${esc(shortName(r.name))}</b><small>${r.lib?.loop ? 'Boucle, ' : ''}${r.km} km</small>`;
+    b.onclick = () => void openRecent(r);
+    return b;
+  }));
+}
+function countFound() {
+  const n = libHits + Number($('my-n').textContent || 0);
+  $('lib-found').classList.toggle('hidden', !searching());
+  $('lib-found').textContent = n ? `${n} parcours trouvé${n > 1 ? 's' : ''}` : 'Aucun parcours trouvé. Essaie un autre mot, ou importe ta trace plus bas.';
 }
 /** Calcule en arrière-plan, une trace après l'autre, le D+ des parcours réels (une seule fois, puis en cache). */
 let climbsBusy = false;
 async function fillClimbs() {
   if (climbsBusy) return;
-  const todo = LIBRARY.filter((r) => !r.virtual && knownClimb(r) === undefined);
+  const todo = LIBRARY.filter((r) => !r.virtual && (knownClimb(r) === undefined || !knownShape(r))).sort((a, b) => Number(isLocal(b)) - Number(isLocal(a)));
   if (!todo.length) return;
   climbsBusy = true;
   for (const r of todo as LibraryRoute[]) {
     try {
-      const rt = parseGpx(await fetchLibraryGpx(r));
-      rememberClimb(r, rt.climbM, rt.lengthM / 1000);
-      const meta = [...document.querySelectorAll('.lib-card .n')].find((x) => x.textContent === r.name)?.closest('.lib-card')?.querySelector('.lib-meta');
-      if (meta) meta.textContent = `${r.loop ? 'Boucle' : 'Aller simple'} · ${Math.round(rt.climbM)} m de montée`;
+      const free = isLocal(r), rt = parseGpx(await fetchLibraryGpx(r));
+      rememberClimb(r, rt.climbM, rt.lengthM / 1000); rememberShape(r, rt.points);
+      const card = document.querySelector(`#lib-list .lib-card[data-id="${r.id}"]`);
+      if (card) card.innerHTML = cardHtml(r);
+      if (free) continue;
     } catch { /* hors ligne : on réessaiera plus tard */ break; }
     await new Promise((res) => setTimeout(res, 1200)); // reste poli avec le serveur de calcul
   }
@@ -2274,9 +2339,10 @@ document.querySelectorAll<HTMLButtonElement>('#lib-filters button').forEach((btn
   btn.onclick = () => {
     libFilter = btn.dataset.f!;
     document.querySelectorAll('#lib-filters button').forEach((x) => x.classList.toggle('on', x === btn));
-    renderLibrary();
+    renderLibrary(); void renderMine();
   };
 });
+$<HTMLInputElement>('lib-q').oninput = (e) => { libQuery = (e.target as HTMLInputElement).value; renderLibrary(); void renderMine(); };
 renderLibrary();
 
 $('ride-workout').onclick = () => { selectMode('workout'); showPage('ride'); };
@@ -3530,9 +3596,9 @@ let todayPick: TodayPick | null = null;
 async function renderToday() {
   const now = new Date();
   const h = now.getHours();
-  $('h-hello').textContent = h < 5 || h >= 18 ? 'Bonsoir' : 'Bonjour';
-  $('h-date').textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('h-hello').textContent = `${h < 5 || h >= 18 ? 'Bonsoir' : 'Bonjour'} ${localStorage.getItem('mpName')?.trim() ?? ''}`.trim();
   const rides = await listRides().catch(() => [] as Ride[]);
+  void loadRecents(rides).then(renderHero);
   const series = pmc(rides, ftp, 42);
   const last = series[series.length - 1];
   const tsbToday = last.ctl - last.atl;
@@ -3563,9 +3629,13 @@ async function renderToday() {
   const badge = $('h-today-badge');
   badge.classList.toggle('hidden', !t.done);
   badge.textContent = 'Faite';
-  const c = $<HTMLCanvasElement>('h-today-chart');
-  c.classList.toggle('hidden', !!gs.sport);
-  if (!gs.sport) requestAnimationFrame(() => drawWorkoutOn(c, t.w, false));
+  $('h-today-effort').innerHTML = gs.sport ? zname : effortHtml(workoutEffort(hard, k.t / 60));
+  $('go-today-sub').textContent = `${t.w.name}${gs.sport ? '' : `, ${workoutEffort(hard, k.t / 60).toLowerCase()}`}`;
+  for (const id of ['h-today-chart', 'h-today-mini']) {
+    const c = $<HTMLCanvasElement>(id);
+    c.classList.toggle('hidden', !!gs.sport);
+    if (!gs.sport) requestAnimationFrame(() => { if (c.clientWidth) drawWorkoutOn(c, t.w, false); });
+  }
   $('h-today-go').textContent = gs.sport ? (t.done ? 'Pas faite' : 'Marquer comme faite') : t.rest ? 'La faire quand même' : t.done ? 'La refaire' : 'C’est parti';
   // objectif
   const g = loadGoalPlan();
@@ -3617,13 +3687,14 @@ function drawSpark(c: HTMLCanvasElement, s: { ctl: number; atl: number; tsb: num
   line('atl', '#f2d02c'); line('ctl', '#4b9bff');
 }
 
-$('h-connect').onclick = () => $('devices').classList.remove('hidden');
+const HERO_V = 1;
 const ready = setupReady({
   trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : trainer.name),
   hr: () => (hrStrap?.connected ? hrStrap.name : ''),
   connectTrainer, connectHr,
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   riding: () => !!startedAt,
+  choose: openGo,
   inGroup: () => group.waiting,
   groupReady: () => group.ready(),
   openDevices: () => $('devices').classList.remove('hidden'),
@@ -3642,6 +3713,62 @@ const ready = setupReady({
   },
 });
 setInterval(ready.render, 1000);
+
+// ---- Accueil : mon cycliste sur ma dernière route ----
+let heroKit = '';
+function renderHero() {
+  const last = recents[0], place = last ? placeOf(last) : 'campagne';
+  $('hero-bg').style.backgroundImage = `url(./lieux/${place}.webp)`;
+  $('hero-sign').classList.toggle('hidden', !last);
+  if (last) $('hero-sign').innerHTML = signHtml(last.name, 'Ta dernière route');
+  const { run: _, ...kit } = scenery.overlay.kit, key = JSON.stringify(kit), img = $<HTMLImageElement>('hero-me');
+  if (key === heroKit) return;
+  heroKit = key;
+  const put = (url: string) => { if (heroKit === key) { img.src = url; img.hidden = false; } };
+  try { const c = JSON.parse(localStorage.getItem('heroPic') ?? 'null'); if (c?.v === HERO_V && c.key === key) { put(c.url); return; } } catch { /* image illisible : on la refait */ }
+  // sans carte 3D, le décor reste seul
+  void import('./hero').then((m) => {
+    const url = m.drawHero(kit);
+    put(url);
+    try { localStorage.setItem('heroPic', JSON.stringify({ v: HERO_V, key, url })); } catch { /* mémoire pleine : refaite au prochain lancement */ }
+  }).catch(() => {});
+}
+const goClose = () => $('go-sheet').classList.add('hidden');
+function openGo() {
+  const last = recents[0];
+  for (const id of ['go-pic', 'go-last']) $(id).classList.toggle('hidden', !last);
+  if (last) {
+    $('go-pic').style.backgroundImage = `url(./lieux/${placeOf(last)}-carte.webp)`;
+    $('go-sign').innerHTML = `<b>${esc(shortName(last.name))}</b>`;
+    const e = last.lib ? libEffort(last.lib) : routeEffort(last.km, last.mine!.climbM);
+    $('go-last-sub').textContent = `${shortName(last.name)}, ${last.lib?.loop ? 'boucle de ' : ''}${last.km} km, ${e.toLowerCase()}`;
+  }
+  $('go-route-sub').textContent = `${LIBRARY.length} routes, ${mineAll.length ? 'et les tiennes' : 'ou ta propre trace'}`;
+  $('go-sheet').classList.remove('hidden');
+}
+$('go-close').onclick = goClose;
+$('go-sheet').onclick = (e) => { if (e.target === $('go-sheet')) goClose(); };
+$('go-route').onclick = () => { goClose(); showPage('route'); };
+$('go-today').onclick = () => {
+  goClose();
+  if ((todayPick?.w as GoalSession | undefined)?.sport) { toggleToday(true); $('h-today').scrollIntoView({ behavior: 'smooth' }); } // course à pied ou natation : rien à rouler
+  else $('h-today-go').click();
+};
+$('go-free').onclick = () => { goClose(); ready.go(); };
+$('go-last').onclick = async () => {
+  goClose();
+  if (!recents[0] || !(await openRecent(recents[0]))) return;
+  selectMode('route');
+  showPage('ride');
+  ready.go();
+};
+$('h-ens').onclick = () => showPage('group');
+function toggleToday(open = $('h-today-body').classList.contains('hidden')) {
+  $('h-today-body').classList.toggle('hidden', !open);
+  $('h-today-head').setAttribute('aria-expanded', String(open));
+  if (open) void renderToday();
+}
+$('h-today-head').onclick = () => toggleToday();
 $('h-today-alt').onclick = () => showPage('workouts');
 $('h-last').onclick = () => showPage('history');
 $('h-goal').onclick = () => showPage('plan');
@@ -3664,13 +3791,7 @@ $('h-today-go').onclick = () => {
   showPage('ride');
   drawWorkout();
 };
-document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (b.onclick = () => {
-  const q = b.dataset.q;
-  if (q === 'race') openRace();
-  else if (q === 'free') { selectMode('free'); showPage('ride'); }
-  else if (q === 'ftp') { selectMode('ftp'); showPage('ride'); }
-  else showPage(q === 'group' ? 'group' : 'route');
-}));
+document.querySelector<HTMLButtonElement>('.h-quick [data-q="race"]')!.onclick = () => openRace();
 
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================
 let paintHud = () => {};

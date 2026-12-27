@@ -61,15 +61,20 @@ test('un nom de parcours reçu ne peut pas glisser de code dans la page', async 
 
 test('chaque parcours livré avec l’appli s’ouvre', async ({ page: p }) => {
   await aller(p, 'route');
-  const cartes = p.locator('#lib-list .lib-card'), n = await cartes.count();
-  let calcule = false, livres = 0;
-  p.on('request', (r) => { if (r.url().includes('brouter')) calcule = true; });
-  for (let i = 0; i < n; i++) {
-    const nom = (await cartes.nth(i).locator('.n').textContent())!, resume = p.locator('#route-summary');
-    calcule = false;
-    await cartes.nth(i).click();
-    await expect.poll(async () => calcule || (await resume.textContent())!.startsWith(nom), { message: nom }).toBe(true);
-    if (!calcule) livres++; // les autres demandent leur tracé à BRouter, coupé pendant les essais
+  // tout déplier : régions fermées et « Voir les autres »
+  await p.evaluate(() => { document.querySelectorAll<HTMLElement>('.lib-more').forEach((b) => b.click()); });
+  const ids = await p.locator('#lib-list .lib-card').evaluateAll((l) => l.map((c) => (c as HTMLElement).dataset.id!));
+  expect(ids.length).toBeGreaterThan(40);
+  let livres = 0;
+  for (const id of ids) {
+    // les autres demandent leur tracé à BRouter, coupé pendant les essais
+    if (!id.startsWith('v-') && !(await (await p.request.get(`routes/${id}.gpx`)).text()).startsWith('<?xml')) continue;
+    livres++;
+    const carte = p.locator(`#lib-list .lib-card[data-id="${id}"]`);
+    if (!(await carte.isVisible())) await p.locator('.region', { has: p.locator(`[data-id="${id}"]`) }).locator('summary').click();
+    const nom = (await carte.locator('.n').textContent())!;
+    await carte.click();
+    await expect(p.locator('#route-summary'), nom).toContainText(nom);
   }
   expect(livres).toBeGreaterThan(20);
 });
@@ -93,6 +98,7 @@ test('course en solo : départ, peloton groupé, classement, enregistrement', as
 
 test('changer de mode en route garde la séance', async ({ page: p }) => {
   await p.locator('#h-ready').click();
+  await p.locator('#go-free').click();
   await p.locator('#rd-sim').click();
   await expect(p.locator('#btn-start')).toContainText('Pause');
   await expect(p.locator('.tab[data-mode="erg"]')).toBeHidden(); // en roulant, pas de changement par mégarde
@@ -117,6 +123,45 @@ test('serveur de tracés débordé : l’appli réessaie toute seule', async ({ 
   await p.route('https://brouter.de/**', (r) => (r.request().method() === 'POST' ? r.fulfill({ json: { profileid: 'essai' }, headers: { 'access-control-allow-origin': '*' } })
     : refus++ < 1 ? r.fulfill({ status: 400, headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ body: gpx('x'), headers: { 'access-control-allow-origin': '*' } })));
   await aller(p, 'route');
+  await p.locator('#lib-q').fill('cotes de toul'); // sans accent
   await p.locator('#lib-list .lib-card').filter({ hasText: 'Côtes de Toul' }).click();
   await expect(p.locator('#route-summary')).toContainText('Côtes de Toul');
+});
+
+test('recherche et difficulté : la liste se réduit, puis revient', async ({ page: p }) => {
+  await aller(p, 'route');
+  const cartes = p.locator('#lib-list .lib-card'), avant = await cartes.count();
+  await p.locator('#lib-q').fill('ballon');
+  await expect(p.locator('#lib-found')).toHaveText('3 parcours trouvés');
+  await p.locator('#lib-q').fill('zzz');
+  await expect(p.locator('#lib-found')).toContainText('Aucun parcours');
+  await p.locator('#lib-q').fill('');
+  await p.locator('#lib-filters [data-f="Dur"]').click();
+  await expect(cartes.first().locator('.effort')).toHaveText('Dur');
+  for (const e of await cartes.locator('.effort').allTextContents()) expect(e).toBe('Dur');
+  await p.locator('#lib-filters [data-f="all"]').click();
+  await expect(cartes).toHaveCount(avant);
+});
+
+test('accueil : la dernière route est proposée et repart en deux touchers', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#sim-start').click();
+  await p.locator('#ride-back').click();
+  await expect(p.locator('#hero-sign')).toBeHidden(); // rien de roulé encore
+  await aller(p, 'route');
+  await p.locator('#lib-q').fill('criterium');
+  await p.locator('#lib-list .lib-card').click();
+  await expect(p.locator('#route-summary')).toContainText('Critérium du Port');
+  await p.locator('#ride-route').click();
+  await p.locator('#btn-start').click();
+  await p.evaluate(() => { const v = (window as unknown as { __velo: Velo }).__velo; v.power(200); v.warp(60); });
+  await termine(p);
+  await p.locator('#close-summary').click();
+  await aller(p, 'home');
+  await expect(p.locator('#hero-sign')).toContainText('Critérium du Port');
+  await p.locator('#h-ready').click();
+  await p.locator('#go-last').click();
+  await surLaRoute(p);
+  await expect(p.locator('.tab[data-mode="route"]')).toHaveClass(/active/);
+  await expect(p.locator('#btn-start')).toContainText('Pause');
 });

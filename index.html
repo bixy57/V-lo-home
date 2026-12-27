@@ -71,12 +71,12 @@
       <symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" /><path d="M17 21v-2" /><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" /><path d="M21 21v-2" /><path d="M3 5V3" /><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" /><path d="M7 5V3" /></symbol>
       <symbol id="i-auto" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
     </svg>
     <header class="topbar">
       <h1><img src="./icon.svg" alt="" /> Vélo Maison</h1>
       <div class="top-actions">
-        <button id="chip-ftp" class="chip chip-ftp">FTP --</button>
         <button id="open-tv" class="round" aria-label="Afficher sur la télé"><svg class="i"><use href="#i-tv"/></svg></button>
         <button id="open-devices" class="round dev" aria-label="Appareils"><svg class="i"><use href="#i-bluetooth"/></svg><span id="chip-trainer" class="dot"></span><span id="chip-hr" class="dot hr"></span></button>
         <button id="open-profile" class="round" aria-label="Mon profil"><svg class="i"><use href="#i-user"/></svg></button>
@@ -85,26 +85,26 @@
 
     <!-- ============ ACCUEIL ============ -->
     <main id="page-home" class="page">
-      <div class="home-hello"><h2 id="h-hello" class="title">Bonjour</h2><span id="h-date"></span></div>
-      <button id="h-ready" class="h-ready"><svg class="i"><use href="#i-play"/></svg><span><b>Prêt à rouler</b><small id="h-ready-sub">Touche ici, je te guide</small></span></button>
-      <button id="h-connect" class="h-connect"><span class="hc-dot"></span><span id="h-connect-txt">Home trainer non connecté</span><b>Connecter</b></button>
-      <button id="h-group" class="h-group hidden"></button>
-      <section id="h-today" class="h-card h-today">
-        <div class="ht-top"><span id="h-today-kicker" class="ht-kicker">Séance du jour</span><span id="h-today-badge" class="h-badge hidden"></span></div>
-        <h3 id="h-today-name">—</h3>
-        <canvas id="h-today-chart" class="h-chart"></canvas>
-        <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
-        <p id="h-today-sub" class="ht-why"></p>
-        <button id="h-today-go" class="secondary wide ht-go">C'est parti</button>
-        <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
-      </section>
-      <div class="h-quick">
-        <button data-q="race" class="h-race"><svg class="i"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels, avec ou sans home trainer</small></span></button>
-        <button data-q="free"><svg class="i"><use href="#i-bike"/></svg>Rouler libre</button>
-        <button data-q="loop"><svg class="i"><use href="#i-map"/></svg>Un parcours</button>
-        <button data-q="group"><svg class="i"><use href="#i-users"/></svg>À plusieurs</button>
-        <button data-q="ftp"><svg class="i"><use href="#i-gauge"/></svg>Test FTP</button>
+      <div class="hero">
+        <div id="hero-bg" class="hero-bg"></div>
+        <img id="hero-me" class="hero-me" alt="" hidden />
+        <div id="hero-sign" class="road-sign hidden"></div>
+        <h2 id="h-hello" class="title">Bonjour</h2>
       </div>
+      <button id="h-group" class="h-group hidden"></button>
+      <button id="h-ready" class="arrow main"><svg class="i"><use href="#i-bike"/></svg><span><b id="h-ready-t">Rouler seul</b><small id="h-ready-sub">Je te guide jusqu’au départ</small></span></button>
+      <button id="h-ens" class="arrow"><svg class="i"><use href="#i-users"/></svg><span><b>Rouler ensemble</b><small>Un proche, un ami ou tout un groupe</small></span></button>
+      <section id="h-today" class="h-today">
+        <button id="h-today-head" class="h-row" aria-expanded="false" aria-controls="h-today-body"><canvas id="h-today-mini" class="h-mini"></canvas><span><small id="h-today-kicker">Séance du jour</small><b id="h-today-name">—</b><span id="h-today-effort"></span></span><span id="h-today-badge" class="h-badge hidden"></span><svg class="i"><use href="#i-arrow"/></svg></button>
+        <div id="h-today-body" class="hidden">
+          <canvas id="h-today-chart" class="h-chart"></canvas>
+          <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
+          <p id="h-today-sub" class="ht-why"></p>
+          <button id="h-today-go" class="secondary wide ht-go">C'est parti</button>
+          <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
+        </div>
+      </section>
+      <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
       <div class="h-grid">
         <section id="h-goal" class="h-card h-goal hidden">
           <small>Objectif</small>
@@ -302,6 +302,7 @@
       <div id="rt-card" class="rt-card hidden">
         <canvas id="rt-preview"></canvas>
         <p id="route-summary" class="summary"></p>
+        <p id="route-desc" class="hint"></p>
         <div class="rt-actions"><button id="ride-route" class="big"><svg class="i"><use href="#i-play"/></svg> Rouler</button><button id="rt-group" class="big ghost"><svg class="i"><use href="#i-users"/></svg> À plusieurs</button></div>
         <button id="rt-demo" class="big ghost wide hidden"><svg class="i"><use href="#i-eye"/></svg> Lancer la démo des monuments</button>
         <label id="rt-night" class="check hidden"><input type="checkbox" id="rt-night-on" /> <span><b>De nuit, comme la vraie course</b><br><span class="hint">Lampadaires et monuments éclairés. Sans la case, le parcours est en plein jour.</span></span></label>
@@ -323,20 +324,25 @@
           <ul id="seg-list" class="seg-list"><li class="hint">Charge un parcours pour voir ses montées et sprints.</li></ul>
         </details>
       </div>
-      <section id="my-routes" class="hidden">
-        <h3 class="sect">Mes parcours</h3>
-        <div id="my-list" class="lib-list"></div>
-        <p class="hint">Gardés uniquement sur cet appareil.</p>
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="lib-q" type="search" placeholder="Une ville, un col, une distance" aria-label="Chercher un parcours" autocomplete="off" enterkeyhint="search" /></label>
+      <section id="recent" class="hidden">
+        <h3 class="sect">Tes derniers parcours</h3>
+        <div id="recent-list" class="recent-list"></div>
       </section>
       <div id="lib-filters" class="chips">
         <button data-f="all" class="chip-f on">Tous</button>
+        <button data-f="Facile" class="chip-f">Facile</button>
+        <button data-f="Moyen" class="chip-f">Moyen</button>
+        <button data-f="Dur" class="chip-f">Dur</button>
         <button data-f="loop" class="chip-f">Boucles</button>
-        <button data-f="plat" class="chip-f">Plat</button>
-        <button data-f="vallonné" class="chip-f">Vallonné</button>
-        <button data-f="montagne" class="chip-f">Montagne</button>
-        <button data-f="virtual" class="chip-f">Imaginaire</button>
       </div>
-      <div id="lib-list" class="lib-list"></div>
+      <p id="lib-found" class="lib-found hidden" role="status"></p>
+      <details id="my-routes" class="region hidden">
+        <summary><b>Mes parcours</b><span id="my-n"></span></summary>
+        <div id="my-list" class="lib-list"></div>
+        <p class="hint">Gardés uniquement sur cet appareil.</p>
+      </details>
+      <div id="lib-list"></div>
       <h3 class="sect">Tes propres parcours</h3>
       <div class="panel" id="home-panel">
         <h3>Boucles depuis chez moi</h3>
@@ -441,6 +447,7 @@
         <p id="wk-info" class="hint"></p>
         <button id="ride-workout" class="big"><svg class="i"><use href="#i-play"/></svg> Rouler cette séance</button>
         <div class="wk-actions"><button id="wk-copy" class="ghost">Copier et modifier</button><button id="wk-zwo" class="ghost">Exporter .zwo</button></div>
+        <div class="wk-actions"><button id="chip-ftp" class="ghost">FTP --</button><button id="wk-ftp" class="ghost"><svg class="i"><use href="#i-gauge"/></svg> Faire le test FTP</button></div>
       </div>
       <div class="panel">
         <h3>Toutes les séances</h3>
@@ -1109,6 +1116,19 @@
         <button id="belt-hand" class="big ghost">Régler la vitesse à la main</button>
         <button id="belt-ok" class="big">C’est bon</button>
         <div class="rd-foot"><button id="belt-all" class="linkbtn">Pas dans la liste ?</button><button id="belt-off" class="linkbtn">Déconnecter</button><button id="belt-close" class="linkbtn">Fermer</button></div>
+      </div>
+    </div>
+    <div id="go-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Où veux-tu rouler ?</h2>
+        <div id="go-pic" class="go-pic hidden"><div id="go-sign" class="road-sign"></div></div>
+        <div class="go-list">
+          <button id="go-last" class="arrow main hidden"><svg class="i"><use href="#i-play"/></svg><span><b>Comme la dernière fois</b><small id="go-last-sub"></small></span></button>
+          <button id="go-route" class="h-row"><svg class="i lead"><use href="#i-map"/></svg><span><b>Choisir un parcours</b><small id="go-route-sub"></small></span><svg class="i"><use href="#i-arrow"/></svg></button>
+          <button id="go-today" class="h-row"><svg class="i lead"><use href="#i-dumbbell"/></svg><span><b>Faire la séance du jour</b><small id="go-today-sub"></small></span><svg class="i"><use href="#i-arrow"/></svg></button>
+          <button id="go-free" class="h-row"><svg class="i lead"><use href="#i-bike"/></svg><span><b>Juste pédaler</b><small>Sans objectif, tu t’arrêtes quand tu veux</small></span><svg class="i"><use href="#i-arrow"/></svg></button>
+        </div>
+        <button id="go-close" class="linkbtn center">Fermer</button>
       </div>
     </div>
     <div id="ready-sheet" class="sheet hidden">
