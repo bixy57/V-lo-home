@@ -3627,9 +3627,9 @@ document.querySelectorAll<HTMLButtonElement>('.h-quick button').forEach((b) => (
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================
 let paintHud = () => {};
 {
-  // téléphone : l'essentiel seulement, le reste s'ouvre d'un toucher et ne reste pas ouvert d'une sortie à l'autre
+  // téléphone : l'essentiel seulement ; le reste s'ouvre à la demande et se replie seul, sauf s'il est choisi dans le menu
   const phone = matchMedia('(orientation: portrait) and (max-width: 639px), (orientation: landscape) and (max-height: 520px)');
-  let open = false, wide = localStorage.getItem('hudCompact') === '0';
+  let open = false, pinned = false, fold = 0, wide = localStorage.getItem('hudCompact') === '0';
   const isOpen = () => (phone.matches ? open : wide);
   paintHud = () => {
     const all = isOpen();
@@ -3639,19 +3639,27 @@ let paintHud = () => {};
     $('hud-peek').setAttribute('aria-expanded', String(all));
     requestAnimationFrame(() => { render(); scenery.refresh(); });
   };
+  const later = () => { clearTimeout(fold); if (open && !pinned) fold = window.setTimeout(shut, 12000); };
+  const shut = () => { if (!open) return; open = pinned = false; paintHud(); };
   const toggle = () => {
-    if (phone.matches) open = !open;
+    if (phone.matches) { open = !open; pinned = false; later(); }
     else { wide = !wide; localStorage.setItem('hudCompact', wide ? '0' : '1'); }
     paintHud();
   };
   phone.addEventListener('change', paintHud);
   paintHud();
-  $('hud-more').onclick = $('hud-peek').onclick = toggle;
-  $('ride-back').addEventListener('click', () => { open = false; paintHud(); });
-  // toucher la route ou les compteurs ; jamais autour des boutons du bas, trop faciles à manquer en roulant
+  $('hud-peek').onclick = toggle;
+  $('hud-more').onclick = () => { toggle(); pinned = open; later(); };
+  $('ride-back').addEventListener('click', shut);
+  $('btn-start').addEventListener('click', () => { if (!pinned) shut(); });
+  $('scene').addEventListener('pointerdown', later);
+  const fromMenu = (id: string, target: string) => { $(id).onclick = () => { $('menu-sheet').classList.add('hidden'); $(target).click(); }; };
+  fromMenu('menu-tv', 'ride-tv'); fromMenu('menu-msg', 'ride-msg');
+  // toucher les compteurs ouvre ou replie ; toucher la route replie seulement, sinon un doigt posé par erreur couvre tout l'écran
   $('scene').addEventListener('click', (e) => {
     // composedPath : l'icône touchée a pu être remplacée par l'action du bouton (Pause devient Reprendre)
-    if (phone.matches && !e.composedPath().some((el) => el instanceof Element && el.matches('.ride-top, .ride-bottom, .gear-widget, button, a'))) toggle();
+    const on = (sel: string) => e.composedPath().some((el) => el instanceof Element && el.matches(sel));
+    if (phone.matches && !on('.ride-top, .ride-bottom, .gear-widget, button, a') && (open || on('.meters'))) toggle();
   });
   // glisser le doigt sur les compteurs : plus / moins de détails
   let sx = 0, sy = 0;
@@ -3660,7 +3668,7 @@ let paintHud = () => {};
   hud.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   hud.addEventListener('touchend', (e) => {
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) toggle();
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) && (open || !phone.matches)) toggle();
   });
 }
 

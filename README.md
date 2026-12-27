@@ -23,8 +23,9 @@ premier coup de pédale. Le navigateur impose ses propres fenêtres, et Chrome r
 Au premier lancement, deux questions seulement : poids et habitude du vélo (la FTP est estimée, à affiner par le test).
 
 ### Écran de roulage sur téléphone
-En roulant, seuls restent la vitesse, le cardio, les watts, la cadence et la pente (et ta place en course). Touche la route ou
-l'icône compteur pour tout afficher, touche encore pour replier. Sur ordinateur, le réglage est dans « … » > Tous les compteurs.
+Seuls restent la vitesse, le cardio, les watts, la cadence et la pente (et ta place en course). Touche ces compteurs ou l'icône
+en bas à droite pour tout afficher (modes, carte, profil, détails) ; l'écran se replie seul après 12 secondes, ou en touchant la route.
+« … » > Tous les compteurs les garde ouverts. La télé et les messages du groupe sont aussi dans « … ».
 
 ### Changer d'appli pendant une séance (Android)
 Android endort Chrome peu après qu'on l'a quitté. L'appli joue un son de fond inaudible pour l'éviter (menu « … » > Rester actif
