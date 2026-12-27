@@ -35,6 +35,8 @@ export interface Member {
   pal?: string;
   /** version de la fiche : la plus récente l'emporte */
   rev?: number;
+  /** clé qui montre mes prochains groupes à ceux avec qui j'ai roulé, sans lien */
+  circle?: string;
   /** même appareil : page rouverte, dont l'ancienne fiche traîne encore un moment */
   dev?: string;
 }
