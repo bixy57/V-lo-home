@@ -30,6 +30,8 @@ export interface Member {
   call?: CallInfo;
   /** version de la fiche : la plus récente l'emporte */
   rev?: number;
+  /** même appareil : page rouverte, dont l'ancienne fiche traîne encore un moment */
+  dev?: string;
 }
 export type GroupMsg = { type: 'start'; at: number; /** délai jusqu'au départ (ms) */ in: number } | { type: 'say'; name: string; text: string };
 export type NetStatus = 'off' | 'connecting' | 'on' | 'lost';
@@ -63,6 +65,13 @@ function drop(topic: string, ch: RealtimeChannel) {
 function sessionId() {
   let id = sessionStorage.getItem('mpId');
   if (!id) { id = crypto.randomUUID(); sessionStorage.setItem('mpId', id); }
+  return id;
+}
+
+/** Cet appareil, d'une ouverture à l'autre : un numéro au hasard, sans rapport avec la personne. */
+function deviceId() {
+  let id = localStorage.getItem('mpDev');
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem('mpDev', id); }
   return id;
 }
 
@@ -126,7 +135,7 @@ export class Multiplayer {
   riders = new Map<string, RiderState>();
   members: Member[] = [];
   room = '';
-  me: Omit<Member, 'id'> = { name: 'Cycliste' };
+  me: Omit<Member, 'id'> = { name: 'Cycliste', dev: deviceId() };
   onMsg?: (m: GroupMsg) => void;
   onCall?: (m: CallMsg) => void;
   onAv?: (b: ArrayBuffer) => void;
@@ -163,15 +172,18 @@ export class Multiplayer {
 
   private sync() {
     const st = this.net?.presence<Omit<Member, 'id'>>() ?? {};
-    this.members = Object.entries(st).map(([id, l]) => {
+    const all: Member[] = Object.entries(st).map(([id, l]) => {
       const m = { ...l[l.length - 1], id }, c = this.cards.get(id);
       return c && (c.rev ?? 0) > (m.rev ?? 0) ? c : m;
     });
+    // page rouverte sur le même téléphone : l'ancienne fiche reste jusqu'à une minute, on ne garde que la dernière
+    const older = (a: Member, b: Member) => b.id === this.id || (a.id !== this.id && (b.rev ?? 0) > (a.rev ?? 0));
+    this.members = all.filter((a) => !a.dev || !all.some((b) => b !== a && b.dev === a.dev && older(a, b)));
     // un nouveau venu ne connaît que ma présence, parfois en retard d'une fiche
     if (this.members.some((m) => m.id !== this.id && !this.known.has(m.id)) && this.trackLater) this.card();
     for (const id of this.known) if (!st[id]) this.cards.delete(id);
     this.known = new Set(this.members.map((m) => m.id));
-    for (const id of this.riders.keys()) if (!st[id]) this.riders.delete(id);
+    for (const id of this.riders.keys()) if (!this.known.has(id)) this.riders.delete(id);
     this.onChange();
     this.onGroup?.();
   }
@@ -220,7 +232,7 @@ export class Multiplayer {
     this.known.clear();
     this.members = [];
     this.racing = false;
-    this.me = { name: this.me.name, kit: this.me.kit, trainer: this.me.trainer };
+    this.me = { name: this.me.name, kit: this.me.kit, trainer: this.me.trainer, dev: this.me.dev };
     this.onChange();
   }
 

@@ -9,7 +9,11 @@ import { callRoutes, saveRoute, wantedRoute, type CallRoute, type CallRoutes } f
 export interface CallInfo { sid: string; mic: boolean; cam: boolean }
 /** Message de mise en relation ; `n` numérote les tentatives. */
 export interface Signal { n: number; sdp?: { type: RTCSdpType; sdp?: string }; ice?: RTCIceCandidateInit[] }
-export type CallMsg = { from: string; to: string } & (Signal | { bye: true });
+/** État du son chez quelqu'un. `mic` : 0 ne capte rien, 1 capte, 2 capte une voix ; `hear` : la même chose pour ce qu'il reçoit de nous. */
+export interface SoundState { mic: Loud; hear: Loud; out: CallRoute; play: boolean }
+type Loud = 0 | 1 | 2;
+/** `fix` : « je ne t'entends pas, relance ton micro » */
+export type CallMsg = { from: string; to: string } & (Signal | { bye: true } | { st: SoundState } | { fix: true });
 
 export const callSupported = () => typeof RTCPeerConnection !== 'undefined';
 
@@ -117,15 +121,15 @@ export class Link {
       void s.setParameters(p).catch(() => {});
     }
   }
-  private energy = { e: 0, t: 0 };
-  /** Force moyenne du son reçu depuis l'appel précédent, de 0 à 1. */
-  async level() {
-    const r = this.pc?.getReceivers().find((x) => x.track.kind === 'audio');
-    let out = 0;
-    (await r?.getStats())?.forEach((s: { type: string; totalAudioEnergy?: number; totalSamplesDuration?: number }) => {
-      if (s.type !== 'inbound-rtp') return;
-      const e = s.totalAudioEnergy ?? 0, t = s.totalSamplesDuration ?? 0, was = this.energy;
-      this.energy = { e, t };
+  private energy = { in: { e: 0, t: 0 }, out: { e: 0, t: 0 } };
+  /** Force moyenne, depuis la mesure précédente, du son reçu (in) ou de mon micro (out), de 0 à 1. Rien si le navigateur ne la donne pas. */
+  async level(dir: 'in' | 'out') {
+    const end = dir === 'in' ? this.pc?.getReceivers().find((x) => x.track.kind === 'audio') : this.pc?.getSenders().find((x) => x.track?.kind === 'audio');
+    let out: number | undefined;
+    (await end?.getStats())?.forEach((s: { type: string; totalAudioEnergy?: number; totalSamplesDuration?: number }) => {
+      if (s.type !== (dir === 'in' ? 'inbound-rtp' : 'media-source') || s.totalSamplesDuration === undefined) return;
+      const e = s.totalAudioEnergy ?? 0, t = s.totalSamplesDuration, was = this.energy[dir];
+      this.energy[dir] = { e, t };
       if (t > was.t && e >= was.e) out = Math.sqrt((e - was.e) / (t - was.t));
     });
     return out;
@@ -140,8 +144,15 @@ export class Link {
   close() { this.closed = true; this.pc?.close(); this.pc = undefined; }
 }
 
-export interface PeerView { sid: string; name: string; mic: boolean; cam: boolean; connected: boolean; blocked: boolean; talking: boolean; video?: MediaStreamTrack }
-interface Peer { sid: string; id: string; name: string; info: CallInfo; link: Link; audio: HTMLAudioElement; video?: MediaStreamTrack; talkAt: number; talking: boolean; goneAt: number; upAt: number; relay?: RelayIn; shown?: boolean; said?: string }
+export interface PeerView {
+  sid: string; name: string; mic: boolean; cam: boolean; connected: boolean; blocked: boolean; talking: boolean; video?: MediaStreamTrack;
+  /** son micro est ouvert mais ne capte rien */
+  dead: boolean;
+}
+interface Peer { sid: string; id: string; name: string; info: CallInfo; link: Link; audio: HTMLAudioElement; video?: MediaStreamTrack; talkAt: number; talking: boolean; goneAt: number; upAt: number; relay?: RelayIn; shown?: boolean; said?: string;
+  /** dernier son reçu, même faible */
+  heardAt: number;
+  st?: SoundState; stAt: number; stSaid?: string; lost: number; redialed?: boolean; blockedPlay?: boolean }
 
 export interface CallHost {
   id: string;
@@ -154,6 +165,8 @@ export interface CallHost {
   log(text: string): void;
   onChange(): void;
   onError(text: string): void;
+  /** quelqu'un ne m'entend pas et demande que je relance mon micro */
+  onDeaf(name: string, muted: boolean): void;
 }
 
 const why = (e: unknown, what: string) => {
@@ -163,9 +176,14 @@ const why = (e: unknown, what: string) => {
 };
 
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const micOf = (id?: string) => (id ? { ...AUDIO, deviceId: { exact: id } } : AUDIO);
 const VIDEO = { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 24 } };
 /** Sans liaison directe après ce délai (ms), la voix passe par le groupe. */
 const RELAY_AFTER = 4000;
+/** Même dans le calme, un micro capte un léger souffle ; en dessous de ce niveau, il est muet. */
+const DEAD = 2e-5, VOICE = 0.012;
+/** Durée (ms) sans aucun son avant de le croire muet. */
+const DEAD_AFTER = 8000;
 
 export class Call {
   me?: CallInfo;
@@ -188,19 +206,26 @@ export class Call {
     relayAudio();
     this.h.onChange();
     let mic: MediaStreamTrack | undefined, cam: MediaStreamTrack | undefined;
+    // sorties déjà connues (micro autorisé une fois) : on ouvre tout de suite le bon micro, et lui seul
+    this.routes = await callRoutes();
+    this.route = wantedRoute(this.routes);
+    const id = this.routes[this.route]?.id;
     if (video) try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: VIDEO });
+      const s = await navigator.mediaDevices.getUserMedia({ audio: micOf(id), video: VIDEO });
       [mic, cam] = [s.getAudioTracks()[0], s.getVideoTracks()[0]];
     } catch { /* l'un des deux manque ou est refusé : on les demande séparément */ }
-    if (mic) this.watchMic(mic); else mic = await this.openMic();
-    this.routes = await callRoutes();
-    mic = await this.through(wantedRoute(this.routes), mic);
+    if (mic) this.watchMic(mic); else mic = await this.openMic(id);
+    if (mic) {
+      this.routes = await callRoutes();
+      mic = await this.through(wantedRoute(this.routes), mic);
+    }
     if (!this.joining) { mic?.stop(); cam?.stop(); return; } // raccroché pendant la demande d'autorisation
     this.joining = false;
     this.mic = mic;
     if (cam) this.watchCam(cam);
     this.cam = cam;
     this.me = { sid: crypto.randomUUID(), mic: !!mic, cam: !!cam };
+    this.aliveAt = Date.now(); this.voiceAt = 0; this.restarts = 0; this.dead = false;
     this.waiting = [];
     this.h.announce(this.me);
     this.h.log(`Appel : je rejoins (micro ${mic ? 'oui' : 'non'}, caméra ${cam ? 'oui' : 'non'})`);
@@ -210,47 +235,48 @@ export class Call {
   }
   private watchMic(t: MediaStreamTrack) { t.onended = () => { if (this.mic === t) void this.revive(); }; }
   private watchCam(t: MediaStreamTrack) { t.onended = () => { if (this.cam === t) void this.revive(); }; }
-  private async openMic() {
+  /** Ouvre le micro `id`, ou à défaut celui que le téléphone propose. */
+  private async openMic(id?: string) {
+    const ask = async (want?: string) => (await navigator.mediaDevices.getUserMedia({ audio: micOf(want) })).getAudioTracks()[0];
     try {
-      const t = (await navigator.mediaDevices.getUserMedia({ audio: AUDIO })).getAudioTracks()[0];
+      let t = id ? await ask(id).catch(() => undefined) : undefined;
+      // un micro qu'on vient de fermer met parfois un instant à se libérer
+      if (id && !t) { await new Promise((r) => setTimeout(r, 400)); t = await ask(id).catch(() => undefined); }
+      if (id && !t) this.h.log('✗ Son de l’appel : micro voulu refusé par le téléphone, j’en prends un autre');
+      t ??= await ask();
       this.watchMic(t);
       return t;
     } catch (e) { this.h.onError(`${why(e, 'Micro')} Tu peux écouter les autres.`); return undefined; }
   }
-  /** Fait sortir l'appel par `r` : rend le micro qui va avec, ou celui d'avant si le téléphone refuse. */
-  private async through(r: CallRoute, mic: MediaStreamTrack | undefined) {
+  /**
+   * Fait sortir l'appel par `r` : rend le micro qui va avec, ou un autre si le téléphone refuse.
+   * L'ancien est fermé avant : avec deux micros ouverts ensemble, certains téléphones en rendent un muet.
+   */
+  private async through(r: CallRoute, mic: MediaStreamTrack, again = false) {
     const id = this.routes[r]?.id;
-    if (!mic || !id) return mic;
-    if (mic.getSettings().deviceId !== id) {
-      const open = async (deviceId?: string) => (await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { ...AUDIO, deviceId: { exact: deviceId } } : AUDIO })).getAudioTracks()[0];
-      const { enabled } = mic, drop = () => { mic!.onended = null; mic!.stop(); };
-      let t = await open(id).catch(() => undefined);
-      drop();
-      // certains téléphones n'ouvrent pas deux micros à la fois : on réessaie une fois l'ancien fermé
-      if (!t) t = await open(id).catch(() => undefined);
-      if (!t) {
-        this.h.log(`✗ Son de l’appel : ${r} refusé par le téléphone`);
-        t = await open().catch(() => undefined);
-        if (t) { t.enabled = enabled; this.watchMic(t); }
-        return t;
-      }
+    let t: MediaStreamTrack | undefined = mic;
+    if (again || (id && mic.getSettings().deviceId !== id)) {
+      const { enabled } = mic;
+      mic.onended = null;
+      mic.stop();
+      t = await this.openMic(id);
+      if (!t) return undefined;
       t.enabled = enabled;
-      this.watchMic(t);
-      mic = t;
       void relayReroute();
     }
-    this.route = r;
-    this.h.log(`Son de l’appel : ${r}, possibles : ${Object.keys(this.routes).join(', ')}`);
-    return mic;
+    if (!id) return t;
+    if (t.getSettings().deviceId === id) this.route = r;
+    this.h.log(`Son de l’appel : ${this.route}, possibles : ${Object.keys(this.routes).join(', ')}`);
+    return t;
   }
   private rerouting = false;
   /** Change la sortie du son pendant l'appel. */
-  async setRoute(r: CallRoute, keep = true) {
+  async setRoute(r: CallRoute, keep = true, again = false) {
     if (!this.me || !this.mic || this.rerouting) return;
     if (keep) saveRoute(r);
     const { sid } = this.me;
     this.rerouting = true;
-    const t = await this.through(r, this.mic).finally(() => { this.rerouting = false; });
+    const t = await this.through(r, this.mic, again).finally(() => { this.rerouting = false; this.aliveAt = Date.now(); });
     if (this.me?.sid !== sid) { t?.stop(); return; }
     this.mic = t;
     this.refresh();
@@ -266,13 +292,93 @@ export class Call {
     else if (!can[this.route]) await this.setRoute('speaker', false);
     else if (!!can.headset !== !!had.headset) this.h.onChange();
   }
+  // ---- Le son passe-t-il vraiment ? ----
+  /** dernière fois que mon micro a capté quelque chose, et une voix */
+  private aliveAt = 0;
+  private voiceAt = 0;
+  private shownLoud = false;
+  private restarts = 0;
+  /** mon micro est ouvert mais ne capte rien, même relancé */
+  dead = false;
+  /** le navigateur refuse de jouer le son tant qu'on n'a pas touché l'écran */
+  get silenced() { return [...this.peers.values()].some((p) => p.blockedPlay); }
+  get loud() { return !!this.me?.mic && Date.now() - this.voiceAt < 900; }
+  private restartMic() { return this.setRoute(this.route, false, true); }
+  private play(p: Peer) {
+    if (!p.audio.srcObject) return;
+    p.audio.play().then(() => { if (p.blockedPlay) { p.blockedPlay = false; this.h.onChange(); } }).catch((e) => {
+      if (p.blockedPlay || (e as Error).name === 'AbortError') return;
+      p.blockedPlay = true;
+      this.h.log(`✗ Son de ${p.name} bloqué par le navigateur : ${(e as Error).name}`);
+      this.h.onChange();
+    });
+  }
+  /** « Je n'entends pas » : relance le son des deux côtés. Dit si une voix arrivait quand même ces derniers temps. */
+  fixSound() {
+    if (!this.me) return { names: [], heard: false };
+    relayAudio();
+    const list = [...this.peers.values()], heard = list.some((p) => Date.now() - p.talkAt < 20_000);
+    this.h.log(`Je n’entends pas : ${heard ? 'une voix arrivait' : 'aucune voix reçue'}, je relance`);
+    for (const p of list) {
+      this.h.send({ from: this.me.sid, to: p.sid, fix: true });
+      const t = (p.audio.srcObject as MediaStream | null)?.getAudioTracks()[0];
+      if (t) { p.audio.srcObject = new MediaStream([t]); this.play(p); }
+    }
+    if (this.me.mic) void this.restartMic();
+    return { names: list.map((p) => p.name), heard };
+  }
+  private fixedAt = 0;
+  private onFix(p: Peer) {
+    if (Date.now() - this.fixedAt < 5000) return;
+    this.fixedAt = Date.now();
+    this.h.log(`${p.name} ne m’entend pas : ${this.me!.mic ? 'je relance mon micro' : 'mon micro est coupé'}`);
+    this.h.onDeaf(p.name, !this.me!.mic);
+    if (this.me!.mic) void this.restartMic();
+  }
+  /** Mon micro capte-t-il quelque chose ? Sinon on le relance une fois, puis on prévient. */
+  private checkMic() {
+    const now = Date.now(), p = [...this.peers.values()].find((x) => x.link.connected);
+    if (!p || !this.mic || !this.me!.mic || this.rerouting) { this.aliveAt = now; this.dead = false; return; }
+    const t = this.mic;
+    void p.link.level('out').then((v) => {
+      if (t !== this.mic) return;
+      if (v === undefined || v > DEAD) { this.aliveAt = Date.now(); if (this.dead) { this.dead = false; this.h.onChange(); } }
+      if (v !== undefined && v > VOICE) { const quiet = !this.loud; this.voiceAt = Date.now(); if (quiet) this.h.onChange(); }
+    }).catch(() => {});
+    if (now - this.aliveAt < DEAD_AFTER || this.dead) return;
+    this.h.log(`✗ Mon micro ne capte rien depuis ${DEAD_AFTER / 1000} s (${t.label || 'sans nom'}${t.muted ? ', coupé par le téléphone' : ''})`);
+    if (this.restarts++ < 1) { void this.restartMic(); return; }
+    this.dead = true;
+    this.h.onChange();
+  }
+  /** Chacun dit à l'autre ce que son micro capte et ce qu'il entend : sans ça, chaque téléphone croit que tout va bien. */
+  private tellSound(p: Peer) {
+    const now = Date.now();
+    if (now - p.stAt < 4000 || !p.link.connected) return;
+    p.stAt = now;
+    this.h.send({ from: this.me!.sid, to: p.sid, st: { mic: this.myLoud(), hear: this.hearing(p), out: this.route, play: !p.audio.paused } });
+  }
+  private myLoud(): Loud { const now = Date.now(); return !this.me?.mic ? 1 : this.dead ? 0 : now - this.voiceAt < DEAD_AFTER ? 2 : 1; }
+  private hearing(p: Peer): Loud { const now = Date.now(); return now - p.talkAt < DEAD_AFTER ? 2 : now - p.heardAt < DEAD_AFTER ? 1 : 0; }
+  private onSound(p: Peer, st: SoundState) {
+    const was = p.st?.mic;
+    p.st = st;
+    const text = `Chez ${p.name} : micro ${['muet', 'ouvert', 'capte une voix'][st.mic]}, ${['ne m’entend pas', 'me reçoit', 'entend ma voix'][st.hear]}, sortie ${st.out}${st.play ? '' : ', son bloqué'}`;
+    if (text !== p.stSaid) { p.stSaid = text; this.h.log(text); }
+    // une voix part d'un côté et rien n'arrive de l'autre : on refait la liaison, une fois
+    const lost = (st.mic === 2 && p.info.mic && this.hearing(p) === 0) || (this.myLoud() === 2 && this.me!.mic && st.hear === 0);
+    p.lost = lost ? p.lost + 1 : 0;
+    if (p.lost > 2 && !p.redialed) { p.redialed = true; this.h.log(`✗ La voix ne passe pas avec ${p.name} : je refais la liaison`); p.link.dial(); }
+    if ((was === 0) !== (st.mic === 0)) this.h.onChange();
+  }
+
   /** Le téléphone coupe parfois le micro ou la caméra pendant une absence : on les reprend au retour. */
   async revive() {
     if (!this.me || document.visibilityState !== 'visible') return;
     const sid = this.me.sid;
     if (this.mic?.readyState === 'ended') {
       this.mic = undefined;
-      const t = await this.through(this.route, await this.openMic());
+      const t = await this.openMic(this.routes[this.route]?.id);
       if (this.me?.sid !== sid) { t?.stop(); return; }
       this.mic = t;
       if (t) t.enabled = this.me.mic; else this.set({ mic: false });
@@ -290,10 +396,11 @@ export class Call {
   async toggleMic() {
     if (!this.me) return;
     if (!this.mic) {
-      let t = await this.openMic();
-      if (!t) return;
+      const first = await this.openMic(this.routes[this.route]?.id);
+      if (!first) return;
       this.routes = await callRoutes();
-      t = (await this.through(wantedRoute(this.routes), t))!;
+      const t = await this.through(wantedRoute(this.routes), first);
+      if (!t) return;
       if (!this.me) { t.stop(); return; }
       this.mic = t;
       this.refresh();
@@ -341,14 +448,14 @@ export class Call {
     const my = this.me!.sid, sid = info.sid;
     const audio = new Audio();
     audio.autoplay = true;
-    const p: Peer = { sid, id, name, info, audio, talkAt: 0, talking: false, goneAt: 0, upAt: Date.now(), link: undefined as unknown as Link };
+    const p: Peer = { sid, id, name, info, audio, talkAt: 0, talking: false, goneAt: 0, upAt: Date.now(), heardAt: Date.now(), stAt: Date.now(), lost: 0, link: undefined as unknown as Link };
     p.link = new Link({
       caller: my < sid, kinds: ['audio', 'video'],
       send: (s) => this.h.send({ from: my, to: sid, ...s }),
       tracks: () => [this.mic ?? null, this.cam ?? null],
       onTrack: (t) => {
         if (t.kind === 'video') p.video = t;
-        else { audio.srcObject = new MediaStream([t]); void audio.play().catch(() => {}); }
+        else { audio.srcObject = new MediaStream([t]); this.play(p); }
         this.h.onChange();
       },
       onState: () => this.h.onChange(),
@@ -365,6 +472,8 @@ export class Call {
     if (!this.me || m.to !== this.me.sid) return;
     const p = this.peers.get(m.from);
     if ('bye' in m) { if (p) { this.drop(p); this.h.onChange(); } return; }
+    if ('st' in m) { if (p) this.onSound(p, m.st); return; }
+    if ('fix' in m) { if (p) this.onFix(p); return; }
     if (p) p.link.signal(m); else { this.waiting.push(m); if (this.waiting.length > 60) this.waiting.shift(); }
   }
   /** Voix ou image reçue par le canal du groupe. */
@@ -391,15 +500,19 @@ export class Call {
     if (!this.me) return;
     const now = Date.now();
     let changed = false;
+    this.checkMic();
+    if (this.loud !== this.shownLoud) { this.shownLoud = this.loud; changed = true; }
     for (const p of [...this.peers.values()]) {
       p.link.check();
-      if (p.link.connected) p.upAt = now;
+      if (p.link.connected) p.upAt = now; else p.heardAt = now;
+      this.tellSound(p);
+      if (p.audio.paused && p.link.connected) this.play(p);
       else if (now - p.upAt > 20000 && now - p.upAt < 21000) changed = true;
       if (this.relayed(p)) { p.talkAt = Math.max(p.talkAt, p.relay!.loudAt); if (!!p.relay!.video !== !!p.shown) { p.shown = !!p.relay!.video; changed = true; } }
       const how = p.link.connected ? 'liaison directe' : this.relayed(p) ? 'par le serveur, liaison directe impossible' : now - p.upAt > 15000 ? 'aucune liaison' : '';
       if (how && how !== p.said) { p.said = how; this.h.log(`Appel avec ${p.name} : ${how}`); changed = true; }
       const was = now - p.talkAt < 900;
-      if (p.info.mic && p.link.connected) void p.link.level().then((v) => { if (v > 0.012) { const quiet = Date.now() - p.talkAt >= 900; p.talkAt = Date.now(); if (quiet) this.h.onChange(); } }).catch(() => {});
+      if (p.info.mic && p.link.connected) void p.link.level('in').then((v = 0) => { if (v > DEAD) p.heardAt = Date.now(); if (v > VOICE) { const quiet = Date.now() - p.talkAt >= 900; p.talkAt = Date.now(); if (quiet) this.h.onChange(); } }).catch(() => {});
       if (p.talking !== was) { p.talking = was; changed = true; }
       // sa connexion au groupe peut tomber sans couper la voix : on ne le retire que si la voix est tombée aussi
       if (p.goneAt && now - p.goneAt > 5000 && !p.link.connected && !this.relayed(p)) { this.drop(p); changed = true; }
@@ -410,7 +523,7 @@ export class Call {
     const now = Date.now();
     return [...this.peers.values()].map((p) => {
       const relayed = this.relayed(p), connected = p.link.connected || relayed, video = relayed ? p.relay!.video : p.video;
-      return { sid: p.sid, name: p.name, mic: p.info.mic, cam: p.info.cam && !!video && connected, connected, blocked: !connected && now - p.upAt > 20000, talking: now - p.talkAt < 900, video };
+      return { sid: p.sid, name: p.name, mic: p.info.mic, cam: p.info.cam && !!video && connected, connected, blocked: !connected && now - p.upAt > 20000, talking: now - p.talkAt < 900, dead: connected && p.info.mic && p.st?.mic === 0, video };
     });
   }
   hangup() {
