@@ -2,6 +2,7 @@
 // Des cartes carrées suivent le vélo : une fine toute proche, puis de plus en plus larges pour le lointain. Chaque carte est un
 // damier qui se replie sur lui-même : en avançant, seules les nouvelles cases sont chargées et envoyées à la carte graphique.
 import * as THREE from 'three';
+import { neighbourPhoto } from './voisins';
 
 const TILE = 256, GRID = 8, JOBS = 10;
 const url = (z: number, x: number, y: number) =>
@@ -16,6 +17,36 @@ const blank = (n: number) => {
 };
 
 const TONE = 16;
+
+/** Vrai blanc : hors de France, l'IGN renvoie une photo toute blanche au lieu d'une erreur, qui couvrirait le sol de neige. */
+const sheet = (n: number) => { const c = document.createElement('canvas'); c.width = c.height = n; return c.getContext('2d', { willReadFrequently: true })!; };
+async function grab(u: string) {
+  const r = await fetch(u, { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`photo ${r.status}`);
+  return createImageBitmap(await r.blob());
+}
+/** Photo d'une case : France, pays voisin, ou les deux de part et d'autre de la frontière. */
+async function picture(z: number, x: number, y: number): Promise<ImageBitmap> {
+  const n = 2 ** z, lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))) * 180) / Math.PI, next = await neighbourPhoto(z, x, y, lat, ((x + 0.5) / n) * 360 - 180);
+  const list = next ? (next.first ? [next.url, url(z, x, y)] : [url(z, x, y), next.url]) : [url(z, x, y)];
+  const c = sheet(TILE); let left = TILE * TILE, err: unknown, got = false;
+  for (const u of list) {
+    let bmp: ImageBitmap;
+    try { bmp = await grab(u); } catch (e) { err = e; continue; }
+    const t = sheet(TILE); t.drawImage(bmp, 0, 0, TILE, TILE);
+    const d = t.getImageData(0, 0, TILE, TILE), p = d.data; let blank = 0;
+    for (let i = 0; i < p.length; i += 4) if (p[i] > 252 && p[i + 1] > 252 && p[i + 2] > 252) blank++;
+    if (blank < TILE * TILE * 0.02 && !got) return bmp; // cas courant : une photo entière
+    bmp.close();
+    if (blank === TILE * TILE) continue;
+    for (let i = 0; i < p.length; i += 4) if (p[i] > 250 && p[i + 1] > 250 && p[i + 2] > 250) p[i + 3] = 0;
+    t.putImageData(d, 0, 0);
+    c.globalCompositeOperation = 'destination-over'; c.drawImage(t.canvas, 0, 0); got = true; left = blank;
+    if (left < TILE * TILE * 0.02) break;
+  }
+  if (!got) throw err ?? new Error('photo vide');
+  return createImageBitmap(c.canvas);
+}
 
 class Level {
   readonly tex: THREE.DataTexture;
@@ -109,9 +140,7 @@ export class Ortho {
     const id = `${l.z}/${k.slice(1)}`, [X, Y] = k.slice(1).split(',').map(Number);
     this.busy++; this.wait.set(id, performance.now() + 20000);
     try {
-      const r = await fetch(url(l.z, X, Y), { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) throw new Error(`photo ${r.status}`);
-      const bmp = await createImageBitmap(await r.blob());
+      const bmp = await picture(l.z, X, Y);
       if (!this.dead && l.slots.get(s) === k) {
         const t = new THREE.Texture(bmp); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
         this.put(l, s, t); t.dispose();

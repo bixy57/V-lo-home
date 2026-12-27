@@ -9,7 +9,7 @@ export interface Spans {
   /** ponts empruntés : tablier et voies en contrebas */
   decks: { line: Way3; under: Way3[] }[];
   /** ponts qui enjambent le parcours : hauteur du tablier au-dessus de la route */
-  overs: (Way3 & { up: number; d: number })[];
+  overs: (Way3 & { up: number; d: number; /** altitudes inconnues : tablier plat, piles et rampes d'accès dessinées */ ramp?: boolean })[];
 }
 interface Feature { id: string; properties: Record<string, unknown>; geometry: { type: string; coordinates: unknown } | null }
 
