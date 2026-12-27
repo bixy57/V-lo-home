@@ -845,6 +845,7 @@
     <div id="profile-sheet" class="sheet hidden">
       <div class="sheet-body">
         <h2 class="sheet-title">Mon profil</h2>
+        <button id="open-qui" class="secondary wide"><svg class="i"><use href="#i-users"/></svg> Changer de personne</button>
         <div class="form-grid">
           <label>Poids<span><input id="p-weight" type="number" min="30" max="200" step="0.5" /> kg</span></label>
           <label>Vélo<span><input id="p-bike" type="number" min="5" max="30" step="0.5" /> kg</span></label>
@@ -1089,7 +1090,7 @@
 
     <div id="onboard" class="sheet hidden">
       <div class="sheet-body onboard">
-        <h2 class="sheet-title">Bienvenue sur Vélo Maison</h2>
+        <h2 id="ob-title" class="sheet-title">Bienvenue sur Vélo Maison</h2>
         <p class="hint">Deux questions et tu roules. Tes réponses restent sur cet appareil.</p>
         <label class="ob-main">Ton poids<span><input id="ob-weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" /> kg</span></label>
         <h3 class="sheet-sub">Tu fais du vélo</h3>
@@ -1104,6 +1105,20 @@
           </div>
         </details>
         <button id="ob-next" class="big">Continuer</button>
+      </div>
+    </div>
+
+    <div id="qui-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">Qui roule ?</h2>
+        <div id="qui-list" class="go-list"></div>
+        <button id="qui-plus" class="secondary wide"><svg class="i"><use href="#i-plus"/></svg> Ajouter une personne</button>
+        <form id="qui-form" class="hidden">
+          <label class="ob-main">Son prénom<span><input id="qui-nom" type="text" maxlength="20" autocomplete="off" /></span></label>
+          <button class="big">Créer son profil</button>
+        </form>
+        <p class="hint">Chacun a sa FTP, son poids, son personnage, ses plans et ses sorties. Les parcours et le home trainer sont communs.</p>
+        <div class="rd-foot"><button id="qui-gerer" class="linkbtn">Supprimer un profil</button><button id="qui-close" class="linkbtn">Fermer</button></div>
       </div>
     </div>
 

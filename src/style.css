@@ -610,3 +610,8 @@ body:not(.on-belt) .u-run, body.on-belt .u-bike, body.on-belt .zones, body.on-be
 body.on-belt .power-row .main b { font-size: 4.2rem; } body.on-belt.lean .meters .main b { font-size: 2.9rem; }
 body.on-belt .seg .tab:is([data-mode=slope], [data-mode=erg], [data-mode=ftp]), body.on-belt .free-note { display: none; }
 #belt-go { margin-bottom: 8px; } body.lean.running #belt-go { grid-column: 1 / -1; grid-row: 2; margin: 0; }
+
+/* ---- Qui roule ? ---- */
+.qui-row { display: flex; gap: 8px; } .qui-row .h-row { flex: 1; } .qui-row [data-del] { flex: none; }
+.qui-row img, .qui-row i { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--card); display: grid; place-items: center; }
+#qui-sheet { z-index: 75; } #qui-plus { margin-top: 12px; } #qui-nom { width: 11em; text-align: left; }
