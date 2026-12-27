@@ -30,6 +30,7 @@ import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, kitOf, look
 import { setupCharacter } from './character';
 import { setupFaces } from './faces';
 import { setupQuiRoule } from './quiroule';
+import { filmOn, setupFilm } from './film';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -234,6 +235,7 @@ setInterval(() => {
 }, 5000);
 
 // ---- Navigation ----
+const film = setupFilm(() => currentPage === 'home' && !startedAt);
 type Page = 'home' | 'ride' | 'workouts' | 'route' | 'group' | 'plan' | 'history' | 'settings';
 let currentPage: Page = 'home';
 let backPage: Page = 'home'; // page où revenir en quittant l'écran de roulage
@@ -243,6 +245,7 @@ function showPage(p: Page) {
   document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
   document.body.classList.toggle('riding', p === 'ride');
   scenery.setVisible(p === 'ride');
+  film.sync();
   if (p === 'home') renderToday();
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
@@ -1996,6 +1999,9 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   themeSel.value = t;
 }
+const filmSel = $<HTMLSelectElement>('film-sel');
+filmSel.value = filmOn() ? '1' : '0';
+filmSel.onchange = () => film.set(filmSel.value === '1');
 themeSel.onchange = () => { localStorage.setItem('theme', themeSel.value); applyTheme(); };
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 applyTheme();
