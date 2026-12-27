@@ -5,6 +5,7 @@ import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFr
 import { roadFor, stretchRoute } from './groupwk';
 import { Workout, totalDuration, stepAt } from './workout';
 import { LIBRARY, approxKm, knownKm } from './library';
+import { myRoutes, routeId, type MyRoute } from './myroutes';
 import type { Route } from './route';
 import type { Kit } from './avatar';
 import { now, syncClock, clockSkew } from './clock';
@@ -21,6 +22,7 @@ export interface GroupHost {
   route(): Route | undefined;
   useRoute(r: Route): Promise<void>;
   loadLibrary(id: string): Promise<void>;
+  loadMine(m: MyRoute): Promise<void>;
   openRide(): void;
   page(): string;
   showPage(p: 'home' | 'group' | 'ride'): void;
@@ -630,11 +632,15 @@ export function setupGroup(h: GroupHost) {
     $('inv-wk-txt').textContent = `${h.fmtTime(totalDuration(w))}. Le parcours est répété s’il est plus court que la séance.`;
   }
   wkSel.onchange = renderWk;
-  function openCreate(now: boolean) {
+  let traces: MyRoute[] = []; // « Mes parcours » proposés dans la liste, valeur « mine:rang »
+  const chosenTrace = () => { const v = $<HTMLSelectElement>('inv-route').value; return v.startsWith('mine:') ? traces[Number(v.slice(5))] : undefined; };
+  async function openCreate(now: boolean) {
     if (!mp.available) { toast('Le serveur multijoueur n’est pas configuré.'); return; }
-    const r = h.route();
+    const all = await myRoutes().catch(() => []), r = h.route();
+    traces = all.filter((m) => !(r?.mine && m.id === routeId(r))); // celle déjà ouverte est en tête de liste
     $('inv-route').innerHTML = (r ? `<option value="__current">${esc(r.name)} (${(r.lengthM / 1000).toFixed(1).replace(".", ",")} km), déjà choisi</option>` : '')
-      + LIBRARY.map((x) => `<option value="${x.id}">${esc(x.name)}${x.virtual ? ' (imaginaire)' : ''} · ${knownKm(x) ?? approxKm(x)} km</option>`).join('');
+      + (traces.length ? `<optgroup label="Mes parcours">${traces.map((m, i) => `<option value="mine:${i}">${esc(m.name)} · ${m.km.toFixed(1).replace('.', ',')} km</option>`).join('')}</optgroup>` : '')
+      + `<optgroup label="Parcours de l’appli">${LIBRARY.map((x) => `<option value="${x.id}">${esc(x.name)}${x.virtual ? ' (imaginaire)' : ''} · ${knownKm(x) ?? approxKm(x)} km</option>`).join('')}</optgroup>`;
     wkSel.innerHTML = h.workouts().map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
     wkSel.value = h.workout();
     if (!wkSel.value) wkSel.selectedIndex = 0;
@@ -645,21 +651,23 @@ export function setupGroup(h: GroupHost) {
     show('inv-sheet', true);
     renderWk();
   }
-  $('grp-now').onclick = $('rt-group').onclick = () => openCreate(true);
-  $('grp-plan').onclick = () => openCreate(false);
+  $('grp-now').onclick = $('rt-group').onclick = () => void openCreate(true);
+  $('grp-plan').onclick = () => void openCreate(false);
   $('inv-cancel').onclick = () => show('inv-sheet', false);
   $('inv-sheet').addEventListener('click', (e) => { if (e.target === $('inv-sheet')) show('inv-sheet', false); });
   $('inv-go').onclick = async () => {
     const start = nowMode ? null : plannedStart();
     if (start && startError()) { renderWhen(); toast(startError()); return; }
-    if (inputOf('inv-route').value === '__current' && h.route()?.mine
-      && !confirm('Cette trace est à toi seul. Créer le groupe l’enregistre en ligne, et les invités verront d’où elle part (peut-être chez toi). Continuer ?')) return;
+    const trace = chosenTrace();
+    if ((trace || (inputOf('inv-route').value === '__current' && h.route()?.mine))
+      && !confirm('Cette trace est à toi seul. Créer le groupe l’enregistre en ligne : les invités, et toute personne qui voit la sortie dans l’appli, verront d’où elle part (peut-être chez toi). Continuer ?')) return;
     await ensureName();
     const btn = $<HTMLButtonElement>('inv-go');
     btn.disabled = true; btn.textContent = 'Préparation du parcours…';
     try {
       const v = $<HTMLSelectElement>('inv-route').value;
-      if (v !== '__current') await h.loadLibrary(v);
+      if (trace) await h.loadMine(trace);
+      else if (v !== '__current') await h.loadLibrary(v);
       const wk = kind === 'seance' ? chosenWk() : undefined;
       const base = h.route();
       const r = base && wk ? stretchRoute(base, roadFor(wk)) : base;

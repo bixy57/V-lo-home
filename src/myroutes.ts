@@ -17,9 +17,10 @@ function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReques
   });
 }
 
+export const routeId = (r: Route) => `${r.name}|${Math.round(r.lengthM)}`;
 /** Garde une trace ; réimporter la même (même nom, même longueur) la remplace au lieu de la doubler. */
 export async function keepRoute(r: Route, gpx: string): Promise<MyRoute> {
-  const m: MyRoute = { id: `${r.name}|${Math.round(r.lengthM)}`, name: r.name, km: r.lengthM / 1000, climbM: r.climbM, addedAt: Date.now(), gpx };
+  const m: MyRoute = { id: routeId(r), name: r.name, km: r.lengthM / 1000, climbM: r.climbM, addedAt: Date.now(), gpx };
   await store('readwrite', (s) => s.put(m));
   void navigator.storage?.persist?.().catch(() => false); // demande au navigateur de ne pas faire le ménage tout seul
   return m;
