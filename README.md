@@ -59,7 +59,7 @@ interrompue est proposée à la réouverture (copie toutes les 10 s, base Indexe
 
 ## Bibliothèque et plans
 - Parcours tout prêts en Lorraine et dans les Vosges (Ballon d'Alsace, Schlucht, Donon, Planche des Belles Filles, Nancy–Toul, 10 km de Nancy, Metz–Pont-à-Mousson, Côtes de Meuse…), uniquement sur routes revêtues : Cuvry et les Vosges sont livrés avec l'appli, les autres sont calculés à la demande par BRouter puis gardés en cache
-- 16 séances (récup, endurance, tempo, sweet spot, seuil, over-under, VO2max, sprints, force/vélocité, test de rampe)
+- 16 séances (récup, endurance, tempo, sweet spot, seuil, over-under, VO2max, sprints, force/vélocité, test FTP)
 - 4 plans sur plusieurs semaines avec suivi de progression ; une séance du plan est cochée automatiquement quand tu la termines à 80 % ou plus
 
 ## Plans sur objectif

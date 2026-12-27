@@ -574,11 +574,11 @@ function currentErgTarget(): number | undefined {
   if (mode === 'ftp' && ftpTest && !ftpTest.done) {
     const ph = phaseAt(ftpTest.type, elapsed - ftpTest.start);
     if (!ph) return undefined;
-    if (ftpTest.type === 'ramp' && ph.phase.measured) return rampWatts(ftpTest.baseFtp, ph.t);
-    if (ph.phase.ergPct) {
-      const [a, b] = ph.phase.ergPct;
+    if (ftpTest.type === 'ramp' && ph.phase.measured) return rampWatts(profile.weightKg, ph.t);
+    if (ph.phase.wkg) {
+      const [a, b] = ph.phase.wkg;
       const k = ph.t / ph.phase.durationS;
-      return Math.round(((a + (b - a) * k) / 100) * ftpTest.baseFtp);
+      return Math.round((a + (b - a) * k) * profile.weightKg);
     }
   }
   return undefined;
@@ -605,7 +605,7 @@ function ftView(v: 'setup' | 'live' | 'result') {
   for (const k of ['setup', 'live', 'result']) $(`ft-${k}`).classList.toggle('hidden', k !== v);
 }
 $('ft-go').onclick = () => {
-  if (!trainer?.connected) { $('devices').classList.remove('hidden'); return; }
+  if (!trainer?.connected) { ready.open(false); return; } // une fois l'appareil choisi, le test part tout seul
   if (belt()) { toast('Le test FTP se fait sur le vélo.'); return; }
   if (!running) $('btn-start').click();
   ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, done: false, result: null };
@@ -620,11 +620,11 @@ function finishFtpTest() {
   const order = Object.keys(ftpTest.measured).map(Number).sort((a, b) => a - b).map((k) => ftpTest!.measured[k]);
   ftpTest.result = computeFtp(ftpTest.type, order);
   lastSent = '';
-  ergTarget = Math.round(ftpTest.baseFtp * 0.5);
+  ergTarget = Math.round(profile.weightKg);
   if (trainer?.connected && 'setTargetPower' in trainer) trainer.setTargetPower(ergTarget).catch(() => {});
   const r = ftpTest.result;
   $('ft-result-text').innerHTML = r
-    ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).`
+    ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).${isSim() ? '<br>C’était une simulation : ce chiffre n’est pas le tien.' : ''}`
     : 'Test trop court pour calculer une FTP fiable. Réessaie en allant au bout de l’effort.';
   $<HTMLButtonElement>('ft-apply').classList.toggle('hidden', !r);
   ftView('result');
@@ -657,8 +657,7 @@ function tickFtpTest() {
 }
 
 function renderFtpTest() {
-  $('ft-current').textContent = String(ftp);
-  if (!ftpTest || ftpTest.done) return;
+    if (!ftpTest || ftpTest.done) return;
   const t = elapsed - ftpTest.start;
   const ph = phaseAt(ftpTest.type, t);
   if (!ph) return;
@@ -677,7 +676,8 @@ function renderFtpTest() {
   const est = ftpTest.type === 'ramp' ? computeFtp('ramp', order)
     : avg !== undefined && ph.phase.measured ? Math.round(avg * (ftpTest.type === 'twenty' ? 0.95 : 0.9)) : null;
   $('ft-est').textContent = est ? `${est} W` : '--';
-  $('ft-free').classList.toggle('hidden', !!ph.phase.ergPct || ftpTest.type === 'ramp');
+  $('ft-free').classList.toggle('hidden', !!ph.phase.wkg || ftpTest.type === 'ramp');
+  renderEffort();
   $('ft-slope').textContent = ftpSlope.toFixed(1).replace('.', ',');
   $('ft-stop').textContent = ftpTest.type === 'ramp' ? 'Je m’arrête (fin du test)' : 'Arrêter le test';
 }
@@ -1005,6 +1005,8 @@ function withGroup() {
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
   b.onclick = () => {
     if (b.dataset.mode !== 'route' && withGroup()) return;
+    // « Test FTP » se choisit comme une séance, mais il lance le vrai test, qui mesure et calcule
+    if (b.dataset.mode === 'workout' && isFtpTest(workout) && !startedAt) { selectMode('ftp'); return; }
     mode = b.dataset.mode as Mode;
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
@@ -1048,7 +1050,7 @@ function fillWorkoutSelect(keep = select.value || workout.id) {
     for (const w of list) {
       const o = document.createElement('option');
       o.value = w.id;
-      o.textContent = `${w.name} (${fmtTime(totalDuration(w))})`;
+      o.textContent = `${w.name} (${w.id === 'ftp-ramp' ? 'environ 20 min' : fmtTime(totalDuration(w))})`;
       g.append(o);
     }
     select.append(g);
@@ -1065,7 +1067,6 @@ ftpInput.value = String(ftp);
 function setFtp(v: number) {
   ftp = Math.max(50, Math.min(600, Math.round(v) || 200));
   ftpInput.value = String(ftp);
-  $('chip-ftp').textContent = `FTP ${ftp} W`;
   $<HTMLInputElement>('ph-ftp').value = String(ftp);
   $<HTMLInputElement>('p-ftp').value = String(ftp);
   wkInfo();
@@ -1075,15 +1076,9 @@ function setFtp(v: number) {
   render();
 }
 ftpInput.onchange = () => setFtp(Number(ftpInput.value));
-// FTP bien en vue : pastille sur l'écran Rouler et champ dans Parcours › Physique, synchronisés avec le profil
-const ftpQuick = $<HTMLInputElement>('ftp-quick');
-const ftpWkg = () => { $('ftp-wkg').textContent = `${(Number(ftpQuick.value) / profile.weightKg).toFixed(2).replace('.', ',')} W/kg pour ${profile.weightKg} kg`; };
+// Champs FTP : en haut de Séances et dans le profil, toujours synchronisés
+ftpInput.onfocus = () => ftpInput.select(); // taper remplace l'ancienne valeur, sans avoir à l'effacer
 $('wk-ftp').onclick = () => { if (withGroup()) return; selectMode('ftp'); showPage('ride'); };
-$('chip-ftp').onclick = () => { ftpQuick.value = String(ftp); ftpWkg(); $('ftp-sheet').classList.remove('hidden'); };
-ftpQuick.oninput = ftpWkg;
-document.querySelectorAll<HTMLButtonElement>('[data-fd]').forEach((b) => (b.onclick = () => { ftpQuick.value = String(Math.max(50, Math.min(600, Number(ftpQuick.value) + Number(b.dataset.fd)))); ftpWkg(); }));
-$('ftp-ok').onclick = () => { setFtp(Number(ftpQuick.value)); $('ftp-sheet').classList.add('hidden'); toast(`FTP enregistrée : ${ftp} W`); };
-$('ftp-sheet').onclick = (e) => { if (e.target === $('ftp-sheet')) $('ftp-sheet').classList.add('hidden'); };
 $<HTMLInputElement>('ph-ftp').onchange = (e) => setFtp(Number((e.target as HTMLInputElement).value));
 setFtp(ftp);
 
@@ -1349,7 +1344,7 @@ async function stopRide(quiet = false) {
   } else { lastRide = undefined; void clearDraft().catch(() => {}); }
   renderStravaRide();
   $('sum-fit').classList.toggle('hidden', !lastRide);
-  const planDone = !!planSessionKey && mode === 'workout' && elapsed >= totalDuration(workout) * 0.8;
+  const planDone = !!planSessionKey && (mode === 'ftp' ? isFtpTest(workout) && !!ftpTest?.result : mode === 'workout' && elapsed >= totalDuration(workout) * 0.8);
   if (elapsed >= 60) {
     let climb = 0;
     for (let i = 1; i < samples.length; i++) climb += Math.max(0, (samples[i].ele ?? 0) - (samples[i - 1].ele ?? 0));
@@ -1724,9 +1719,15 @@ function wkStats(w: Workout) {
   const kj = w.steps.reduce((a, st) => a + (st.durationS * ftp * (st.from + st.to)) / 200 / 1000, 0);
   return { t, tss: Math.round(tss), kj: Math.round(kj) };
 }
+function isFtpTest(w: Workout) { return w.id === 'ftp-ramp'; }
 function wkInfo() {
   const el = document.getElementById('wk-info');
   if (!el) return;
+  // le test sert à trouver la FTP : ni champ à remplir, ni chiffres calculés avec elle
+  const test = isFtpTest(workout);
+  for (const id of ['wk-ftp-row', 'wk-edit-row', 'wk-ftp']) $(id).classList.toggle('hidden', test);
+  $('ride-workout').querySelector('span')!.textContent = test ? 'Faire le test' : 'Rouler cette séance';
+  if (test) { el.textContent = 'Rien à régler : ça commence facile, puis ça durcit un peu chaque minute. Quand tu n’en peux plus, tu t’arrêtes et l’appli te donne ta FTP. Compte environ 20 minutes.'; return; }
   const k = wkStats(workout);
   el.textContent = `${fmtTime(k.t)} · TSS prévu ≈ ${k.tss} · ${k.kj} kJ à FTP ${ftp} W`;
 }
@@ -2641,6 +2642,8 @@ function showRaceEnd() {
 $('re-save').onclick = () => { $('race-end').classList.add('hidden'); $('btn-stop').click(); };
 
 // Effort en simulation, sur un parcours ou en sortie libre : boutons (et flèches) sans ouvrir les options
+/** Effort libre du test FTP (20 ou 2 × 8 min) : c'est à moi de choisir ma puissance, le home trainer ne l'impose pas. */
+const ftpFree = () => mode === 'ftp' && !!ftpTest && !ftpTest.done && currentErgTarget() === undefined;
 function renderEffort() {
   const b = trainer?.connected ? belt() : undefined, real = b instanceof Treadmill ? b : undefined;
   $('belt-go').classList.toggle('hidden', !real?.drives);
@@ -2651,7 +2654,7 @@ function renderEffort() {
     $('se-v').textContent = b.aim.toFixed(1).replace('.', ',');
     return;
   }
-  const s = trainer instanceof SimulatedTrainer && (mode === 'route' || mode === 'free') && !currentWk() && !gearUsed() ? trainer : null;
+  const s = trainer instanceof SimulatedTrainer && (mode === 'route' || mode === 'free' || ftpFree()) && !currentWk() && !gearUsed() ? trainer : null;
   $('sim-effort').classList.toggle('hidden', !s);
   if (s) $('se-v').textContent = `${s.simMode === 'auto' ? Math.round((s.autoPct / 100) * ftp) : s.manualPower} W`;
 }
@@ -3620,10 +3623,11 @@ async function renderToday() {
   const hard = Math.max(0, ...t.w.steps.filter((st) => st.durationS >= 10).map((st) => Math.max(st.from, st.to)));
   const zi = gs.sport ? -1 : ZONES.findIndex((z) => hard / 100 <= z.max);
   const zname = gs.sport === 'run' ? 'Course à pied' : gs.sport === 'swim' ? 'Natation' : gs.sport === 'race' ? 'Jour J' : ZONES[zi].name.replace(/^Z\d /, '');
-  $('ht-dur').textContent = fmtMin(k.t / 60);
+  $('ht-dur').textContent = isFtpTest(t.w) ? '≈ 20 min' : fmtMin(k.t / 60);
   $('ht-zone').textContent = zname;
-  $('ht-tss').textContent = gs.sport ? '—' : String(k.tss);
-  $('ht-kj').textContent = gs.sport ? '—' : String(k.kj);
+  const noLoad = gs.sport || isFtpTest(t.w); // le test ne dépend pas de la FTP : sa charge n'est pas connue d'avance
+  $('ht-tss').textContent = noLoad ? '—' : String(k.tss);
+  $('ht-kj').textContent = noLoad ? '—' : String(k.kj);
   $('h-today').style.setProperty('--zc', zi >= 0 ? (hard < 60 ? '#5b8fd0' : hard < 76 ? '#3ad07a' : hard < 91 ? '#f2d02c' : hard < 106 ? '#ff8a2b' : '#e5484d') : gs.sport === 'run' ? '#3ad07a' : '#4b9bff');
   $('h-today-sub').textContent = [t.why, gs.note].filter(Boolean).join(' ');
   const badge = $('h-today-badge');
@@ -3705,6 +3709,7 @@ const ready = setupReady({
     if (currentPage !== 'ride') selectMode('free'); // demandé depuis la route : on garde le parcours ou la séance choisis
     showPage('ride');
     unlockAudio();
+    if (mode === 'ftp' && !ftpTest) { $('ft-go').click(); return; }
     if (isSim()) { $('btn-start').click(); return; }
     if (trainer instanceof ManualBelt) { $('btn-start').click(); toast('Règle avec moins et plus la vitesse affichée par ton tapis.'); return; }
     waitPedal = true; waitMode = mode;
@@ -4082,7 +4087,7 @@ async function loadGhost(r: Route) {
       const k = wkStats(w);
       const card = document.createElement('button');
       card.className = `wk-card${w.id === workout.id ? ' sel' : ''}`;
-      card.innerHTML = `<b>${esc(w.name)}</b><span class="hint">${fmtTime(k.t)} · TSS ${k.tss}</span><canvas></canvas>`;
+      card.innerHTML = `<b>${esc(w.name)}</b><span class="hint">${isFtpTest(w) ? 'Pour trouver ta FTP' : `${fmtTime(k.t)} · TSS ${k.tss}`}</span><canvas></canvas>`;
       card.onclick = () => { select.value = w.id; select.onchange?.(new Event('change')); render2(); $('page-workouts').scrollIntoView({ behavior: 'smooth' }); };
       box.append(card);
       requestAnimationFrame(() => drawWorkoutOn(card.querySelector('canvas')!, w, false));
