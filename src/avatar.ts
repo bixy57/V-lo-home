@@ -7,7 +7,24 @@ export interface OtherRider {
 
 const COLORS = ['#3ad07a', '#e6c229', '#c86bff', '#ff4f7b', '#2bb3ff'];
 
-export interface Kit { base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron'; helmet?: string; frame?: string; /** court à pied, sur un tapis */ run?: boolean }
+export interface Kit {
+  base: string;
+  stripe?: string;
+  pattern?: 'band' | 'stripes' | 'halves' | 'chevron' | 'fade' | 'duo';
+  helmet?: string;
+  /** cadre du vélo ; `fade` : l'avant à cette couleur, l'arrière noir (« top » : le dessus du tube horizontal est noir aussi) */
+  frame?: string;
+  fade?: 'front' | 'top';
+  /** bidons à bandes de couleur */
+  bottles?: boolean;
+  hair?: string;
+  glove?: string;
+  /** monture et verre des lunettes ; sans monture, un simple verre noir */
+  rim?: string;
+  lens?: string;
+  /** court à pied, sur un tapis */
+  run?: boolean;
+}
 
 export class RiderOverlay {
   private ctx: CanvasRenderingContext2D;
@@ -160,7 +177,11 @@ export class RiderOverlay {
     const x0 = -26 * s + sway, top = hipY - 54 * s;
     if (kit.pattern === 'stripes') for (let k = 0; k < 4; k++) ctx.fillRect(x0, top + 8 * s + k * 13 * s, 52 * s, 5 * s);
     else if (kit.pattern === 'halves') ctx.fillRect(x0, hipY - 22 * s, 52 * s, 26 * s);
-    else if (kit.pattern === 'chevron') {
+    else if (kit.pattern === 'fade' || kit.pattern === 'duo') {
+      const across = kit.pattern === 'duo', g = across ? ctx.createLinearGradient(x0, 0, x0 + 52 * s, 0) : ctx.createLinearGradient(0, hipY - 34 * s, 0, hipY - 6 * s);
+      g.addColorStop(across ? 0.3 : 0, across ? kit.stripe! : kit.base); g.addColorStop(across ? 0.7 : 1, across ? kit.base : kit.stripe!);
+      ctx.fillStyle = g; ctx.fillRect(x0, top, 52 * s, 60 * s);
+    } else if (kit.pattern === 'chevron') {
       ctx.beginPath();
       ctx.moveTo(x0, hipY - 40 * s); ctx.lineTo(sway, hipY - 22 * s); ctx.lineTo(26 * s + sway, hipY - 40 * s);
       ctx.lineTo(26 * s + sway, hipY - 30 * s); ctx.lineTo(sway, hipY - 12 * s); ctx.lineTo(x0, hipY - 30 * s); ctx.fill();

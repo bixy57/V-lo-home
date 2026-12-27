@@ -171,7 +171,6 @@ const face = head((h) => {
   d = smin(d, ell(h, [0, -0.045, 0.03], [0.054, 0.058, 0.054]), 0.045); // mâchoire
   d = smin(d, ell(h, [0, -0.085, 0.062], [0.02, 0.016, 0.018]), 0.03); // menton
   d = smin(d, cone(h, [0, 0.008, 0.083], [0, -0.022, 0.101], [0.007, 0.0125]), 0.014); // nez
-  d = smin(d, ell(h, [0, -0.052, 0.082], [0.022, 0.006, 0.009]), 0.008); // bouche
   return smin(d, ell(h, [0.079, -0.006, -0.012], [0.009, 0.03, 0.018]), 0.006); // oreilles
 });
 const neck: Sdf = (q) => {
@@ -227,7 +226,7 @@ interface Chart { rect: readonly number[]; f: Uv } // f : angle (0..1, bouclé) 
 const sw = (s: Swatch): Chart => ({ rect: [SWATCHES.indexOf(s) * ATLAS.swatch + 32, ATLAS.swatchY + 32, 0, 0], f: () => [0.5, 0.5] });
 const torsoC: Chart = { rect: ATLAS.torso, f: (p) => { const { t, n } = along(p); return [0.5 + Math.atan2(-p[0], n) / (2 * Math.PI), 1 - t]; } };
 const turn = (bone: BoneName, from: number, to: number): Uv => (p) => { const l = local(bone, mir(p)); return [0.5 + Math.atan2(-l[2], l[0]) / (2 * Math.PI), clamp((-l[1] - from) / (to - from))]; };
-const sleeveC: Chart = { rect: ATLAS.sleeve, f: turn('armL', 0, 0.2) };
+const sleeveC = [ATLAS.sleeve, ATLAS.sleeveR].map((rect): Chart => ({ rect, f: turn('armL', 0, 0.2) }));
 const shortsC: Chart = { rect: ATLAS.shorts, f: turn('thighL', 0, 0.31) };
 const sockC: Chart = { rect: ATLAS.sock, f: turn('shinL', 0.25, 0.44) };
 
@@ -235,7 +234,7 @@ interface Part { f: Sdf; cell: number; lo: number; w: (p: P) => W; chart: (p: P)
 const one = (c: Chart) => () => c;
 const around = (n: BoneName, r: number, dy = 0): [P, P] => { const c = v3(0, dy, 0).applyMatrix4(bones[n].matrixWorld), x = Math.abs(c.x) + r; return [[-x, c.y - r, c.z - r], [x, c.y + r, c.z + r]]; };
 const parts: Part[] = [
-  { f: jersey, cell: 0.0145, lo: 0.0035, w: jerseyW, box: [[-0.36, 0.85, -0.5], [0.36, 1.5, 0.4]], chart: (p) => (armW(p)[0][0].startsWith('arm') && armW(p)[0][1] > 0.6 ? sleeveC : torsoC) },
+  { f: jersey, cell: 0.0145, lo: 0.0035, w: jerseyW, box: [[-0.36, 0.85, -0.5], [0.36, 1.5, 0.4]], chart: (p) => (armW(p)[0][0].startsWith('fore') || (armW(p)[0][0].startsWith('arm') && armW(p)[0][1] > 0.6) ? sleeveC[p[0] < 0 ? 1 : 0] : torsoC) },
   { f: collar, cell: 0.01, lo: 0.003, w: () => [['chest', 1]], box: [[-0.12, 1.1, 0.0], [0.12, 1.45, 0.35]], chart: one(sw('collar')) },
   { f: shorts, cell: 0.0155, lo: 0.0035, w: shortsW, box: [[-0.26, 0.6, -0.6], [0.26, 1.35, 0.3]], chart: (p) => (-local('thighL', mir(p))[1] > 0.1 ? shortsC : sw('black')) },
   { f: legSkin, cell: 0.0125, lo: 0.003, w: legW, box: [[-0.24, 0.2, -0.45], [0.24, 1.1, 0.35]], chart: one(sw('skin')) },
@@ -296,7 +295,20 @@ function mesh(f: Sdf, cell: number, [lo, hi]: [P, P]) {
     if (Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) > cell * 0.8) { p[0] = from[0]; p[1] = from[1]; p[2] = from[2]; }
     N.push(grad(p));
   }
+  straighten(V, N, tris);
   return { V, N, tris };
+}
+/** Là où le volume a un pli de calcul (dos arrondi), la normale part de travers : on reprend celle des triangles voisins. */
+function straighten(V: P[], N: P[], tris: number[]) {
+  const G: P[] = V.map(() => [0, 0, 0]);
+  for (let q = 0; q < tris.length; q += 3) {
+    const [a, b, c] = [V[tris[q]], V[tris[q + 1]], V[tris[q + 2]]], u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    for (let k = 0; k < 3; k++) for (let e = 0; e < 3; e++) G[tris[q + k]][e] += n[e];
+  }
+  let bad = 0;
+  G.forEach((g, i) => { const l = Math.hypot(...g); if (!l) return; const n = g.map((x) => x / l) as P; if (n[0] * N[i][0] + n[1] * N[i][1] + n[2] * N[i][2] < 0.94) { N[i] = n; bad++; } });
+  console.log('normales redressées', bad, '/', V.length);
 }
 
 /** Retire les triangles inutiles là où la surface est plate, à une erreur (m) près. */

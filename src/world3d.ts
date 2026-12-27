@@ -1575,7 +1575,7 @@ export class World3D {
       let r = this.others.get(o.id);
       if (r && outdated(r, o.kit)) { this.scene.remove(r.group); r.dispose(); this.others.delete(o.id); r = undefined; } // passé du vélo au tapis, ou l'inverse
       if (!r) {
-        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { glide: new Glide(o.d), shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
+        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: o.kit?.frame ?? frameFor(o.id), name: o.name.split(' · ')[0] }), { glide: new Glide(o.d), shownD: o.d, lat: o.lane ?? laneOf(o.id), shadow: true, absGap: 0, casters: [] as THREE.Object3D[] });
         r.group.traverse((m) => { if (m.castShadow) r!.casters.push(m); });
         this.others.set(o.id, r);
         this.scene.add(r.group);
@@ -1868,7 +1868,7 @@ export class RiderStage {
       let r = this.others.get(o.id);
       if (r && outdated(r, o.kit)) { this.scene.remove(r.group); r.dispose(); this.others.delete(o.id); r = undefined; } // passé du vélo au tapis, ou l'inverse
       if (!r) {
-        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: frameFor(o.id), name: o.name.split(' · ')[0] }), { shownGap: o.gap });
+        r = Object.assign(createFigure(o.kit ?? kitFor(o.id), { frame: o.kit?.frame ?? frameFor(o.id), name: o.name.split(' · ')[0] }), { shownGap: o.gap });
         this.others.set(o.id, r);
         this.scene.add(r.group);
       }

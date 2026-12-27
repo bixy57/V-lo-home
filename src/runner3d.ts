@@ -39,7 +39,7 @@ const mix = (a: string, b: string, t: number) => '#' + new THREE.Color(a).lerp(n
 const accentOf = (kit: Kit) => (!kit.stripe || kit.stripe.startsWith('rgba') ? '#ffffff' : kit.stripe);
 
 function paintKit(ctx: CanvasRenderingContext2D, kit: Kit) {
-  const base = kit.base, accent = accentOf(kit), dark = mix(base, '#0b0e14', 0.62), [, , w, h] = ATLAS.torso;
+  const base = kit.base, accent = accentOf(kit), dark = kit.pattern === 'fade' ? accent : mix(base, '#0b0e14', 0.62), [, , w, h] = ATLAS.torso;
   // buste : le milieu du dos est au centre, le cou en haut
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
   ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
@@ -50,6 +50,12 @@ function paintKit(ctx: CanvasRenderingContext2D, kit: Kit) {
       ctx.strokeStyle = accent; ctx.lineWidth = 22;
       for (const m of [0, w / 2, w]) { ctx.beginPath(); ctx.moveTo(m - 256, 160); ctx.lineTo(m, 250); ctx.lineTo(m + 256, 160); ctx.stroke(); }
       break;
+    case 'fade': case 'duo': { // de haut en bas : les deux manches ont le même dessin, un fondu de gauche à droite ne s'y raccorderait pas
+      const g = ctx.createLinearGradient(0, 170, 0, 370);
+      g.addColorStop(0, base); g.addColorStop(kit.pattern === 'duo' ? 0.45 : 0.8, accent); g.addColorStop(1, dark);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      break;
+    }
     default: ctx.fillStyle = accent; ctx.fillRect(0, 196, w, 20); ctx.fillStyle = dark; ctx.fillRect(0, 216, w, 9);
   }
   // bande réfléchissante dans le dos, ourlet
@@ -62,14 +68,14 @@ function paintKit(ctx: CanvasRenderingContext2D, kit: Kit) {
   ctx.fillStyle = '#1a1e26'; ctx.fillRect(cx, cy, cw, ch); ctx.fillStyle = base; ctx.fillRect(cx, cy + ch * 0.86, cw, ch * 0.05);
   const [sx, sy, sw, sh] = ATLAS.sock;
   ctx.fillStyle = '#f3f4f5'; ctx.fillRect(sx, sy, sw, sh);
-  const flat: Record<Swatch, string> = { skin: '#dba681', hair: '#3a2a20', shoe: '#f4f5f6', sole: '#dfe3e6', dark: '#121418', accent: base, black: '#1a1e26', collar: dark };
+  const flat: Record<Swatch, string> = { skin: '#dba681', hair: kit.hair ?? '#3a2a20', shoe: '#f4f5f6', sole: '#dfe3e6', dark: '#121418', accent: base, black: '#1a1e26', collar: dark };
   SWATCHES.forEach((s, i) => { ctx.fillStyle = flat[s]; ctx.fillRect(i * ATLAS.swatch, ATLAS.swatchY, ATLAS.swatch, ATLAS.swatch); });
 }
 
 // les tenues servent à plusieurs coureurs : une seule image par tenue
 const outfits = new Map<string, { mat: THREE.MeshStandardMaterial; used: number }>();
 function wear(kit: Kit) {
-  const key = JSON.stringify([kit.base, kit.stripe, kit.pattern]);
+  const key = JSON.stringify([kit.base, kit.stripe, kit.pattern, kit.hair]);
   let o = outfits.get(key);
   if (!o) {
     const c = document.createElement('canvas');

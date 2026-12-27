@@ -10,6 +10,9 @@ import type { Kit } from './avatar';
 import { now, syncClock, clockSkew } from './clock';
 import { diag } from './devices';
 import { Pal, LIMITS, loadPals, savePal, dropPal, palHash, palFromHash } from './pals';
+import { faces, myFace, ownFace, setMyFace, validFace } from './faces';
+import { faceRow, lookCards } from './character';
+import { LOOKS, lookOf } from './progress';
 import { $, esc, ico, show, toast, drawElevation } from './ui';
 
 /** Ce que le reste de l'appli prête au groupe. */
@@ -44,10 +47,12 @@ export interface GroupHost {
   standDown(): void;
   kit(): Kit;
   setBody(kg: number, cm: number, age: number): void;
+  /** enfile une tenue complète */
+  wear(look: string): void;
   fmtTime(s: number): string;
 }
 
-const NICK = 'mpNick', NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates';
+const NICK = 'mpNick', NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates', PAL = 'mpPal', PAL_LOOK = 'mpPalLook';
 const SAYS = ['Allez !', 'On accélère ?', 'Doucement…', 'Attendez-moi', 'Beau relais !', 'Sprint !', 'Je bois un coup', 'Bravo !'];
 const inputOf = (id: string) => $<HTMLInputElement>(id);
 
@@ -77,7 +82,8 @@ export function setupGroup(h: GroupHost) {
   const remember = () => { if (ev) localStorage.setItem(CUR, JSON.stringify({ code: ev.code, host, startAt, t: Date.now() })); else localStorage.removeItem(CUR); };
   const saved = () => { try { return JSON.parse(localStorage.getItem(CUR) ?? 'null') as { code: string; host: boolean; startAt: number | null; t: number } | null; } catch { return null; } };
   const nick = () => localStorage.getItem(NICK) || undefined;
-  const announce = () => mp.update({ name: name(), nick: nick(), kit: h.kit(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
+  const who = () => ({ name: name(), nick: nick(), kit: h.kit(), pic: ownFace() || undefined, pal: localStorage.getItem(PAL) ?? undefined });
+  const announce = () => mp.update({ ...who(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
 
   // ---- Nom : pas de compte, il suffit ----
   function ensureName(force = false): Promise<string> {
@@ -122,7 +128,7 @@ export function setupGroup(h: GroupHost) {
     startAt = isOpenGroup(full) ? opt.startAt ?? null : Date.parse(full.start_at);
     localStorage.setItem(MINE, JSON.stringify([full.code, ...mine().filter((c) => c !== full.code)].slice(0, 20)));
     remember();
-    mp.me = { ...mp.me, name: name(), nick: nick(), kit: h.kit(), trainer: h.trainer(), host, ready, startAt: startAt ?? undefined };
+    mp.me = { ...mp.me, ...who(), trainer: h.trainer(), host, ready, startAt: startAt ?? undefined };
     mp.join(`evt-${full.code.toLowerCase()}`);
     if (!h.trainer() && sessionStorage.getItem('sim') === '1') void h.simulate().then(render);
     render();
@@ -150,7 +156,32 @@ export function setupGroup(h: GroupHost) {
     h.standDown();
   };
   let soon = 0, nudged = false;
-  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(() => { greet(); nudge(); render(); }, 60); };
+  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(() => { greet(); nudge(); shareFaces(); render(); }, 60); };
+  // ---- Portraits : chacun donne le sien aux arrivants, et celui qu'il a préparé pour un proche ----
+  let served = new Set<string>();
+  function shareFaces(again = false) {
+    if (!mp.joined) { served = new Set(); faces.clear(); return; }
+    if (mp.status !== 'on') return;
+    const others = mp.members.filter((m) => m.id !== mp.id), fresh = again || others.some((m) => !served.has(m.id));
+    served = new Set(others.map((m) => m.id));
+    for (const id of faces.keys()) if (!served.has(id)) faces.delete(id);
+    if (!fresh) return;
+    if (myFace()) mp.sendFace({ id: mp.id, img: myFace() });
+    for (const m of others) {
+      const img = m.pal && !m.pic && loadPals().find((p) => p.id === m.pal)?.img;
+      if (img) { faces.set(m.id, img); mp.sendFace({ id: m.id, pal: m.pal, img }); }
+    }
+  }
+  mp.onFace = (m) => {
+    if (m.id === mp.id) { // un proche a préparé mon portrait : je le garde, pour les groupes où il n'est pas
+      if (!validFace(m.img) || !m.pal || m.pal !== localStorage.getItem(PAL) || ownFace() || m.img === myFace()) return;
+      const had = !!myFace();
+      setMyFace(m.img, m.pal);
+      if (had) mp.sendFace({ id: mp.id, img: m.img }); // les autres ont pu recevoir l'ancien juste après
+    } else if (validFace(m.img)) faces.set(m.id, m.img);
+    else faces.delete(m.id); // portrait enlevé
+    mp.onGroup?.();
+  };
   /** prénoms déjà vus dans ce groupe */
   let met = new Set<string>(), metIn = '';
   /** Quelqu'un arrive : on le dit pendant la sortie, et on retient son prénom pour lui proposer nos prochains groupes. */
@@ -199,7 +230,8 @@ export function setupGroup(h: GroupHost) {
     $('lob-riders').innerHTML = list.map((m) => {
       const k = m.kit ?? { base: '#8a9299' };
       const state = m.trainer === 'on' ? 'Home trainer connecté' : m.trainer === 'sim' ? 'En simulation' : m.trainer === 'run' ? 'Sur un tapis de course' : 'Home trainer pas encore connecté';
-      return `<li><i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>
+      const face = m.id === mp.id ? myFace() : faces.get(m.id);
+      return `<li>${face ? `<img class="face" src="${face}" alt="" style="border-color:${esc(k.base)}" />` : `<i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>`}
         <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.nick ? `${esc(m.nick)} · ` : ''}${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
     }).join('');
     show('lob-together-row', ev.kind === 'sortie');
@@ -286,7 +318,14 @@ export function setupGroup(h: GroupHost) {
   $('lob-share').onclick = $('lob-send').onclick = () => { if (ev) void share(ev); };
   $('lob-copy').onclick = () => { if (ev) void copy(ev); };
   // ---- Inviter un proche : sa fiche est remplie d'avance, il n'a plus qu'à dire « C'est moi » ----
+  let palLook = LOOKS[0].id, palImg = '';
+  const drawPal = () => {
+    lookCards($('pal-looks'), palLook, (id) => { palLook = id; drawPal(); });
+    faceRow('pal-face', palImg, (img) => { palImg = img; drawPal(); });
+  };
   function fillPal(p?: Pal) {
+    palLook = p?.look ?? LOOKS[0].id; palImg = p?.img ?? '';
+    drawPal();
     inputOf('pal-name').value = p?.name ?? ''; inputOf('pal-nick').value = p?.nick ?? '';
     inputOf('pal-kg').value = String(p?.kg ?? ''); inputOf('pal-cm').value = String(p?.cm ?? ''); inputOf('pal-age').value = String(p?.age ?? '');
     $('pal-list').innerHTML = loadPals().map((x) => `<button type="button" class="${x.name === p?.name ? 'on' : ''}" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join('');
@@ -302,8 +341,8 @@ export function setupGroup(h: GroupHost) {
     e.preventDefault();
     const n = inputOf('pal-name').value.trim();
     if (!n || !ev) return;
-    const p: Pal = { name: n, nick: inputOf('pal-nick').value.trim(), kg: Number(inputOf('pal-kg').value), cm: Number(inputOf('pal-cm').value), age: Number(inputOf('pal-age').value) };
-    savePal(p);
+    const p = savePal({ name: n, nick: inputOf('pal-nick').value.trim(), kg: Number(inputOf('pal-kg').value), cm: Number(inputOf('pal-cm').value), age: Number(inputOf('pal-age').value), look: palLook, ...(palImg && { img: palImg }) });
+    shareFaces(true);
     show('pal-sheet', false);
     void share(ev, p);
   };
@@ -658,6 +697,14 @@ export function setupGroup(h: GroupHost) {
     $<HTMLAnchorElement>('gst-chrome').href = `intent://${here}${pal ? palHash(pal) : ''}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;S.browser_fallback_url=${back};end`;
   }
 
+  /** La tenue préparée par un proche : une fois par choix de sa part, pour ne pas défaire les miens. */
+  function dress(p: Pal) {
+    localStorage.setItem(PAL, p.id);
+    if (localStorage.getItem(PAL_LOOK) === p.look) return;
+    localStorage.setItem(PAL_LOOK, p.look);
+    h.wear(p.look);
+  }
+
   // ---- Invité : le lien ouvre une seule page (nom, poids, rejoindre) ----
   async function guest(c: string) {
     let e: VeloEvent | null = null;
@@ -666,7 +713,7 @@ export function setupGroup(h: GroupHost) {
     const stay = new URLSearchParams(location.search).has('ici'), pal = palFromHash(location.hash);
     history.replaceState(null, '', location.pathname);
     const known = !!localStorage.getItem('onboarded') && !!localStorage.getItem(NAME);
-    if (known && (!pal || pal.name === name())) { await tryEnter(e); return; }
+    if (known && (!pal || pal.name === name())) { if (pal) dress(pal); await tryEnter(e); return; }
     const r = routeFromEvent(e);
     $('gst-kind').textContent = `${e.created_by} t’invite`;
     $('gst-title').textContent = e.title;
@@ -675,6 +722,7 @@ export function setupGroup(h: GroupHost) {
     inputOf('gst-name').value = localStorage.getItem(NAME) ?? '';
     show('gst-body', !known); show('gst-body-why', !known);
     if (pal) {
+      $<HTMLImageElement>('gst-pal-img').src = lookOf(pal.look).img;
       $('gst-pal-name').textContent = pal.name;
       $('gst-pal-nick').textContent = pal.nick;
       $('gst-pal-size').textContent = `${Math.floor(pal.cm / 100)} m ${String(Math.round(pal.cm % 100)).padStart(2, '0')} · ${String(pal.kg).replace('.', ',')} kg · ${pal.age} ans`;
@@ -683,17 +731,18 @@ export function setupGroup(h: GroupHost) {
     show('guest-sheet', true);
     requestAnimationFrame(() => (gw ? h.drawWorkout($<HTMLCanvasElement>('gst-prof'), gw) : drawElevation($<HTMLCanvasElement>('gst-prof'), r)));
     $('gst-no').onclick = () => show('guest-sheet', false);
-    const join = async (n: string, surname: string, body?: { kg: number; cm: number; age: number }) => {
+    const join = async (n: string, surname: string, body?: { kg: number; cm: number; age: number }, mine?: Pal) => {
       localStorage.setItem(NAME, n);
       if (surname) localStorage.setItem(NICK, surname); else localStorage.removeItem(NICK);
       if (body) { h.setBody(body.kg, body.cm, body.age); localStorage.setItem('ftpTodo', '1'); }
+      if (mine) dress(mine);
       localStorage.setItem('onboarded', '1');
       renderMe();
       show('guest-sheet', false);
       await tryEnter(e!);
       if (ev && !h.trainer()) h.openDevices(); // la suite : choisir son home trainer
     };
-    $('gst-me').onclick = () => { if (pal) void join(pal.name, pal.nick, pal); };
+    $('gst-me').onclick = () => { if (pal) void join(pal.name, pal.nick, pal, pal); };
     $('gst-notme').onclick = () => rightBrowser(e!.code, true, null);
     $('gst-go').onclick = () => {
       const n = inputOf('gst-name').value.trim();
@@ -727,6 +776,8 @@ export function setupGroup(h: GroupHost) {
 
   return {
     render, name, ensureName,
+    /** ma tenue ou mon portrait a changé */
+    refresh() { if (!ev) return; announce(); mp.sendFace({ id: mp.id, img: myFace() }); render(); },
     /** le départ du groupe est proche, ou n'attend que nous : le bouton de l'accueil mène au salon */
     get waiting() { return !!ev && !started && (startAt === null || startAt - now() < 30 * 60e3); },
     /** « Prêt » dit depuis l'accueil ou le panneau « Prêt à rouler » */

@@ -475,6 +475,10 @@ body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
 .rep-cmp { margin-top: 12px; background: var(--card2); border-radius: var(--r); padding: 10px 12px; } .rep-cmp b.up { color: var(--ok); } .rep-cmp b.down { color: var(--bad); } .ride-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 0; }
 .sum-xp { font: 700 3rem/1 var(--num); text-align: center; } .sum-line { text-align: center; margin: 6px 0; } .sum-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
 .progress-block { margin: 16px 0; } .progress-block h3 { font: 600 1.2rem/1.2 var(--num); margin: 16px 0 8px; } .lvl-row { display: flex; justify-content: space-between; align-items: baseline; } .lvl-row b { font: 700 1.5rem/1 var(--num); } .xpbar { height: 10px; background: var(--card2); border-radius: 5px; overflow: hidden; margin-top: 8px; } .xpbar span { display: block; height: 100%; background: var(--sign); width: 0; }
+.looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .look { flex-direction: column; gap: 6px; padding: 8px 4px; font-size: .95rem; font-weight: 500; line-height: 1.15; justify-content: flex-start; } .look img { width: auto; height: 128px; max-width: 100%; object-fit: contain; } .look.sel { box-shadow: inset 0 0 0 3px var(--sign); }
+.face-row { display: flex; align-items: center; gap: 16px; margin: 10px 0; } .face-row img, .face-row > i { flex: none; width: 84px; height: 84px; border-radius: 50%; background: var(--card2); object-fit: cover; } .face-row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.face-canvas { display: block; width: min(100%, 280px, 50dvh); aspect-ratio: 1; margin: 6px auto 0; border-radius: 50%; background: var(--card2); touch-action: none; cursor: grab; } #face-zoom { width: 100%; margin: 6px 0 14px; } #face-sheet { z-index: 75; }
+.lob-riders .face { width: 46px; height: 46px; border-radius: 50%; flex: none; border: 3px solid; object-fit: cover; }
 .kit-grid { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; } .kit { width: 66px; padding: 7px 2px 5px; flex-direction: column; gap: 4px; font-size: .78rem; font-weight: 500; line-height: 1.1; } .kit .sw { width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); } .kit.sel { box-shadow: inset 0 0 0 2.5px var(--sign); }
 .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; } .badge { text-align: center; font-size: .8rem; line-height: 1.15; color: var(--muted); background: var(--card2); border-radius: 8px; padding: 9px 4px; } .badge span { display: block; font-size: 1.6rem; filter: grayscale(1); opacity: .35; } .badge.on { color: var(--text); } .badge.on span { filter: none; opacity: 1; }
 .ob-main { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 4px; font-weight: 600; font-size: 1.1rem; } .ob-main span { display: flex; align-items: baseline; gap: 8px; } .ob-main input { width: 130px; font: 700 2.2rem/1 var(--num); text-align: center; }
@@ -526,6 +530,7 @@ body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
 .call > * { pointer-events: auto; }
 .call-tiles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 262px; }
 .call-tile { position: relative; width: 104px; height: 78px; border-radius: 10px; overflow: hidden; background: #2a2f34; box-shadow: 0 0 0 1px rgba(255,255,255,.25); cursor: pointer; display: grid; place-items: center; }
+.call-tile img { position: absolute; top: 4px; left: 50%; translate: -50%; height: calc(100% - 27px); aspect-ratio: 1; border-radius: 50%; object-fit: cover; } .call-tile img[hidden], .call-tile.cam img { display: none; } .call-tile:has(img:not([hidden])) b { display: none; }
 .call-tile b { font: 700 1.9rem/1 var(--num); padding-bottom: 16px; }
 .call-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .call-tile.cam video { opacity: 1; } .call-tile.self video { scale: -1 1; }
 .call-tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 6px; font-size: .82rem; background: rgba(18,21,24,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .call-tile span .i { width: 13px; height: 13px; margin-left: 5px; vertical-align: -2px; }
@@ -557,7 +562,7 @@ body.lean.running .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
 .ride-incall .ring-card { position: static; width: 100%; padding: 12px; box-shadow: 0 0 0 2px #4fcf86; }
 .ride-incall .call { position: static; align-items: center; } .ride-incall:not(:has(> :not(.hidden))) { padding: 0; }
 .ride-incall .call-tiles { max-width: none; width: 100%; justify-content: center; } .ride-incall .call .call-tile { flex: 1 1 88px; max-width: 200px; width: auto; height: min(17vh, 146px); }
-.ride-incall .call-tiles:not(:has(.cam)) .call-tile { height: 62px; } .ride-incall .call-tiles:not(:has(.cam)) b { font-size: 1.4rem; }
+.ride-incall .call-tiles:not(:has(.cam)) .call-tile { height: 62px; } .ride-incall .call-tiles:not(:has(.cam)) b { font-size: 1.4rem; } .ride-incall .call-tiles:not(:has(.cam)) .call-tile:has(img:not([hidden])) { height: 88px; }
 .ride-incall .call:not(.bar) .call-bar, .scene:has(.countdown:not(.hidden)) .ride-incall .call-bar { display: none; } .ride-incall .call-tile.self { order: 1; }
 @media (orientation: portrait) { body.in-call .live-row { justify-content: flex-start; } }
 #ev-banner.warn { cursor: pointer; }
