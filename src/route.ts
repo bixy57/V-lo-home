@@ -87,6 +87,17 @@ export function parseGpx(xml: string, fallbackName = 'Parcours'): Route {
   return { real, name, points: pts, lengthM: pts[pts.length - 1].d, climbM: Math.round(climb), imaginary };
 }
 
+/** Coupe le début et la fin d'une trace : on ne voit plus de quelle maison elle part, ni où elle rentre. */
+export function trimEnds(r: Route, m: number): Route {
+  const end = r.lengthM - m;
+  if (end - m < 500) throw new Error(`trace trop courte pour en cacher le départ et l’arrivée (il faut au moins ${((2 * m + 500) / 1000).toFixed(1).replace('.', ',')} km)`);
+  const at = (d: number): RoutePoint => { const p = positionAt(r, d); return { lat: p.lat, lon: p.lon, ele: p.ele, d: d - m }; };
+  const points = [at(m), ...r.points.filter((p) => p.d > m + 1 && p.d < end - 1).map((p) => ({ ...p, d: p.d - m })), at(end)];
+  let climb = 0;
+  for (let i = 1; i < points.length; i++) climb += Math.max(0, points[i].ele - points[i - 1].ele);
+  return { name: r.name, points, lengthM: end - m, climbM: Math.round(climb), mine: r.mine };
+}
+
 /** Position, altitude, cap et pente à la distance d. */
 export function positionAt(route: Route, d: number) {
   const pts = route.points;

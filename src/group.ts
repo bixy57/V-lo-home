@@ -1,12 +1,12 @@
 // « Rouler ensemble » : créer ou rejoindre un groupe, salon d'attente, départ commun, arrivée.
 import qrcode from 'qrcode-generator';
 import { Multiplayer, GroupMsg } from './multiplayer';
-import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf, ownCodes, deleteEvent } from './events';
+import { VeloEvent, createEvent, upcomingEvents, eventByCode, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf, ownCodes, deleteEvent, circleKey, rememberCircle, rememberEvent, adoptCodes, HIDE_M } from './events';
 import { roadFor, stretchRoute } from './groupwk';
 import { Workout, totalDuration, stepAt } from './workout';
 import { LIBRARY, approxKm, knownKm } from './library';
 import { myRoutes, routeId, type MyRoute } from './myroutes';
-import type { Route } from './route';
+import { trimEnds, type Route } from './route';
 import type { Kit } from './avatar';
 import { now, syncClock, clockSkew } from './clock';
 import { diag } from './devices';
@@ -20,6 +20,8 @@ import { $, esc, ico, show, toast, drawElevation } from './ui';
 export interface GroupHost {
   mp: Multiplayer;
   route(): Route | undefined;
+  /** trace à moi, ou qui part de chez moi : on en cache les bouts avant de l'envoyer */
+  personal(r: Route): boolean;
   useRoute(r: Route): Promise<void>;
   loadLibrary(id: string): Promise<void>;
   loadMine(m: MyRoute): Promise<void>;
@@ -54,7 +56,7 @@ export interface GroupHost {
   fmtTime(s: number): string;
 }
 
-const NICK = 'mpNick', NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates', PAL = 'mpPal', PAL_LOOK = 'mpPalLook';
+const NICK = 'mpNick', NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', PAL = 'mpPal', PAL_LOOK = 'mpPalLook';
 const SAYS = ['Allez !', 'On accélère ?', 'Doucement…', 'Attendez-moi', 'Beau relais !', 'Sprint !', 'Je bois un coup', 'Bravo !'];
 const inputOf = (id: string) => $<HTMLInputElement>(id);
 
@@ -84,7 +86,7 @@ export function setupGroup(h: GroupHost) {
   const remember = () => { if (ev) localStorage.setItem(CUR, JSON.stringify({ code: ev.code, host, startAt, t: Date.now() })); else localStorage.removeItem(CUR); };
   const saved = () => { try { return JSON.parse(localStorage.getItem(CUR) ?? 'null') as { code: string; host: boolean; startAt: number | null; t: number } | null; } catch { return null; } };
   const nick = () => localStorage.getItem(NICK) || undefined;
-  const who = () => ({ name: name(), nick: nick(), kit: h.kit(), pic: ownFace() || undefined, pal: localStorage.getItem(PAL) ?? undefined });
+  const who = () => ({ name: name(), nick: nick(), kit: h.kit(), pic: ownFace() || undefined, pal: localStorage.getItem(PAL) ?? undefined, circle: circleKey() });
   const announce = () => mp.update({ ...who(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
 
   // ---- Nom : pas de compte, il suffit ----
@@ -115,7 +117,9 @@ export function setupGroup(h: GroupHost) {
   // ---- Entrer dans un groupe ----
   async function enter(e: VeloEvent, opt: { host?: boolean; startAt?: number | null } = {}) {
     propose(null);
-    const full = e.route_points ? e : await eventFull(e.id);
+    const full = e.route_points ? e : await eventByCode(e.code);
+    if (!full) throw new Error('il n’existe plus');
+    rememberEvent(full);
     if (ev && ev.code !== full.code) leave(false);
     tabs?.postMessage(full.code);
     await Promise.race([syncClock(), new Promise((r) => setTimeout(r, 2500))]);
@@ -189,11 +193,11 @@ export function setupGroup(h: GroupHost) {
   /** Quelqu'un arrive : on le dit pendant la sortie, et on retient son prénom pour lui proposer nos prochains groupes. */
   function greet() {
     if (!ev) return;
+    for (const m of mp.members) if (m.id !== mp.id && m.circle) rememberCircle(m.circle);
     if (metIn !== ev.code) { metIn = ev.code; met = new Set(); }
     const fresh = [...new Set(mp.members.filter((m) => m.id !== mp.id && !met.has(m.name)).map((m) => m.name))];
     if (!fresh.length) return;
     fresh.forEach((n) => met.add(n));
-    localStorage.setItem(MATES, JSON.stringify([...new Set([...fresh, ...listOf(MATES)])].slice(0, 30)));
     if (started) toast(`${esc(names(fresh))} ${fresh.length > 1 ? 'arrivent' : 'arrive'} sur la route.`, true);
   }
   /** Tous les autres sont prêts et on n'attend que moi : le dire, où que je sois dans l'appli. */
@@ -492,6 +496,7 @@ export function setupGroup(h: GroupHost) {
     const ul = $('ev-list');
     try {
       const codes = mine(), own = ownCodes();
+      await adoptCodes(codes);
       const evs = (await upcomingEvents()).filter((e) => !isOpenGroup(e) || codes.includes(e.code));
       ul.innerHTML = evs.length ? '' : '<li class="hint">Rien de prévu. Lance un groupe, ou choisis un jour et envoie le lien.</li>';
       for (const e of evs) {
@@ -509,7 +514,7 @@ export function setupGroup(h: GroupHost) {
       }
     } catch { ul.innerHTML = '<li class="hint">La liste ne répond pas. Vérifie ta connexion internet.</li>'; }
   }
-  /** Seulement sur les sorties créées ici : la liste est la même pour tout le monde. */
+  /** Seulement sur les sorties créées ici : l'invité, lui, ne supprime rien. */
   function dropButton(e: VeloEvent) {
     const x = document.createElement('button');
     x.className = 'ev-del';
@@ -528,13 +533,12 @@ export function setupGroup(h: GroupHost) {
   let offer: VeloEvent | null = null, looking = false;
   async function lookForMates() {
     if (ev || looking || document.visibilityState !== 'visible' || !mp.available) return;
-    const mates = listOf(MATES), codes = mine(), own = ownCodes();
-    if (!mates.length && !codes.length) return;
+    const codes = mine(), own = ownCodes();
     looking = true;
     try {
       const open_ = (await upcomingEvents()).filter((e) => isOpenGroup(e) && now() - Date.parse(e.created_at) < 45 * 60e3 && !own.includes(e.code)
         && !(codes.includes(e.code) && e.created_by === name()) // créée ici avant que l'appareil ne retienne ses sorties
-        && !later.has(e.code) && (mates.includes(e.created_by) || codes.includes(e.code)));
+        && !later.has(e.code));
       propose(ev ? null : open_[open_.length - 1] ?? null);
     } catch { /* hors ligne : au prochain passage */ } finally { looking = false; }
   }
@@ -659,8 +663,8 @@ export function setupGroup(h: GroupHost) {
     const start = nowMode ? null : plannedStart();
     if (start && startError()) { renderWhen(); toast(startError()); return; }
     const trace = chosenTrace();
-    if ((trace || (inputOf('inv-route').value === '__current' && h.route()?.mine))
-      && !confirm('Cette trace est à toi seul. Créer le groupe l’enregistre en ligne : les invités, et toute personne qui voit la sortie dans l’appli, verront d’où elle part (peut-être chez toi). Continuer ?')) return;
+    const cur = h.route(), own = !!trace || (inputOf('inv-route').value === '__current' && !!cur && h.personal(cur));
+    if (own && !confirm(`Cette trace est à toi seul. Créer le groupe l’envoie en ligne sans ses ${HIDE_M} premiers et derniers mètres, pour ne pas montrer d’où tu pars. Seules les personnes qui ont le lien la verront. Continuer ?`)) return;
     await ensureName();
     const btn = $<HTMLButtonElement>('inv-go');
     btn.disabled = true; btn.textContent = 'Préparation du parcours…';
@@ -669,7 +673,7 @@ export function setupGroup(h: GroupHost) {
       if (trace) await h.loadMine(trace);
       else if (v !== '__current') await h.loadLibrary(v);
       const wk = kind === 'seance' ? chosenWk() : undefined;
-      const base = h.route();
+      const whole = h.route(), base = whole && own ? trimEnds(whole, HIDE_M) : whole;
       const r = base && wk ? stretchRoute(base, roadFor(wk)) : base;
       if (!r) throw new Error('parcours introuvable');
       btn.textContent = 'Création du groupe…';

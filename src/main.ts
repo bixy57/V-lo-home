@@ -2288,6 +2288,11 @@ const playerName = () => group.name();
 const group = setupGroup({
   mp,
   route: () => route?.base ?? route, // le trajet depuis chez moi ne se partage pas
+  personal: (r) => {
+    if (r.mine) return true;
+    const h = loadHome();
+    return !!h && !LIBRARY.some((x) => x.name === r.name) && [r.points[0], r.points[r.points.length - 1]].some((p) => haversine(h, p) < 1000);
+  },
   useRoute,
   async loadLibrary(id) {
     const r = LIBRARY.find((x) => x.id === id)!;
