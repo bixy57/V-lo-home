@@ -2,7 +2,16 @@
 import type { Segment } from './segments';
 
 export type Role = 'rouleur' | 'grimpeur' | 'sprinteur';
-export interface Bot {
+/** Les jambes d'un coureur face à mes attaques. */
+export interface Legs {
+  /** ce qui lui reste (LEGS = frais, 0 = il craque) */
+  legs?: number;
+  /** il a craqué : il ne suit plus */
+  cracked?: boolean;
+  /** il a récupéré et revient vers moi */
+  chasing?: boolean;
+}
+export interface Bot extends Legs {
   id: string;
   name: string;
   first: string;
@@ -29,12 +38,12 @@ export interface Bot {
   pace?: number;
 }
 
-const NAMES = ['Lou', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];
+const NAMES = ['Micil', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];
 /** Niveau relatif à ta FTP/kg : le premier est le meilleur, 10 % plus fort que toi ; les autres roulent autour de ton niveau. */
 export const BEST = 1.1;
 const LEVELS = [BEST, 0.95, 1.0, 0.9, 1.04, 0.97, 0.88, 1.02, 0.93, 0.99, 0.86, 1.05, 0.96, 0.91, 1.01, 0.87, 0.98, 0.94, 1.03];
 /** Place de chacun autour de toi (m) : devant si positif, derrière si négatif. */
-const SLOTS = [9, -7, 5, -12, 14, 3, -16, 18, -4, 11, -20, 22, 7, -9, 16, -24, 26, -14, 20];
+const SLOTS = [16, -7, 5, -12, 12, 3, -16, 9, -4, 11, -20, 22, 7, -9, 16, -24, 26, -14, 20];
 const ROLES: Role[] = ['rouleur', 'grimpeur', 'sprinteur'];
 export const LANES = [-2.4, -1.2, 0, 1.2, 2.4];
 export const MY_LANE = 1.2;
@@ -70,6 +79,31 @@ export function packEffort(prev: number, myW: number, ftp: number) {
   return prev + (now - prev) / 30;
 }
 
+const LEGS = 10;
+/** Dans les roues, chacun tient un peu plus que son niveau. */
+const SHELTER = 1.1;
+
+/**
+ * Ton attaque l'use (`effort` = ta puissance des dernières secondes / ta FTP, `level` = son niveau / ta FTP).
+ * Il tient 10 % au-dessus de son niveau ; au-delà ses jambes se vident, d'autant plus vite que tu appuies : à 150 %, le meilleur
+ * craque en une demi-minute environ. Il récupère quand tu relâches, puis revient.
+ * Renvoie le terrain qu'il perd à cet instant (m/s), 0 si tu ne le mets pas dans le rouge.
+ */
+export function tire(b: Legs, level: number, effort: number) {
+  const over = effort - level * SHELTER;
+  b.legs = Math.max(0, Math.min(LEGS, (b.legs ?? LEGS) - (over > 0 ? over : over * 0.5)));
+  if (b.legs <= 0) { b.cracked = true; b.chasing = false; }
+  else if (b.cracked && b.legs > LEGS / 2) { b.cracked = false; b.chasing = true; }
+  return b.cracked && over > 0 ? Math.min(2.5, 0.6 + over * 3) : 0;
+}
+
+/** Vitesse d'un coureur qui a craqué : la sienne, et toujours moins que la tienne tant que tu attaques. */
+export const crackedSpeed = (v: number, from: number, myV: number, loss: number) =>
+  Math.max(0, from + Math.max(-0.5, Math.min(1, (loss ? Math.min(v, myV - loss) : v) - from)));
+
+/** Retour d'un coureur distancé : 2 m/s de mieux que toi, pas plus. */
+export const CHASE = 2;
+
 /**
  * Rester avec toi : chacun roule librement autour de sa place, et plus il s'en écarte, plus il se cale sur ta vitesse
  * (il lève le pied devant, il revient derrière). Renvoie sa nouvelle vitesse (m/s), une fois par seconde.
@@ -82,7 +116,8 @@ export function stayWithMe(b: Bot, from: number, aheadM: number, myV: number, fr
   const e = off > room + f ? off - room - f : off < -room ? off + room : 0;
   // à l'arrêt, tout le monde t'attend
   const pull = myV < 0.5 ? 1 : Math.min(1, Math.abs(e) / 12);
-  const back = Math.max(-3, Math.min(5, -e * 0.15));
+  if (b.chasing && e === 0) b.chasing = false;
+  const back = Math.max(-3, Math.min(b.chasing ? CHASE : 5, -e * 0.15));
   const aim = b.v + (Math.max(0, myV + back) - b.v) * pull;
   // ni coup de frein ni démarrage brutal
   return Math.max(0, from + Math.max(-3, Math.min(2.5, aim - from)));

@@ -6,7 +6,7 @@ import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
-import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider, packEffort, stayWithMe, FINALE_M } from './race';
+import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider, packEffort, stayWithMe, FINALE_M, Legs, tire, crackedSpeed, CHASE } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, haversine, parseGpx, positionAt, gradeAt, virtualLoop } from './route';
 import { stepSpeed } from './physics';
@@ -689,7 +689,11 @@ let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localSto
 let draft = 0;
 const powerUps = new PowerUps();
 let bots: Bot[] = [];
+let botsAt = 0; // où j'étais à la seconde d'avant
+const mateLegs: (Legs & { lag: number })[] = []; // compagnons hors parcours
 let packPct = 0.65; // effort du peloton virtuel, calé sur le mien
+let push = 0; // mon effort des 5 dernières secondes, par rapport à la FTP : une attaque les fait craquer
+const tickPush = () => { push += ((belt() ? 0 : (live.powerW ?? 0) / Math.max(1, ftp)) - push) / 5; };
 const hare = loadHare();
 /** Course contre des coureurs virtuels en cours (grille, route, arrivée). */
 let halts: Halt[] = []; // monuments du parcours, en mode démo
@@ -707,6 +711,8 @@ function resetBots() {
   // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
   bots = mp.racing ? [] : race ? makeBots(race.n, myWkg * race.level, 0, true) : makeBots(botCount(), myWkg, routeD, routeD < 5);
   packPct = race ? 0.9 : 0.65;
+  push = 0;
+  mateLegs.length = 0;
   race?.done.clear();
   placeHare();
   gapClock.clear();
@@ -1455,6 +1461,7 @@ function simTick() {
   gradeHist.push(currentGrade());
   if (gradeHist.length > 60) gradeHist.shift();
   let pos: ReturnType<typeof positionAt> | undefined;
+  tickPush();
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
     const realGrade = positionAt(route, routeD).grade;
@@ -1462,6 +1469,8 @@ function simTick() {
     // ils restent avec moi, à mon effort ; en course, le dernier kilomètre se joue à la pédale
     const finale = !!race && routeD > route.lengthM - FINALE_M;
     packPct = belt() ? 0.65 : packEffort(packPct, live.powerW ?? 0, ftp);
+    const jumped = Math.abs(routeD - botsAt) > 60; // j'ai changé d'endroit d'un coup (monument choisi)
+    botsAt = routeD;
     for (const b of bots) {
       const g = positionAt(route, b.d).grade;
       const np = nextPrime(b.d);
@@ -1473,8 +1482,9 @@ function simTick() {
       // même vent pour tout le monde, chacun selon le cap de la route là où il est
       const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(bp.ele, airTemp()), wind: windAt(windUsed(), elapsed, bp.heading).head / 3.6 };
       const isHare = b.id === HARE_ID;
+      const loss = isHare ? 0 : tire(b, (b.wkg * profile.weightKg) / ftp, push);
       const watts = isHare ? hare.wkg * profile.weightKg : botWatts(b, {
-        massKg: profile.weightKg, effort: finale ? 1 : packPct, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
+        massKg: profile.weightKg, effort: finale ? 1 : b.cracked ? Math.min(packPct, 0.8) : packPct, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
         // au sprint final on ne reste plus dans les roues : chacun à son vrai niveau
         wheel: front && !finale ? { gapM: front.d - b.d, v: front.v } : null, followed: followed && !finale,
         powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, env0.wind) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
@@ -1493,9 +1503,9 @@ function simTick() {
       if (!isHare && !finale) {
         const strong = b.wkgRel > 1.05 && g > 3, attack = !!b.attackUntil && elapsed < b.attackUntil;
         const sprint = !!np && np.atM - b.d < (np.kind === 'sprint' ? 250 : 400);
-        b.v = stayWithMe(b, v0, b.d - routeD, virtSpeed, strong || attack || sprint ? 20 : 0);
-        // j'ai changé d'endroit d'un coup (monument choisi) : ils m'y retrouvent
-        b.d = Math.min(route.lengthM, Math.abs(b.d - routeD) > 150 ? Math.max(0, routeD + b.slot) : b.d + b.v);
+        // distancé, il ne redevient un coureur du peloton qu'une fois revenu
+        b.v = b.cracked ? crackedSpeed(b.v, v0, virtSpeed, loss) : stayWithMe(b, v0, b.d - routeD, virtSpeed, strong || attack || sprint ? 20 : 0);
+        b.d = Math.min(route.lengthM, jumped ? Math.max(0, routeD + b.slot) : b.d + b.v);
       }
       if (race && !race.done.has(b.id) && b.d >= route.lengthM) race.done.set(b.id, crossTime(from, b.v, route.lengthM, elapsed));
       if (!isHare) passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
@@ -2448,8 +2458,14 @@ function tickMates(dt: number) {
   mateT += dt * Math.min(1, v / 6); // à l'arrêt, tout le monde attend
   const names = makeBots(n, 1, 0, false);
   scenery.setMates(names.map((b, i) => {
+    const m = (mateLegs[i] ??= { lag: 0 }), was = m.lag;
+    if (dt) {
+      // une attaque les distance eux aussi, puis ils reviennent
+      m.lag += tire(m, b.wkgRel, push);
+      if (!m.cracked) m.lag = Math.max(0, m.lag - Math.min(CHASE, 0.3 + m.lag * 0.1));
+    }
     const amp = 9 + i * 3, w = 0.02 + i * 0.004, mid = [7, 16, -9, 30, -16, 42, 24, -24][i];
-    return { id: b.id, name: b.first, kit: kitFor(b.id), lane: MATE_LANES[i], d: distance + mid + amp * Math.sin(mateT * w + i * 1.9), speed: running ? Math.max(0, v + amp * w * Math.cos(mateT * w + i * 1.9) * Math.min(1, v / 6)) * 3.6 : 0 };
+    return { id: b.id, name: b.first, kit: kitFor(b.id), lane: MATE_LANES[i], d: distance + mid + amp * Math.sin(mateT * w + i * 1.9) - m.lag, speed: running ? Math.max(0, v + was - m.lag + amp * w * Math.cos(mateT * w + i * 1.9) * Math.min(1, v / 6)) * 3.6 : 0 };
   }));
 }
 // à l'arrêt, ils sont déjà là
