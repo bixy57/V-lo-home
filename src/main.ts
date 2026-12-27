@@ -31,6 +31,7 @@ import { setupCharacter } from './character';
 import { setupFaces } from './faces';
 import { setupQuiRoule } from './quiroule';
 import { filmOn, setupFilm } from './film';
+import { setupMusic } from './music';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -236,6 +237,7 @@ setInterval(() => {
 
 // ---- Navigation ----
 const film = setupFilm(() => currentPage === 'home' && !startedAt);
+const music = setupMusic(() => currentPage === 'home' && !startedAt && !mp.joined);
 type Page = 'home' | 'ride' | 'workouts' | 'route' | 'group' | 'plan' | 'history' | 'settings';
 let currentPage: Page = 'home';
 let backPage: Page = 'home'; // page où revenir en quittant l'écran de roulage
@@ -246,6 +248,7 @@ function showPage(p: Page) {
   document.body.classList.toggle('riding', p === 'ride');
   scenery.setVisible(p === 'ride');
   film.sync();
+  music.sync();
   if (p === 'home') renderToday();
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
@@ -3352,6 +3355,7 @@ if (location.search.includes('mesure')) {
     },
     gradeAtMe: () => (route ? positionAt(route, routeDNow()).grade : 0),
     /** accélère le temps : n secondes de course d'un coup */
+    get musique() { return music.state; },
     warp(n: number) { for (let i = 0; i < n; i++) { live.powerW = (trainer as SimulatedTrainer | null)?.manualPower ?? live.powerW; simTick(); } renderRiders(); },
     race: () => ({
       me: { d: routeD, v: virtSpeed * 3.6, pts: primePts.get(mp.id) ?? 0 },

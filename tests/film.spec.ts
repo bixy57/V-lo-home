@@ -23,3 +23,26 @@ test('accueil : image fixe si on coupe le film ou si on demande moins d’animat
     await expect(p.locator('.hero-bg')).toBeVisible();
   }
 });
+
+test('accueil : la musique part au premier toucher, se coupe au bouton et se tait dès qu’on quitte l’accueil', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  const musique = () => p.evaluate(() => (window as unknown as { __velo: { musique: { playing: boolean; clock: string } } }).__velo.musique);
+  // l'adresse de mesure ouvre l'écran de roulage : on en revient par la flèche
+  const accueil = async () => { await p.locator('#sim-start').click(); await p.locator('#ride-back').click(); };
+  const son = p.locator('#h-son');
+  await expect(son).toHaveAttribute('aria-pressed', 'false');
+  expect(await musique()).toEqual({ playing: false, clock: 'absent' }); // rien n'est chargé avant un geste
+  await accueil();
+  await expect(son).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(musique).toEqual({ playing: true, clock: 'running' });
+  await aller(p, 'route');
+  await expect.poll(musique).toEqual({ playing: false, clock: 'suspended' });
+  await aller(p, 'home');
+  await expect.poll(musique).toEqual({ playing: true, clock: 'running' });
+  await son.click();
+  await expect.poll(musique).toEqual({ playing: false, clock: 'suspended' });
+  await p.reload();
+  await accueil();
+  await expect(son).toHaveAttribute('aria-pressed', 'false'); // le choix est retenu
+  expect((await musique()).playing).toBe(false);
+});
