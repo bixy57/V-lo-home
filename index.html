@@ -411,7 +411,7 @@
         <ul id="lob-riders" class="lob-riders"></ul>
         <div id="lob-call" class="lob-call hidden"><button id="lob-call-go" class="secondary wide"></button><p id="lob-call-txt" class="hint"></p></div>
         <div class="lob-invite">
-          <div class="lob-code"><small>Code du groupe</small><b id="lob-code">------</b></div>
+          <div class="lob-code"><small>Code du groupe</small><b id="lob-code">------</b><small>À côté de toi ? Fais-lui scanner le carré.</small></div>
           <canvas id="lob-qr" width="148" height="148" aria-label="QR code de l'invitation"></canvas>
           <button id="lob-share" class="secondary"><svg class="i"><use href="#i-share"/></svg> Envoyer le lien</button>
           <button id="lob-copy" class="ghost"><svg class="i"><use href="#i-copy"/></svg> Copier</button>
@@ -613,6 +613,11 @@
       <button id="ring-no" class="round no" aria-label="Refuser"><svg class="i"><use href="#i-call"/></svg></button>
       <button id="ring-yes" class="round yes" aria-label="Répondre sans caméra"><svg class="i"><use href="#i-call"/></svg></button>
       <button id="ring-cam" class="round yes" aria-label="Répondre en visio"><svg class="i"><use href="#i-camera"/></svg></button>
+    </aside>
+    <aside id="mate" class="ring-card mate hidden" role="alertdialog" aria-labelledby="mate-who">
+      <div><b id="mate-who"></b><small id="mate-what"></small></div>
+      <button id="mate-no" class="linkbtn">Plus tard</button>
+      <button id="mate-go">Rejoindre</button>
     </aside>
     <aside id="call" class="call hidden" aria-label="Appel du groupe">
       <div id="call-tiles" class="call-tiles"></div>

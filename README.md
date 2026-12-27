@@ -69,6 +69,8 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - « Rouler maintenant » crée un groupe : lien, QR code ou code à 6 caractères à envoyer, salon d'attente. Chacun touche « Je suis prêt » : quand tout le monde l'a fait, ça part tout seul. L'organisateur peut partir sans attendre les autres
 - « Prévoir une sortie » fixe un jour et une heure : le départ est automatique, et l'organisateur peut l'avancer
 - Un invité ouvre le lien, donne son prénom et rejoint ; un retardataire arrive à hauteur du groupe
+- Quand quelqu'un avec qui on a déjà roulé ouvre un groupe, l'appli propose « Rejoindre » d'elle-même, sans lien (prénoms gardés sur l'appareil)
+- En groupe, la caméra recule pour garder à l'image celui qui roule à côté ou juste derrière, chacun a un maillot différent, et le bandeau donne la distance (« Marie est 40 m derrière »)
 - « Rester groupés » rapproche les cyclistes à l'écran sans toucher à la puissance ni à la résistance
 - « Faire une séance » : les mêmes blocs au même moment pour tout le monde, chacun à ses watts selon sa FTP ; un retardataire prend la séance en cours
 - Appel en visio entre les membres du groupe, dans un coin de l'écran (salon, route et page télé) ; la caméra se coupe d'un bouton. La voix et l'image vont directement d'un appareil à l'autre ; si le réseau bloque cette liaison, elles passent après 4 s par le canal Supabase du groupe, en plus léger et sans rien stocker (`src/relay.ts`)

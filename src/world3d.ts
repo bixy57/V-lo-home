@@ -321,6 +321,9 @@ export class World3D {
   private life?: Life;
   /** course : route fermée, personne en face */
   race = false;
+  /** sortie de groupe */
+  friends = false;
+  private wide = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.soft, powerPreference: 'high-performance' });
@@ -1321,7 +1324,7 @@ export class World3D {
   private addLife() { const l = new Life(); this.scene.add(l.group); return l; }
   private lifeView(): LifeView {
     return {
-      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race,
+      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race || this.friends,
       grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'snow' || this.ambience.weather === 'fog',
     };
   }
@@ -1624,7 +1627,11 @@ export class World3D {
     // caméra de poursuite, lissée, un peu plus proche quand on accélère
     // la vitesse se lit à l'écran : plus on va vite, plus le champ s'ouvre, plus la caméra s'abaisse
     const rush = Math.min(1, Math.max(0, (vis - 3) / 12)); // 0 à 11 km/h, 1 à 54 km/h
-    const back = 4.1 - rush * 1.1, height = 1.85 - rush * 0.5;
+    // en groupe, on recule assez pour voir celui qui roule à côté ou juste derrière : sinon le premier croit être seul
+    let rear = 0;
+    if (this.friends) for (const r of this.others.values()) { const g = r.shownD - this.shownD; if (g > -10 && g < 3) rear = Math.max(rear, 2.4 - g); }
+    this.wide += (rear - this.wide) * Math.min(1, dt * 1.2);
+    const back = 4.1 - rush * 1.1 + this.wide, height = 1.85 - rush * 0.5 + this.wide * 0.1;
     const fov = (cm0(this.camMode) ? 52 + rush * 28 : 58);
     if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 1.6); this.camera.updateProjectionMatrix(); }
     const lat = myLane * 0.75;

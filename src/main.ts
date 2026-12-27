@@ -24,7 +24,7 @@ import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
 import { $, esc, ico, toast, drawElevation } from './ui';
-import { kitFor } from './kits';
+import { apart, kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
@@ -1143,7 +1143,7 @@ function resetRide() {
   running = false;
   endKeep();
   wakeLock?.release();
-  groupWk = null; endRaceMode();
+  groupWk = null; endRaceMode(); scenery.setFriends(false);
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
@@ -1375,7 +1375,7 @@ async function stopRide(quiet = false) {
     renderPlan();
   }
   startedAt = '';
-  groupWk = null; endRaceMode();
+  groupWk = null; endRaceMode(); scenery.setFriends(false);
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -2283,6 +2283,7 @@ const group = setupGroup({
     showPage('ride');
     if (startedAt) resetRide();
     groupWk = wk ? { ...wk, shift: 0 } : null;
+    scenery.setFriends(true);
     $('btn-start').click();
     routeD = joinD = fromM;
   },
@@ -2343,7 +2344,8 @@ function renderRiders() {
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
     ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];
-  const raw = [...mp.active().map((o) => ({ ...o, kit: o.kit ?? kitFor(o.id) })), ...botRiders, ...g];
+  // en petit groupe, les amis prennent la file voisine de la mienne : c'est là que la caméra les voit
+  const raw = [...mp.active().map((o) => ({ ...o, lane: group.friendly ? 0 : undefined, kit: apart(o.id, scenery.overlay.kit, o.kit) })), ...botRiders, ...g];
   lanes = assignLanes(raw, routeD, lanes);
   const others = raw.map((o) => ({ ...o, lane: lanes.get(o.id) }));
   scenery.setOthers(others);

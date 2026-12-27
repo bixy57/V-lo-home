@@ -47,7 +47,7 @@ export interface GroupHost {
   fmtTime(s: number): string;
 }
 
-const NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine';
+const NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates';
 const SAYS = ['Allez !', 'On accélère ?', 'Doucement…', 'Attendez-moi', 'Beau relais !', 'Sprint !', 'Je bois un coup', 'Bravo !'];
 const inputOf = (id: string) => $<HTMLInputElement>(id);
 
@@ -66,7 +66,8 @@ export function setupGroup(h: GroupHost) {
   let armed = false; // le départ a été donné pendant que j'étais dans le salon : je pars avec les autres, quelle que soit l'heure
 
   const name = () => localStorage.getItem(NAME)?.trim() || 'Cycliste';
-  const mine = (): string[] => { try { return JSON.parse(localStorage.getItem(MINE) ?? '[]'); } catch { return []; } };
+  const listOf = (key: string): string[] => { try { return JSON.parse(localStorage.getItem(key) ?? '[]'); } catch { return []; } };
+  const mine = () => listOf(MINE);
   const url = (e: VeloEvent) => `${location.origin}${location.pathname}?event=${e.code}`;
   const when = (ms: number) => new Date(ms).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   const rel = (ms: number) => {
@@ -99,8 +100,11 @@ export function setupGroup(h: GroupHost) {
   $('mp-rename').onclick = () => void ensureName(true);
   $('name-sheet').onclick = (e) => { if (e.target === $('name-sheet')) show('name-sheet', false); };
 
+  /** groupes quittés ou refusés : on ne les repropose pas */
+  const later = new Set<string>();
   // ---- Entrer dans un groupe ----
   async function enter(e: VeloEvent, opt: { host?: boolean; startAt?: number | null } = {}) {
+    propose(null);
     const full = e.route_points ? e : await eventFull(e.id);
     if (ev && ev.code !== full.code) leave(false);
     tabs?.postMessage(full.code);
@@ -122,6 +126,7 @@ export function setupGroup(h: GroupHost) {
     render();
   }
   function leave(refresh = true, keep = false) {
+    if (ev) later.add(ev.code); // parti exprès : ne pas le reproposer aussitôt
     mp.leave();
     mp.onGroup?.();
     ev = null; evRoute = null; evWk = null; startAt = null; started = false; finished = false; armed = false;
@@ -143,7 +148,19 @@ export function setupGroup(h: GroupHost) {
     h.standDown();
   };
   let soon = 0, nudged = false;
-  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(() => { nudge(); render(); }, 60); };
+  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(() => { greet(); nudge(); render(); }, 60); };
+  /** prénoms déjà vus dans ce groupe */
+  let met = new Set<string>(), metIn = '';
+  /** Quelqu'un arrive : on le dit pendant la sortie, et on retient son prénom pour lui proposer nos prochains groupes. */
+  function greet() {
+    if (!ev) return;
+    if (metIn !== ev.code) { metIn = ev.code; met = new Set(); }
+    const fresh = [...new Set(mp.members.filter((m) => m.id !== mp.id && !met.has(m.name)).map((m) => m.name))];
+    if (!fresh.length) return;
+    fresh.forEach((n) => met.add(n));
+    localStorage.setItem(MATES, JSON.stringify([...new Set([...fresh, ...listOf(MATES)])].slice(0, 30)));
+    if (started) toast(`${esc(names(fresh))} ${fresh.length > 1 ? 'arrivent' : 'arrive'} sur la route.`, true);
+  }
   /** Tous les autres sont prêts et on n'attend que moi : le dire, où que je sois dans l'appli. */
   function nudge() {
     const others = mp.members.filter((m) => m.id !== mp.id);
@@ -247,7 +264,7 @@ export function setupGroup(h: GroupHost) {
     mp.tell({ type: 'start', at, in: 10_000 });
     setStart(at);
   }
-  $('ev-banner').onclick = () => { if (!h.trainer()) h.openDevices(); };
+  $('ev-banner').onclick = () => { if (!h.trainer()) h.openDevices(); else if (ev && mp.members.length < 2) void share(ev); };
   $('lob-go').onclick = () => {
     if (!ev) return;
     if (started) { h.showPage('ride'); return; }
@@ -284,7 +301,7 @@ export function setupGroup(h: GroupHost) {
       toast('Ta sortie précédente est enregistrée. En route avec le groupe !');
       if (!ev || !evRoute || started) return;
     }
-    started = true;
+    started = ready = true;
     armed = false;
     power = { sum: 0, n: 0 };
     wkDone = !!evWk && startAt !== null && !stepAt(evWk, (now() - startAt) / 1000);
@@ -296,6 +313,14 @@ export function setupGroup(h: GroupHost) {
     else if (h.trainer() === 'sim') toast('Simulation : ton cycliste pédale tout seul.');
     render();
   }
+  /** Avec qui je roule, et où : l'autre peut être hors de l'image. */
+  function company(who: string[]) {
+    if (who.length > 1) return `Avec ${who.length > 3 ? `${who.length} cyclistes` : names(who)}`;
+    const o = mp.active()[0];
+    if (!o) return `${who[0]} n’est pas encore sur la route`;
+    const gap = Math.round(o.d - h.distance()), m = Math.abs(gap);
+    return m < 12 ? `Avec ${who[0]}` : `${who[0]} est ${m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`} ${gap > 0 ? 'devant' : 'derrière'}`;
+  }
   /** Rattrapage : à l'arrivée d'une première position, je me place à hauteur du groupe. */
   function joinPack() {
     if (!catchUp) return;
@@ -306,7 +331,11 @@ export function setupGroup(h: GroupHost) {
   function tick() {
     if (!ev || !evRoute) return;
     // un retardataire apprend l'heure de départ par la fiche des autres
-    if (startAt === null) { const s = mp.members.find((m) => m.startAt)?.startAt; if (s) setStart(s, Date.now() - enteredAt > 8000); }
+    if (startAt === null) {
+      const s = mp.members.find((m) => m.startAt)?.startAt;
+      if (s) setStart(s, Date.now() - enteredAt > 8000);
+      if (s && s < now() && ready && h.trainer()) void begin(true); // déjà prêt en arrivant : je file rejoindre les autres
+    }
     // sortie prévue, mais les autres sont partis plus tôt : je pars avec eux
     else if (!started && !armed && startAt > now() + 15_000) { const s = mp.members.find((m) => m.id !== mp.id && m.startAt && m.startAt < startAt! - 15_000)?.startAt; if (s) setStart(s, Date.now() - enteredAt > 8000); }
     autoGo();
@@ -338,12 +367,14 @@ export function setupGroup(h: GroupHost) {
       return;
     }
     joinPack();
+    const with_ = mp.members.filter((m) => m.id !== mp.id).map((m) => m.name);
     show('ev-banner', onRoute && !finished);
     if (onRoute && !finished) {
       if (h.running()) { power.sum += h.power() / 4; power.n += 0.25; }
       const t = Math.max(0, Math.round(-dt));
-      banner.classList.toggle('warn', !h.trainer());
-      banner.textContent = !h.trainer() ? 'Touche ici : home trainer ou simulation' : ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status === 'on' ? `Avec le groupe · ${mp.members.length}` : 'Réseau perdu, je réessaie…';
+      const alone = !with_.length && mp.status === 'on' && ev.kind === 'sortie';
+      banner.classList.toggle('warn', !h.trainer() || alone);
+      banner.textContent = !h.trainer() ? 'Touche ici : home trainer ou simulation' : ev.kind === 'course' ? `Course · ${h.fmtTime(t)}` : mp.status !== 'on' ? 'Réseau perdu, je réessaie…' : alone ? 'Tu es seul ici. Touche pour inviter' : company(with_);
       if (evWk && !wkDone && t >= totalDuration(evWk)) { wkDone = true; toast('Séance terminée, bravo ! Tu peux continuer à rouler avec le groupe.', true); }
       if (h.distance() >= evRoute.lengthM - 1) {
         finished = true;
@@ -407,6 +438,39 @@ export function setupGroup(h: GroupHost) {
       }
     } catch { ul.innerHTML = '<li class="hint">La liste ne répond pas. Vérifie ta connexion internet.</li>'; }
   }
+  // ---- Quelqu'un avec qui j'ai déjà roulé ouvre un groupe : le proposer, sans lien ni code ----
+  let offer: VeloEvent | null = null, looking = false;
+  async function lookForMates() {
+    if (ev || looking || document.visibilityState !== 'visible' || !mp.available) return;
+    const mates = listOf(MATES), codes = mine();
+    if (!mates.length && !codes.length) return;
+    looking = true;
+    try {
+      const open_ = (await upcomingEvents()).filter((e) => isOpenGroup(e) && now() - Date.parse(e.created_at) < 45 * 60e3 && e.created_by !== name()
+        && !later.has(e.code) && (mates.includes(e.created_by) || codes.includes(e.code)));
+      propose(ev ? null : open_[open_.length - 1] ?? null);
+    } catch { /* hors ligne : au prochain passage */ } finally { looking = false; }
+  }
+  function propose(e: VeloEvent | null) {
+    if (e && offer?.code !== e.code) navigator.vibrate?.(200);
+    offer = e;
+    show('mate', !!e);
+    if (!e) return;
+    $('mate-who').textContent = `${e.created_by} t’attend pour rouler`;
+    $('mate-what').textContent = e.route_name;
+  }
+  $('mate-no').onclick = () => { if (offer) later.add(offer.code); propose(null); };
+  $('mate-go').onclick = async () => {
+    const e = offer;
+    if (!e) return;
+    propose(null);
+    await ensureName();
+    await tryEnter(e);
+    if (ev?.code === e.code) getReady();
+  };
+  setInterval(() => void lookForMates(), 15_000);
+  document.addEventListener('visibilitychange', () => void lookForMates());
+
   async function tryEnter(e: VeloEvent) {
     try { await enter(e); h.showPage('group'); } catch (err) { toast(`Impossible d’ouvrir ce groupe : ${esc((err as Error).message)}`); }
   }
@@ -570,6 +634,7 @@ export function setupGroup(h: GroupHost) {
   renderMe();
   render();
   void renderList();
+  void lookForMates();
   const c = new URLSearchParams(location.search).get('event');
   if (c) void guest(c);
   else {
