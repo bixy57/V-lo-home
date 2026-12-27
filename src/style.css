@@ -541,6 +541,7 @@ html[data-theme='light'] .search { background: #fff; }
 .steps { margin: 10px 0; padding-left: 1.3em; } .steps li { margin: 6px 0; }
 
 /* Course */
+#rc-other { margin: -6px 0 16px; } #rc-found { margin: 12px 0; max-height: 58dvh; overflow-y: auto; align-content: start; } #rc-found .hint { grid-column: 1 / -1; }
 .rc-list button { align-items: flex-start; text-align: left; padding: 10px 14px; min-height: 60px; }
 .seg2.three { grid-template-columns: repeat(3, 1fr); } .seg2.three button { padding: 10px 4px; }
 .re-title { font-size: 2.6rem; }

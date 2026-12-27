@@ -89,7 +89,7 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - En cas de coupure réseau, la sortie continue et la connexion se rétablit seule
 
 ## Course
-- « Faire une course », sur l'accueil : circuit, 3, 8 ou 19 coureurs virtuels, trois niveaux par rapport à ta FTP, départ en grille, peloton groupé jusqu'au dernier kilomètre puis chacun à son vrai niveau (à « Serré », le meilleur est 10 % plus fort que toi), classement à l'arrivée
+- « Faire une course », sur l'accueil : circuit (tes dernières boucles, ceux de l'appli, ou n'importe quel parcours avec « Autre parcours »), 3, 8 ou 19 coureurs virtuels, trois niveaux par rapport à ta FTP, départ en grille, peloton groupé jusqu'au dernier kilomètre puis chacun à son vrai niveau (à « Serré », le meilleur est 10 % plus fort que toi), classement à l'arrivée
 - Le peloton se lâche à la pédale : chacun tient environ 10 % au-dessus de son niveau, puis craque ; le meilleur part en dernier, et ils reviennent quand tu relâches
 - Avec le home trainer ou en simulation (boutons moins et plus, ou flèches du clavier, pour l'effort)
 - En sortie libre, séance ou ERG, des compagnons roulent avec toi (nombre réglé dans Parcours › Partenaires virtuels)

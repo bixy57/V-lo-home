@@ -19,7 +19,7 @@ import { setupGroup } from './group';
 import { setupCall } from './callui';
 import { setupReady } from './ready';
 import { now as clock } from './clock';
-import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
+import { RACES, raceKey, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
@@ -2562,15 +2562,52 @@ function endRaceMode() {
 function openRace() {
   if (startedAt) { toast('Termine d’abord ta sortie en cours.'); showPage('ride'); return; }
   if (group.live || mp.racing) { toast('Quitte d’abord ton groupe pour faire une course en solo.'); return; }
+  raceFind = false;
   renderRaceSheet();
   $('race-sheet').classList.remove('hidden');
 }
+/** Un circuit proposé pour la course : une boucle de l'appli, une trace à moi, ou le parcours déjà ouvert. */
+interface RacePick { key: string; name: string; info: string; km: number; lib?: LibraryRoute; mine?: MyRoute; laps: number }
+let raceFind = false; // la liste complète est ouverte
+const frKm = (km: number) => `${Math.round(km) || 1} km`;
+const isRace = (id: string) => RACES.some((c) => c.id === id);
+function racePicks(): RacePick[] {
+  const ofLib = (r: LibraryRoute): RacePick => {
+    const km = knownKm(r) ?? approxKm(r);
+    return { key: raceKey({ id: r.id, laps: 1 }), name: r.name, info: `${frKm(km)}, ${libEffort(r).toLowerCase()}`, km, lib: r, laps: 1 };
+  };
+  const mine = mineAll.map((m): RacePick => ({ key: `mine:${m.id}`, name: m.name, info: `${frKm(m.km)}, à toi`, km: m.km, mine: m, laps: 1 }));
+  // d'abord les boucles : on y repasse devant la ligne de départ, comme sur une vraie course
+  const real = LIBRARY.filter((r) => !isRace(r.id)).map(ofLib).sort((a, b) => Number(!!b.lib!.loop) - Number(!!a.lib!.loop) || a.km - b.km);
+  const circuits = RACES.map((c): RacePick => { const lib = LIBRARY.find((r) => r.id === c.id)!; return { key: raceKey(c), name: c.name, info: c.info, km: (knownKm(lib) ?? approxKm(lib)) * c.laps, lib, laps: c.laps }; });
+  const all = [...mine, ...real, ...circuits];
+  if (route && !all.some((p) => p.name === route!.name || route!.name.startsWith(`${p.name}, `))) all.unshift({ key: 'now', name: route.name, info: `${frKm(route.lengthM / 1000)}, ton parcours ouvert`, km: route.lengthM / 1000, laps: 1 });
+  return all;
+}
+/** Cinq circuits au plus : celui qui est choisi, mes dernières boucles, puis les circuits de l'appli. */
+function shortPicks(all: RacePick[]): RacePick[] {
+  const base = [
+    ...all.filter((p) => p.key === 'now'),
+    ...recents.map((r) => all.find((p) => p.name === r.name && p.laps === 1)).filter((p): p is RacePick => !!p && !(p.lib && isRace(p.lib.id))).slice(0, 2),
+    ...RACES.map((c) => all.find((p) => p.key === raceKey(c))!),
+  ].slice(0, 5);
+  const sel = all.find((p) => p.key === raceCfg.course)!;
+  return base.includes(sel) ? base : [sel, ...base.slice(0, 4)];
+}
+const pickHtml = (p: RacePick) => `<button data-v="${esc(p.key)}" class="${p.key === raceCfg.course ? 'on' : ''}"><b>${esc(p.name)}</b><span>${esc(p.info)}</span></button>`;
+function renderRaceFound(all = racePicks()) {
+  const q = $<HTMLInputElement>('rc-q').value;
+  const hits = all.filter((p) => matches(q, p.km, p.name, p.lib?.description, p.lib?.region, p.lib?.dept, p.mine && 'mes parcours'));
+  $('rc-found').innerHTML = hits.map(pickHtml).join('') || '<p class="hint">Aucun parcours trouvé. Essaie une ville ou une distance.</p>';
+}
 function renderRaceSheet() {
-  const own = route && !RACES.some((r) => route!.name.startsWith(r.name)) ? route : undefined;
-  if (raceCfg.course === RACES.length && !own) raceCfg.course = 0;
-  $('rc-course').innerHTML = [...RACES.map((r) => `<b>${r.name}</b><span>${r.info}</span>`), ...(own ? [`<b></b><span>${(own.lengthM / 1000).toFixed(1).replace('.', ',')} km, ton parcours choisi</span>`] : [])]
-    .map((h, i) => `<button data-v="${i}" class="${i === raceCfg.course ? 'on' : ''}">${h}</button>`).join('');
-  if (own) $('rc-course').lastElementChild!.querySelector('b')!.textContent = own.name;
+  const all = racePicks();
+  if (!all.some((p) => p.key === raceCfg.course)) raceCfg.course = raceKey(RACES[0]);
+  $('rc-course').innerHTML = shortPicks(all).map(pickHtml).join('');
+  $('rc-other').textContent = `Autre parcours (${all.length})`;
+  $('rc-main').classList.toggle('hidden', raceFind);
+  $('rc-find').classList.toggle('hidden', !raceFind);
+  if (raceFind) renderRaceFound(all);
   document.querySelectorAll<HTMLElement>('#rc-n button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === raceCfg.n));
   document.querySelectorAll<HTMLElement>('#rc-level button').forEach((b) => b.classList.toggle('on', b.dataset.v === raceCfg.level));
   const real = !!trainer?.connected && !isSim();
@@ -2579,7 +2616,10 @@ function renderRaceSheet() {
   $('rc-hint').textContent = real ? 'Pédale pour avancer : reste dans les roues pour t’abriter, garde des forces pour le sprint.'
     : 'Sans home trainer, tu règles ton effort avec les boutons moins et plus, ou les flèches du clavier.';
 }
-$('rc-course').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.course = Number(b.dataset.v); renderRaceSheet(); } };
+$('rc-course').onclick = $('rc-found').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.course = b.dataset.v!; raceFind = false; renderRaceSheet(); } };
+$('rc-other').onclick = () => { $<HTMLInputElement>('rc-q').value = ''; raceFind = true; renderRaceSheet(); $('rc-found').scrollTop = 0; };
+$('rc-back').onclick = () => { raceFind = false; renderRaceSheet(); };
+$('rc-q').oninput = () => renderRaceFound();
 $('rc-n').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.n = Number(b.dataset.v); renderRaceSheet(); } };
 $('rc-level').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.level = b.dataset.v as RaceLevel; renderRaceSheet(); } };
 $('rc-cancel').onclick = () => $('race-sheet').classList.add('hidden');
@@ -2592,16 +2632,16 @@ $('rc-go').onclick = async () => {
     saveRaceCfg(raceCfg);
     if (!trainer?.connected) await startSimulation();
     if (trainer instanceof SimulatedTrainer) { trainer.simMode = 'auto'; trainer.autoPct = 90; } // effort de course, réglable en route
-    const c = RACES[raceCfg.course];
-    let r = route;
-    if (c) {
-      const lib = LIBRARY.find((x) => x.id === c.id)!;
-      r = parseGpx(await fetchLibraryGpx(lib), lib.name);
+    const c = racePicks().find((p) => p.key === raceCfg.course);
+    let r = c?.key === 'now' ? route : undefined;
+    if (c?.mine) r = parseGpx(c.mine.gpx, c.mine.name);
+    else if (c?.lib) {
+      r = parseGpx(await fetchLibraryGpx(c.lib), c.lib.name);
       if (c.laps > 1) r = { ...stretchRoute(r, r.lengthM * c.laps - 5), name: `${c.name}, ${c.laps} tours` };
     }
     if (!r) throw new Error('parcours introuvable');
     race = { level: LEVELS[raceCfg.level], n: raceCfg.n, state: 'grid', done: new Map(), name: `Course · ${r.name}` };
-    $('minimap').classList.toggle('hidden', !!c);
+    $('minimap').classList.toggle('hidden', !!c?.lib?.virtual); // parcours imaginaire : pas de vraie carte
     selectMode('route');
     await useRoute(r);
     scenery.setRace(true);

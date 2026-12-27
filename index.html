@@ -913,8 +913,15 @@
     <div id="race-sheet" class="sheet hidden">
       <div class="sheet-body inv">
         <h2 class="sheet-title">Faire une course</h2>
+        <div id="rc-find" class="hidden">
+          <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="rc-q" type="search" placeholder="Une ville, un col, une distance" aria-label="Chercher un circuit" autocomplete="off" enterkeyhint="search" /></label>
+          <div id="rc-found" class="seg2 rc-list"></div>
+          <button id="rc-back" class="big ghost">Retour</button>
+        </div>
+        <div id="rc-main">
         <h4 class="g-sub">Circuit</h4>
         <div id="rc-course" class="seg2 rc-list"></div>
+        <button id="rc-other" class="ghost wide">Autre parcours</button>
         <h4 class="g-sub">Adversaires</h4>
         <div id="rc-n" class="seg2 three"><button data-v="3"><b>3</b><span>échappée</span></button><button data-v="8"><b>8</b><span>petit groupe</span></button><button data-v="19"><b>19</b><span>peloton</span></button></div>
         <h4 class="g-sub">Leur niveau</h4>
@@ -923,6 +930,7 @@
         <button id="rc-go" class="big">Prendre le départ</button>
         <button id="rc-connect" class="big ghost">Connecter mon home trainer</button>
         <button id="rc-cancel" class="linkbtn center">Annuler</button>
+        </div>
       </div>
     </div>
 
