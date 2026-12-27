@@ -38,7 +38,7 @@ export interface Bot extends Legs {
   pace?: number;
 }
 
-const NAMES = ['Lou', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];
+const NAMES = ['Micil', 'Sam', 'Noa', 'Max', 'Léo', 'Zoé', 'Tom', 'Inès', 'Hugo', 'Lina', 'Jules', 'Emma', 'Paul', 'Rose', 'Nils', 'Lise', 'Yann', 'Clara', 'Théo'];
 /** Niveau relatif à ta FTP/kg : le premier est le meilleur, 10 % plus fort que toi ; les autres roulent autour de ton niveau. */
 export const BEST = 1.1;
 const LEVELS = [BEST, 0.95, 1.0, 0.9, 1.04, 0.97, 0.88, 1.02, 0.93, 0.99, 0.86, 1.05, 0.96, 0.91, 1.01, 0.87, 0.98, 0.94, 1.03];
