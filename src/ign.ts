@@ -53,8 +53,22 @@ const thin = (r: XY[], gap: number) => { const out: XY[] = []; for (const p of r
 
 const PLACES: [RegExp, PlaceKind][] = [[/^Mairie/, 'mairie'], [/^Caserne de pompiers/, 'pompiers'], [/^Gendarmerie/, 'gendarmerie'], [/^(Police|Commissariat)/, 'police'], [/^Enseignement (primaire|secondaire)|^(Collège|Lycée)/, 'ecole'], [/^Hôtel$/, 'hotel']];
 
+/** Vrai si la moitié du parcours au moins suit des routes connues (à 45 m près). */
+function along(path: XY[], roads: Feature[], xy: (p: number[]) => XY) {
+  const S = 30, on = new Set<string>();
+  for (const f of roads) {
+    const g = f.geometry; if (!g) continue;
+    for (const l of (g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []) as number[][][]) for (let i = 0; i + 1 < l.length; i++) {
+      const a = xy(l[i]), b = xy(l[i + 1]), n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 15));
+      for (let q = 0; q <= n; q++) on.add(`${Math.floor((a[0] + ((b[0] - a[0]) * q) / n) / S)},${Math.floor((a[1] + ((b[1] - a[1]) * q) / n) / S)}`);
+    }
+  }
+  const near = path.filter(([x, y]) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (on.has(`${Math.floor(x / S) + i},${Math.floor(y / S) + j}`)) return true; return false; });
+  return near.length * 2 >= path.length;
+}
+
 /** Morceau du parcours d'après l'IGN ; rien si l'on est hors de France. */
-export async function fromIgn(route: Route, from: number, to: number, signal: AbortSignal): Promise<RealData | undefined> {
+export async function fromIgn(route: Route, from: number, to: number, signal: AbortSignal, here = true): Promise<RealData | undefined> {
   const o = route.points[0], k = kxAt(o.lat), path: XY[] = [];
   let la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
   for (let d = from; ; d = Math.min(to, d + 40)) {
@@ -67,6 +81,8 @@ export async function fromIgn(route: Route, from: number, to: number, signal: Ab
   const M = 450, box = [la0 - M / KZ, lo0 - M / k, la1 + M / KZ, lo1 + M / k].map((v) => v.toFixed(5)).join(',');
   const names = Object.keys(LAYERS), got = await Promise.all(names.map((n) => layer(n, box, signal))), L = Object.fromEntries(names.map((n, i) => [n, got[i]]));
   if (!L.batiment.length && !L.troncon_de_route.length) return undefined;
+  // passé la frontière, l'IGN ne connaît plus que quelques routes isolées : ce n'est pas un décor
+  if (here && !along(path, L.troncon_de_route, (p) => [(p[0] - o.lon) * k, (p[1] - o.lat) * KZ])) return undefined;
 
   const X0 = (lo0 - o.lon) * k - M, X1 = (lo1 - o.lon) * k + M, Y0 = (la0 - o.lat) * KZ - M, Y1 = (la1 - o.lat) * KZ + M;
   const xy = (p: number[]): XY => [(p[0] - o.lon) * k, (p[1] - o.lat) * KZ];

@@ -6,6 +6,7 @@ import { fromIgn } from './ign';
 import { findSpans, type Spans } from './spans';
 import { scan } from './lidar';
 import { facades } from './facade';
+import { abroad, beside, neighbourBridges, neighbours, zoneOf } from './voisins';
 
 /** Suite de points en décimètres depuis l'origine (x vers l'est, y vers le nord), codés en écarts successifs. */
 type Ring = number[];
@@ -14,6 +15,8 @@ export interface RealData {
   lat: number; lon: number;
   /** partie du parcours couverte (m) ; absent : tout */
   from?: number; to?: number;
+  /** pays, si ce n'est pas la France */
+  land?: 'de';
   /** bâtiments : genre, hauteur (dm), toit, couleur du toit, couleur des murs, contour ;
    *  puis, si l'IGN les donne : hauteur du toit au-dessus des murs (dm, -1 inconnue ; la hauteur est alors celle des murs), étages (0 inconnu), style (voir STYLE) */
   b: [string | 0, number, string | 0, string | 0, string | 0, Ring, number?, number?, number?,
@@ -71,7 +74,8 @@ export class Dem {
     }
     if (want.size > 90) return undefined; // parcours immense : trop à télécharger
     const dem = new Dem(), o = route.points[0];
-    const spans = covered(o.lat, o.lon) ? findSpans(route, AbortSignal.timeout(7000)).then((s) => { dem.spans = s; }, () => {}) : undefined;
+    const spans = covered(o.lat, o.lon) ? Promise.all([findSpans(route, AbortSignal.timeout(7000)).catch(() => undefined), neighbourBridges(route, AbortSignal.timeout(7000)).catch(() => [])])
+      .then(([s, next]) => { if (s || next.length) dem.spans = { decks: s?.decks ?? [], overs: [...(s?.overs ?? []), ...next] }; }) : undefined;
     const list = [...want];
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
@@ -379,17 +383,37 @@ export class RealStream {
     // parcours livré : en France, maisons et forêts viennent de l'IGN, plus fidèle ; le fichier livré garde le reste, et tout si l'IGN ne répond pas
     const rich = !!all && !all.m?.length && covered(all.lat, all.lon);
     if (all && !rich) { this.push(all); this.state = 'done'; return; }
-    const n = Math.max(1, Math.ceil(this.route.lengthM / CHUNK)), todo = new Set(Array.from({ length: n }, (_, i) => i)), fails = new Map<number, number>();
+    const zone = await zoneOf(this.route).catch(() => undefined);
+    // morceaux de 3 km, coupés aussi à la frontière : chaque côté a ses propres sources
+    const cuts = [0];
+    for (let d = CHUNK; d < this.route.lengthM; d += CHUNK) cuts.push(d);
+    if (zone) for (let d = 25, was = abroad(zone, this.route, 0); d < this.route.lengthM; d += 25) { const now = abroad(zone, this.route, d); if (now !== was) { was = now; cuts.push(d); } }
+    cuts.sort((x, y) => x - y);
+    const starts = cuts.filter((d, i) => !i || d - cuts[i - 1] > 0), end = (i: number) => starts[i + 1] ?? this.route.lengthM;
+    const todo = new Set(starts.keys()), fails = new Map<number, number>();
     const store = await caches.open(CACHE).catch(() => undefined);
     void caches.delete('vraies-rues-1').catch(() => {});
     while (todo.size && !this.stop.signal.aborted) {
-      const here = Math.floor(this.d / CHUNK);
+      let here = 0; while (here + 1 < starts.length && starts[here + 1] <= this.d) here++;
       const i = [...todo].sort((a, b) => (a < here ? 1e6 : 0) + a - (b < here ? 1e6 : 0) - b)[0];
       // assez d'avance : on ne sollicite pas le serveur pour des kilomètres peut-être jamais roulés
-      if (i > here + 3) { await new Promise((r) => setTimeout(r, 3000)); continue; }
-      const from = i * CHUNK, to = Math.min(this.route.lengthM, from + CHUNK), q = query(this.route, from, to);
+      if (starts[i] - this.d > 3 * CHUNK) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+      const from = starts[i], to = end(i), q = query(this.route, from, to);
       const key = `./vraies-rues/${await hash(q)}`;
       try {
+        if (zone) { // pays voisin : décor livré avec l'appli ; vu aussi depuis la France quand on longe la frontière
+          const there = abroad(zone, this.route, (from + to) / 2), got = await neighbours(zone, this.route, from, to, this.stop.signal).catch((e) => { if (there) throw e; return []; });
+          if (this.stop.signal.aborted) return;
+          if (there && !got.length) throw new Error('décor voisin indisponible');
+          for (const g of got) this.push(there ? g : { ...g, from: 0, to: -100 }); // to négatif : ne couvre pas ce bout de route
+          if (there) {
+            todo.delete(i);
+            // maisons françaises en face, sans relevé laser ni commerces
+            if (beside(zone, this.route, from, to)) void fromIgn(this.route, from, to, this.stop.signal, false).then((c) => { if (c && !this.stop.signal.aborted) this.push(c); }, () => {});
+            first();
+            continue;
+          }
+        }
         let c = await store?.match(key).then((r) => r?.json() as Promise<RealData> | undefined), fresh = !c, whole = false;
         const ign = !c && await fromIgn(this.route, from, to, this.stop.signal).catch(() => undefined);
         // relevé laser : quatorze secondes au plus, sinon le décor s'en passe cette fois
