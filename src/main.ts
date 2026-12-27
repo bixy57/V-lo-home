@@ -1,4 +1,5 @@
-import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, BikeData, CalibrationEvent } from './ftms';
+import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, BikeData, CalibrationEvent } from './ftms';
+import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
@@ -42,11 +43,14 @@ import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, V
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
 type Mode = 'free' | 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
-type AnyTrainer = Trainer | SimulatedTrainer;
+type AnyTrainer = Trainer | SimulatedTrainer | Treadmill | ManualBelt;
 
 // ---- État ----
 const live: BikeData = {};
 let trainer: AnyTrainer | undefined;
+/** Le tapis de course, si c'est lui qui est branché : on avance alors à la vitesse de la bande, sans watts. */
+const belt = () => (trainer instanceof Treadmill || trainer instanceof ManualBelt ? trainer : undefined);
+let sport: 'run' | undefined; // sport de la sortie en cours
 let hrStrap: HeartRateStrap | undefined;
 let mode: Mode = 'free';
 let ergTarget = Number(localStorage.getItem('ergTarget') ?? 150);
@@ -153,10 +157,15 @@ function setStatus() {
   $('h-connect-txt').textContent = t ? `${trainer instanceof SimulatedTrainer ? 'Simulation active' : `Connecté · ${trainer!.name}`}${hrStrap?.connected ? ' · ceinture cardio' : ''}` : 'Home trainer non connecté';
   $('h-connect').querySelector('b')!.textContent = t ? 'Appareils' : 'Connecter';
   $('chip-hr').classList.toggle('on', !!hrStrap?.connected);
-  const realT = t && !(trainer instanceof SimulatedTrainer);
+  const b = trainer?.connected ? belt() : undefined;
+  const realT = t && !b && !(trainer instanceof SimulatedTrainer);
+  document.body.classList.toggle('on-belt', !!b);
+  $('btn-belt').classList.toggle('connected', !!b);
+  $('tile-belt').textContent = b ? (b instanceof ManualBelt ? 'Vitesse à la main' : `Connecté · ${b.name}`) : 'Rechercher';
+  if (!!scenery.overlay.kit.run !== !!b) applyKit();
   $('btn-trainer').classList.toggle('connected', realT);
-  $('btn-sim').classList.toggle('connected', t && !realT);
-  $('btn-sim').querySelector('.tile-state')!.textContent = t && !realT ? 'Active' : 'Lancer';
+  $('btn-sim').classList.toggle('connected', isSim());
+  $('btn-sim').querySelector('.tile-state')!.textContent = isSim() ? 'Active' : 'Lancer';
   $('tile-trainer').textContent = realT ? `Connecté · ${trainer!.name}` : 'Rechercher';
   $('btn-pm').classList.toggle('connected', !!powerMeter?.connected);
   $('tile-pm').textContent = powerMeter?.connected ? `Connecté · ${powerMeter.name} (prioritaire)` : 'Rechercher';
@@ -167,7 +176,7 @@ function setStatus() {
   $('tmode-climb-sub').textContent = `Puissance cible qui monte avec la pente · délai ${climbDelay} s`;
   $('btn-hr').classList.toggle('connected', !!hrStrap?.connected);
   $('tile-hr').textContent = hrStrap?.connected ? `Connecté · ${hrStrap.name}` : 'Rechercher';
-  $<HTMLButtonElement>('btn-calib').disabled = !t;
+  $<HTMLButtonElement>('btn-calib').disabled = !t || !!b;
   void h;
 }
 
@@ -182,7 +191,7 @@ function calibUi(step: string, hint: string, cls = '') {
   $('calib-cancel').textContent = cls ? 'Fermer' : 'Annuler';
 }
 $('btn-calib').onclick = async () => {
-  if (!trainer?.connected || calibrating) return;
+  if (!trainer?.connected || belt() || calibrating) return;
   if (running) { alert('Mets d’abord ta sortie en pause.'); return; }
   if (trainer.spinDownSupported === false) {
     calibUi('Pas nécessaire', 'Ton home trainer n’annonce pas d’étalonnage en Bluetooth : il se calibre tout seul. Si besoin, fais-le depuis l’appli du fabricant.', 'ok');
@@ -197,14 +206,14 @@ $('btn-calib').onclick = async () => {
     else { calibrating = false; calibUi('Échec', e.message, 'err'); }
   };
   try {
-    await trainer.calibrate(onEvent);
+    await (trainer as Trainer | SimulatedTrainer).calibrate(onEvent);
   } catch (e) {
     calibrating = false;
     calibUi('Échec', `Le home trainer a refusé l’étalonnage (${(e as Error).message}).`, 'err');
   }
 };
 $('calib-cancel').onclick = async () => {
-  if (calibrating) { await trainer?.cancelCalibration().catch(() => {}); calibrating = false; lastSent = ''; applyResistance(); }
+  if (calibrating) { await (trainer as Trainer | SimulatedTrainer | undefined)?.cancelCalibration().catch(() => {}); calibrating = false; lastSent = ''; applyResistance(); }
   $('calib-panel').classList.add('hidden');
 };
 
@@ -217,7 +226,7 @@ function calibReminder() {
 }
 let calibNagged = false;
 setInterval(() => {
-  if (calibNagged || !running || elapsed < 600 || isSim() || !trainer?.connected) return;
+  if (calibNagged || !running || elapsed < 600 || isSim() || belt() || !trainer?.connected) return;
   const last = Number(localStorage.getItem('lastCalib') ?? 0);
   if (!last || Date.now() - last > 14 * 864e5) { calibNagged = true; toast('Tu es chaud : c’est le bon moment pour étalonner (mets en pause, Appareils › Étalonnage).', true); }
 }, 5000);
@@ -279,6 +288,7 @@ function simCadence() {
 let dataAt = 0, pmAt = 0;
 function onData(d: BikeData) {
   dataAt = Date.now();
+  if (hrStrap?.connected) delete d.heartRate; // la ceinture est plus juste que les poignées
   if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
   if (isSim() && !gearUsed()) d.cadenceRpm = simCadence();
   if (d.powerW !== undefined && !isSim()) d.powerW = corrected(d.powerW);
@@ -295,33 +305,42 @@ function btWhy(e: unknown, what: string) {
   const { name, message } = e as Error;
   if (name === 'NotFoundError' && /adapter/i.test(message)) return 'Le Bluetooth est éteint : allume-le, puis recommence.';
   if (name === 'NotFoundError') return `Aucun appareil choisi. ${what} absent de la liste ? Réveille-le, ferme les autres applis qui s’en servent, puis recommence.`;
+  if (name === 'NoBeltError') return 'Cet appareil n’envoie pas de vitesse lisible. Choisis le tapis dans la liste, ou règle la vitesse à la main.';
   if (name === 'NotAllowedError' || name === 'SecurityError') return 'Le Bluetooth est refusé. Autorise « Appareils à proximité » pour Chrome dans les réglages du téléphone, puis recommence.';
   return `${what} : la connexion a échoué. Rapproche-toi, ferme les autres applis qui s’en servent, puis recommence.`;
 }
-/** Renvoie ce qui a raté, ou rien si le home trainer est branché. */
-async function connectTrainer(): Promise<string | undefined> {
+/** Changer d'appareil pendant que la bande tourne laisserait le tapis sans commande. */
+function beltBusy() {
+  if (!(trainer instanceof Treadmill && trainer.connected && trainer.drives && trainer.moving)) return false;
+  toast('Arrête d’abord la bande du tapis.');
+  return true;
+}
+/** Renvoie ce qui a raté, ou rien si l'appareil est branché. */
+const connectTrainer = () => plug(new Trainer(onData), 'Home trainer');
+async function plug(t: Trainer | Treadmill, what: string): Promise<string | undefined> {
+  if (beltBusy()) return 'Arrête d’abord la bande du tapis.';
   try {
-    const t = new Trainer(onData);
     t.onLink = (on) => {
       setStatus(); renderSim();
-      diag(on ? 'Home trainer : liaison active' : 'Home trainer : liaison coupée');
+      diag(`${what} : liaison ${on ? 'active' : 'coupée'}`);
       if (on) {
-        if (linkLost) toast('Home trainer rebranché');
+        if (linkLost) toast(`${what} rebranché`);
         linkLost = false;
         lastSent = ''; applyResistance(); // il a pu oublier la consigne
-      } else if (t.reconnecting || running) { linkLost = true; toast('Home trainer déconnecté, je le rebranche…'); }
+      } else if (t.reconnecting || running) { linkLost = true; toast(`${what} déconnecté, je le rebranche…`); }
     };
     await t.connect();
-    if (trainer instanceof Trainer) trainer.replacedBy(t); else trainer?.disconnect();
-    diag(`Home trainer connecté : ${t.name}`);
+    if (trainer instanceof SteadyDevice) trainer.replacedBy(t); else trainer?.disconnect();
+    diag(`${what} connecté : ${t.name}`);
     trainer = t;
+    if (t instanceof Treadmill) onBelt(); else sessionStorage.removeItem('sim');
     lastSent = '';
     setStatus();
     applyResistance();
   } catch (e) {
     $('status').textContent = `Échec de connexion : ${(e as Error).message}`;
-    diag(`✗ home trainer : ${(e as Error).message}`);
-    return btWhy(e, 'Home trainer');
+    diag(`✗ ${what} : ${(e as Error).message}`);
+    return btWhy(e, what);
   }
 }
 $('btn-trainer').onclick = async () => {
@@ -331,6 +350,70 @@ $('btn-trainer').onclick = async () => {
   }
   if (!(await connectTrainer())) calibReminder();
 };
+
+// ---- Tapis de course ----
+/** Un tapis vient d'être branché : plus de watts, on affiche l'allure. */
+function onBelt() {
+  sessionStorage.removeItem('sim');
+  powerHist.length = 0;
+  Object.assign(live, { powerW: undefined, cadenceRpm: undefined });
+  if (mode === 'erg' || mode === 'slope' || mode === 'ftp') selectMode('free'); // réglages du home trainer, sans effet sur un tapis
+}
+async function connectBelt(all: boolean) {
+  const t = new Treadmill(onData, all);
+  t.display = () => ({ seconds: elapsed, meters: distance, hr: live.heartRate });
+  t.onNote = (m) => toast(m);
+  return plug(t, 'Tapis');
+}
+async function beltByHand() {
+  if (beltBusy()) return;
+  trainer?.disconnect();
+  const b = new ManualBelt(onData);
+  await b.connect();
+  trainer = b;
+  onBelt();
+  setStatus(); renderSim(); renderEffort();
+}
+let beltWhy = '';
+function renderBeltSheet() {
+  const b = trainer?.connected ? belt() : undefined, hasBt = 'bluetooth' in navigator;
+  const real = b instanceof Treadmill ? b : undefined;
+  $('belt-state').textContent = beltWhy || (real ? `${real.name} est connecté.${real.drives ? ' Les touches de la console marchent toujours : START, STOP, vitesse et pente.' : ' Règle la vitesse sur le tapis.'}`
+    : b ? 'Pendant la course, règle avec moins et plus la vitesse affichée par ton tapis.'
+    : hasBt ? 'Allume le tapis et ferme son appli, puis choisis-le dans la liste qui s’ouvre.' : 'Ce navigateur ne sait pas se connecter en Bluetooth. Ouvre l’appli dans Chrome, ou règle la vitesse à la main.');
+  $('belt-state').classList.toggle('warnbox', !!beltWhy);
+  $('belt-key').classList.toggle('hidden', !real?.drives);
+  $('belt-find').classList.toggle('hidden', !!b || !hasBt);
+  $('belt-all').classList.toggle('hidden', !!b || !hasBt);
+  $('belt-hand').classList.toggle('hidden', !!b);
+  $('belt-ok').classList.toggle('hidden', !b);
+  $('belt-off').classList.toggle('hidden', !b);
+}
+function openBelt() { beltWhy = ''; renderBeltSheet(); $('belt-sheet').classList.remove('hidden'); }
+const closeBelt = () => $('belt-sheet').classList.add('hidden');
+async function findBelt(all: boolean) {
+  for (const id of ['belt-find', 'belt-all']) $<HTMLButtonElement>(id).disabled = true;
+  $('belt-state').textContent = 'Connexion au tapis…';
+  beltWhy = '';
+  try { beltWhy = (await connectBelt(all)) ?? ''; } finally {
+    for (const id of ['belt-find', 'belt-all']) $<HTMLButtonElement>(id).disabled = false;
+    renderBeltSheet();
+  }
+}
+$('belt-find').onclick = () => void findBelt(false);
+$('belt-all').onclick = () => void findBelt(true);
+$('belt-hand').onclick = () => { beltWhy = ''; void beltByHand().then(renderBeltSheet); };
+$('belt-ok').onclick = () => { closeBelt(); if (startedAt) showPage('ride'); else ready.open(); };
+$('belt-off').onclick = () => {
+  if (beltBusy()) return;
+  trainer?.disconnect(); trainer = undefined;
+  Object.assign(live, { speedKmh: undefined, cadenceRpm: undefined });
+  setStatus(); render(); renderSim(); renderEffort(); renderBeltSheet();
+};
+$('belt-close').onclick = closeBelt;
+$('belt-sheet').onclick = (e) => { if (e.target === $('belt-sheet')) closeBelt(); };
+$('btn-belt').onclick = () => { $('devices').classList.add('hidden'); openBelt(); };
+$('belt-go').onclick = () => { if (trainer instanceof Treadmill) { if (trainer.moving) trainer.stopBelt(); else trainer.startBelt(); } };
 
 function pushPower(w: number) {
   const t = performance.now();
@@ -380,6 +463,7 @@ $('btn-hr').onclick = () => void connectHr();
 
 // ---- Mode simulation ----
 async function startSimulation() {
+  if (beltBusy()) return;
   trainer?.disconnect?.();
   const s = new SimulatedTrainer(onData, () => ftp, () => running);
   await s.connect();
@@ -522,6 +606,7 @@ function ftView(v: 'setup' | 'live' | 'result') {
 }
 $('ft-go').onclick = () => {
   if (!trainer?.connected) { $('devices').classList.remove('hidden'); return; }
+  if (belt()) { toast('Le test FTP se fait sur le vélo.'); return; }
   if (!running) $('btn-start').click();
   ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, done: false, result: null };
   lowCadenceS = 0;
@@ -536,7 +621,7 @@ function finishFtpTest() {
   ftpTest.result = computeFtp(ftpTest.type, order);
   lastSent = '';
   ergTarget = Math.round(ftpTest.baseFtp * 0.5);
-  if (trainer?.connected) trainer.setTargetPower(ergTarget).catch(() => {});
+  if (trainer?.connected && 'setTargetPower' in trainer) trainer.setTargetPower(ergTarget).catch(() => {});
   const r = ftpTest.result;
   $('ft-result-text').innerHTML = r
     ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).`
@@ -773,7 +858,7 @@ function tickSegments() {
     toast(res.isPR
       ? `${res.seg.name}<br>${fmtTime(res.time)} · ${res.pr ? `nouveau record (${delta} s)` : 'premier temps !'}`
       : `${res.seg.name}<br>${fmtTime(res.time)} · record ${fmtTime(res.pr!)} (+${delta} s)`, res.isPR);
-    if (!route?.mine && !group.together) submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
+    if (!route?.mine && !group.together && !belt()) submitEffort(segTracker.rk, res.seg.id, playerName(), res.time, watts).catch(() => {});
     renderSegList();
   }
   const el = $('seg-live');
@@ -792,7 +877,7 @@ function applyKit() {
   const j = JERSEYS.find((x) => x.id === p.jersey) ?? JERSEYS[0];
   const h = HELMETS.find((x) => x.id === p.helmet) ?? HELMETS[0];
   const bk = BIKES.find((x) => x.id === p.bike) ?? BIKES[0];
-  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color, frame: bk.color });
+  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color, frame: bk.color, ...(trainer?.connected && belt() ? { run: true } : {}) });
 }
 function renderProgress() {
   const p = loadProgress();
@@ -830,14 +915,15 @@ void xpForLevel;
 
 let lastSent = '';
 function applyResistance() {
-  if (!trainer?.connected || calibrating) return;
+  const ht = trainer;
+  if (!ht?.connected || calibrating || ht instanceof Treadmill || ht instanceof ManualBelt) return; // la bande ne suit jamais le parcours
   const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'free' ? feltGrade(freeGrade()) : mode === 'ftp' ? ftpSlope : slope);
   const rawTarget = currentErgTarget() ?? freeErgTarget();
   const target = rawTarget === undefined ? undefined : trainerTarget(antiSpiral(rawTarget));
   let key: string, send: () => Promise<unknown> | undefined;
   if (target !== undefined) {
     key = `p${target}`;
-    send = () => trainer!.setTargetPower(target);
+    send = () => ht.setTargetPower(target);
   } else {
     const cad = live.cadenceRpm ?? 0, vReal = (live.speedKmh ?? 0) / 3.6;
     const cda = mode === 'route' ? lastCda : baseCda();
@@ -847,13 +933,13 @@ function applyResistance() {
       // (revêtement, air et vent compris, la transmission perd ~2,5 %)
       const g = trainerGrade({ gradePct: base, vVirt: gearSpeed(gear, cad), vReal, massKg, cda, crr: env.crr, rho: env.rho, wind: env.wind }) / env.eta;
       key = `v${g.toFixed(1)}`;
-      send = () => trainer!.setSimulation(Math.round(Math.max(-10, Math.min(20, g)) * 10) / 10, 0, 0, 0);
+      send = () => ht.setSimulation(Math.round(Math.max(-10, Math.min(20, g)) * 10) / 10, 0, 0, 0);
     } else {
       const g = Math.max(-10, Math.min(20, base));
       const cw = 0.5 * env.rho * cda; // ½ ρ CdA
       const w = Math.round(env.wind * 10) / 10;
       key = `g${g.toFixed(1)}c${cw.toFixed(2)}w${w}r${env.crr}`;
-      send = () => trainer!.setSimulation(g, w, env.crr, cw);
+      send = () => ht.setSimulation(g, w, env.crr, cw);
     }
   }
   if (key === lastSent) return;
@@ -1014,6 +1100,7 @@ $('btn-start').onclick = async () => {
     if (!halts.length || groupWk || mp.joined) routeD = 0; // en démo, on part du monument choisi
     joinD = routeD;
     virtSpeed = 0;
+    sport = undefined;
     energyKj = 0;
     virtEle = 200; laps = [0]; lapStep = -1;
     resetStats();
@@ -1040,7 +1127,7 @@ const keepAlive = new KeepAlive((a) => { if (startedAt && running === (a === 'pa
 function syncKeep() {
   // rien ne roule et l'appli est quittée depuis une demi-heure : on laisse le téléphone se reposer
   const left = !running && document.hidden && hiddenAt > 0 && Date.now() - hiddenAt > 30 * 60000;
-  const need = keepOn() && !left && (!!startedAt || tv.paired || (trainer instanceof Trainer && trainer.connected));
+  const need = keepOn() && !left && (!!startedAt || tv.paired || (trainer instanceof SteadyDevice && trainer.connected));
   if (need) keepAlive.start(startedAt ? rideTitle() : 'Prêt à rouler'); else if (keepAlive.on) keepAlive.stop();
 }
 document.addEventListener('click', () => setTimeout(syncKeep, 0));
@@ -1048,7 +1135,7 @@ every(2000, syncKeep);
 
 /** « Prêt à rouler » : la sortie part au premier coup de pédale, une seule fois. */
 let waitPedal = false;
-function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : waitPedal ? 'Pédale pour partir' : 'Démarrer'; }
+function startLabel() { $('btn-start').innerHTML = running ? `${ico('pause')} Pause` : startedAt ? 'Reprendre' : waitPedal ? (belt() ? 'Lance le tapis' : 'Pédale pour partir') : 'Démarrer'; }
 startLabel();
 
 // ---- Remise à zéro (sans enregistrer) et départ/pause automatiques ----
@@ -1094,7 +1181,7 @@ renderKeep();
 
 /** Rebranche tout ce que le téléphone a pu couper. */
 function reviveDevices() {
-  if (trainer instanceof Trainer) void trainer.check();
+  if (trainer instanceof SteadyDevice) void trainer.check();
   void powerMeter?.check();
   void hrStrap?.check();
 }
@@ -1108,7 +1195,7 @@ onWake((s) => {
 let checkedAt = 0;
 every(2000, () => {
   const now = Date.now();
-  if (!running || !(trainer instanceof Trainer) || !trainer.connected || now - dataAt < 10000 || now - checkedAt < 15000) return;
+  if (!running || !(trainer instanceof SteadyDevice) || !trainer.connected || now - dataAt < 10000 || now - checkedAt < 15000) return;
   checkedAt = now;
   void trainer.check();
 });
@@ -1138,7 +1225,7 @@ function keepDraft() {
   if (!startedAt || elapsed < 20) return;
   const d: Draft = {
     at: Date.now(), startedAt, mode, samples: samples.slice(), elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, stats: { ...st },
-    route: mode === 'route' ? route : undefined, workoutId: mode === 'workout' ? workout.id : undefined, planSessionKey,
+    route: mode === 'route' ? route : undefined, workoutId: mode === 'workout' ? workout.id : undefined, planSessionKey, sport,
   };
   void saveDraft(d).catch((e: Error) => diag(`✗ copie de secours : ${e.message}`));
 }
@@ -1156,7 +1243,7 @@ async function restoreDraft(d: Draft) {
     if (w) { workout = w; $<HTMLSelectElement>('workout-select').value = w.id; }
     selectMode(w ? 'workout' : d.mode === 'slope' || d.mode === 'erg' ? d.mode : 'free');
   }
-  ({ startedAt, samples, elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, planSessionKey } = d);
+  ({ startedAt, samples, elapsed, distance, routeD, joinD, energyKj, virtEle, laps, lapStep, planSessionKey, sport } = d);
   Object.assign(st, d.stats);
   virtSpeed = 0;
   for (const b of bots) b.d += routeD;
@@ -1190,8 +1277,8 @@ every(1000, () => {
   if (wasRunning && !running) restFirst = true;
   wasRunning = running;
   if (waitPedal && (currentPage !== 'ride' || mode !== 'free' || startedAt || isSim())) { waitPedal = false; startLabel(); } // parti faire autre chose
-  if (!trainer?.connected || isSim()) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
-  const pedaling = (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
+  if (!trainer?.connected || isSim() || trainer instanceof ManualBelt) { activeS = idleS = 0; return; } // le pilote simulé, lui, obéit aux boutons
+  const pedaling = trainer instanceof Treadmill ? trainer.moving : (live.powerW ?? 0) > 25 || (live.cadenceRpm ?? 0) > 20;
   if (waitPedal && pedaling) { $('btn-start').click(); return; }
   if (!autoStart) return;
   activeS = pedaling ? activeS + 1 : 0;
@@ -1236,7 +1323,7 @@ async function stopRide(quiet = false) {
     const powers = samples.map((s) => s.power ?? 0);
     lastRide = {
       startedAt,
-      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : race ? race.name : mode === 'route' && route ? route.name : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : race ? race.name : mode === 'route' && route ? route.name : sport ? 'Course sur tapis' : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -1244,6 +1331,7 @@ async function stopRide(quiet = false) {
       laps: [...new Set(laps)].sort((a, b) => a - b),
       ftp,
       kcal: Math.round(energyKj),
+      ...(sport ? { sport } : {}),
     };
     await saveRide(lastRide);
     void clearDraft().catch(() => {}); // enregistrée pour de bon
@@ -1269,7 +1357,7 @@ async function stopRide(quiet = false) {
     const lv = levelOf(loadProgress().xp);
     $('sum-body').innerHTML = `<div class="sum-xp">+${rw.xp} XP</div>
       <p class="sum-line">${rw.levelAfter > rw.levelBefore ? `<b>Niveau ${rw.levelAfter} atteint !</b>` : `Niveau ${lv.level} · encore ${lv.next - lv.cur} XP pour le suivant`}</p>
-      <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(energyKj)} kJ${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
+      <p class="sum-line hint">${fmtTime(elapsed)} · ${(distance / 1000).toFixed(1).replace('.', ',')} km · ${Math.round(energyKj)} ${sport ? 'kcal' : 'kJ'}${segTracker?.done ? ` · ${segTracker.done} segment(s)` : ''}</p>
       ${rw.newBadges.length ? `<div class="sum-badges">${rw.newBadges.map((b) => `<div class="badge on"><span>${b.icon}</span>${b.name}</div>`).join('')}</div>` : ''}
       ${rw.unlocked.length ? `<p class="sum-line">Débloqué : ${rw.unlocked.join(', ')} (dans ton profil)</p>` : ''}`;
     $('sum-report').innerHTML = '';
@@ -1291,6 +1379,7 @@ async function stopRide(quiet = false) {
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
+  if (trainer instanceof ManualBelt) trainer.rest();
   if (trainer instanceof SimulatedTrainer) { trainer.calm(); powerHist.length = 0; Object.assign(live, { powerW: 0, cadenceRpm: 0 }); }
   if (mode !== 'ftp') { // le test FTP garde son résultat à l'écran
     const kept = !!lastRide, short = elapsed < 60;
@@ -1319,6 +1408,7 @@ const isSim = () => trainer instanceof SimulatedTrainer;
  * Le pilote automatique du mode simulation, lui, pédale une puissance : sa cadence découle du rapport.
  */
 function advanceVirtual(grade: number, cda: number, mass: number) {
+  if (belt()) return (virtSpeed = (live.speedKmh ?? 0) / 3.6); // un mètre de bande fait un mètre de route
   const env = envNow();
   const rider = { massKg: mass, cda, crr: env.crr, rho: env.rho, wind: env.wind, eta: env.eta };
   const auto = trainer instanceof SimulatedTrainer && trainer.simMode === 'auto';
@@ -1363,7 +1453,9 @@ function simTick() {
   if (!running) return;
   tickAt = performance.now();
   elapsed += 1;
-  energyKj += (live.powerW ?? 0) / 1000;
+  const b = belt();
+  if (b) sport = 'run';
+  energyKj += b ? runKcal(live.speedKmh ?? 0, b instanceof Treadmill ? b.incline : 0, profile.weightKg) : (live.powerW ?? 0) / 1000; // 1 kJ au vélo ≈ 1 kcal
   tickFtpTest();
   gradeHist.push(currentGrade());
   if (gradeHist.length > 60) gradeHist.shift();
@@ -1474,7 +1566,8 @@ function rideClock() {
   if (!isSim()) {
     // plus de mesures depuis 4 s : on ne pédale plus, ou la liaison est coupée
     const at = powerMeter?.connected ? pmAt : dataAt;
-    if (now - at > 4000 && (live.powerW || live.cadenceRpm)) { live.powerW = 0; live.cadenceRpm = 0; }
+    if (now - at > 4000 && belt()) live.speedKmh = 0; // tapis muet : on n'invente pas de distance
+    else if (now - at > 4000 && (live.powerW || live.cadenceRpm)) { live.powerW = 0; live.cadenceRpm = 0; }
   }
   for (let i = 0; i < n && running; i++) simTick();
 }
@@ -1488,7 +1581,8 @@ function fmtTime(s: number) {
 
 function render() {
   const p3 = power3();
-  $('m-power').textContent = p3?.toString() ?? '--';
+  const run = !!belt();
+  $('m-power').textContent = run ? pace(running ? virtSpeed * 3.6 : 0) : p3?.toString() ?? '--';
   const pct = p3 !== undefined ? (p3 / ftp) * 100 : -1;
   const zone = pct < 0 ? -1 : pct < 55 ? 0 : pct < 75 ? 1 : pct < 90 ? 2 : pct < 105 ? 3 : pct < 120 ? 4 : 5;
   const ZC = ['#c3cad1', '#4b9bff', '#3ad07a', '#f2d02c', '#ff8a2b', '#ff4d55'];
@@ -1513,7 +1607,7 @@ function render() {
   // vitesse = celle du cycliste virtuel, calculée depuis la puissance (aussi en ERG, comme sur une route plate)
   const speed = running ? virtSpeed * 3.6 : 0; // en pause, on est arrêté
   scenery.setGrade(g);
-  scenery.motion(running && (speed ?? 0) > 1 ? live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
+  scenery.motion(running && (speed ?? 0) > 1 ? run ? Math.min(95, 50 + speed * 3) : live.cadenceRpm ?? 0 : 0, running ? speed ?? 0 : 0);
   $('m-speed').textContent = speed !== undefined ? speed.toFixed(1).replace('.', ',') : '--';
   if (mode === 'route' && route) {
     const p = positionAt(route, routeD);
@@ -1650,7 +1744,7 @@ async function renderHistory() {
   for (const r of rides.slice(0, 60)) {
     const li = document.createElement('li');
     const d = new Date(r.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`;
+    li.innerHTML = `<span>${r.name}</span><span>${d} · ${fmtTime(r.durationS)} · ${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${r.sport ? `${pace((r.distanceM / r.durationS) * 3.6)} /km</span><span class="hl-tss">Course</span>` : `${r.avgPower} W</span><span class="hl-tss">TSS ${rideTss(r, ftp)}</span>`}`;
     li.onclick = () => openRide(r, all);
     ul.append(li);
   }
@@ -1699,7 +1793,8 @@ function rideReport(r: Ride, all: Ride[]) {
   const kpi = (l: string, v: string) => `<div><i>${l}</i><b>${v}</b></div>`;
   const z = zoneTimes([r], ftp), zt = z.reduce((a, b) => a + b, 0) || 1;
   const recs = newRecords(r, all.filter((x) => x !== r && x.id !== r.id));
-  const prev = all.filter((x) => x.name === r.name && x.startedAt < r.startedAt).pop();
+  const run = r.sport === 'run';
+  const prev = all.filter((x) => x.name === r.name && x.sport === r.sport && x.startedAt < r.startedAt).pop();
   const delta = (a: number, b: number, unit: string, better: 'up' | 'down' = 'up', dec = 0) => {
     const d = a - b;
     const good = better === 'up' ? d >= 0 : d <= 0;
@@ -1707,16 +1802,16 @@ function rideReport(r: Ride, all: Ride[]) {
   };
   return `<div class="rep-head"><h3>${r.name}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
     <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km`)}${kpi('Vitesse', `${spd.toFixed(1).replace('.', ',')} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
-    ${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}
-    ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} kJ`)}</div>
-    <canvas class="rep-chart" data-ride="1"></canvas>
+    ${run ? kpi('Allure', `${pace(spd)} /km`) : `${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}`}
+    ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} ${run ? 'kcal' : 'kJ'}`)}</div>
+    ${run ? '' : `<canvas class="rep-chart" data-ride="1"></canvas>
     <div class="legend"><span style="--c:#2b8cff">Puissance (couleur = zone)</span><span style="--c:#ff4d6d">FC</span><span style="--c:#ffffff33">Relief</span></div>
     <div class="rep-sec">Temps par zone</div>
     <div class="rep-zones">${ZONES.map((zz, k) => z[k] ? `<div class="zrow"><span>${zz.name}</span><i><em style="--c:${zz.color};width:${(z[k] / zt) * 100}%"></em></i><span>${fmtMin(z[k] / 60)}</span></div>` : '').join('')}</div>
     <div class="rep-sec">Meilleurs efforts</div>
-    <div class="rep-recs">${recs.filter((x) => x.w > 0).map((x) => `<span class="${x.all ? 'all' : x.d90 ? 'd90' : ''}">${durLabel(x.s)} : <b>${x.w} W</b></span>`).join('') || '<span>Sortie trop courte</span>'}</div>
+    <div class="rep-recs">${recs.filter((x) => x.w > 0).map((x) => `<span class="${x.all ? 'all' : x.d90 ? 'd90' : ''}">${durLabel(x.s)} : <b>${x.w} W</b></span>`).join('') || '<span>Sortie trop courte</span>'}</div>`}
     ${recs.some((x) => x.all) ? '<p class="hint">En jaune : record absolu.</p>' : recs.some((x) => x.d90) ? '' : ''}
-    ${prev ? `<div class="rep-cmp">Par rapport à la dernière fois (${new Date(prev.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}) : temps ${delta(r.durationS / 60, prev.durationS / 60, 'min', 'down', 1)}, puissance ${delta(r.avgPower, prev.avgPower, 'W')}, vitesse ${delta(spd, prev.durationS ? (prev.distanceM / prev.durationS) * 3.6 : 0, 'km/h', 'up', 1)}</div>` : ''}`;
+    ${prev ? `<div class="rep-cmp">Par rapport à la dernière fois (${new Date(prev.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}) : temps ${delta(r.durationS / 60, prev.durationS / 60, 'min', 'down', 1)}${run ? '' : `, puissance ${delta(r.avgPower, prev.avgPower, 'W')}`}, vitesse ${delta(spd, prev.durationS ? (prev.distanceM / prev.durationS) * 3.6 : 0, 'km/h', 'up', 1)}</div>` : ''}`;
 }
 function drawReports(root: HTMLElement, r: Ride) {
   requestAnimationFrame(() => root.querySelectorAll<HTMLCanvasElement>('canvas[data-ride]').forEach((c) => drawRide(c, r, ftp)));
@@ -2196,7 +2291,7 @@ const group = setupGroup({
   riding: () => !!startedAt,
   distance: () => routeD,
   power: () => live.powerW ?? 0,
-  trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : 'on'),
+  trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : belt() ? 'run' : 'on'),
   openDevices: () => ready.open(),
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   finishRide: () => stopRide(true),
@@ -2204,7 +2299,7 @@ const group = setupGroup({
   standDown() {
     if (running) $('btn-start').click();
     // le home trainer ne parle qu'à une page à la fois
-    if (trainer?.connected) { trainer.disconnect?.(); trainer = undefined; Object.assign(live, { powerW: 0, cadenceRpm: 0 }); setStatus(); renderSim(); }
+    if (trainer?.connected) { trainer.disconnect(); trainer = undefined; Object.assign(live, { powerW: 0, cadenceRpm: 0 }); setStatus(); renderSim(); }
     toast('Le groupe est ouvert dans un autre onglet : cette page se met en pause.');
   },
   kit: () => scenery.overlay.kit,
@@ -2436,11 +2531,22 @@ $('re-save').onclick = () => { $('race-end').classList.add('hidden'); $('btn-sto
 
 // Effort en simulation, sur un parcours ou en sortie libre : boutons (et flèches) sans ouvrir les options
 function renderEffort() {
+  const b = trainer?.connected ? belt() : undefined, real = b instanceof Treadmill ? b : undefined;
+  $('belt-go').classList.toggle('hidden', !real?.drives);
+  if (real) $('belt-go').textContent = real.moving ? 'Arrêter le tapis' : 'Lancer le tapis';
+  $('se-l').textContent = b ? 'km/h sur le tapis' : 'effort simulé';
+  if (b) {
+    $('sim-effort').classList.toggle('hidden', !!real && !real.drives);
+    $('se-v').textContent = b.aim.toFixed(1).replace('.', ',');
+    return;
+  }
   const s = trainer instanceof SimulatedTrainer && (mode === 'route' || mode === 'free') && !currentWk() && !gearUsed() ? trainer : null;
   $('sim-effort').classList.toggle('hidden', !s);
   if (s) $('se-v').textContent = `${s.simMode === 'auto' ? Math.round((s.autoPct / 100) * ftp) : s.manualPower} W`;
 }
 function changeEffort(k: number, step = 1) {
+  const b = belt();
+  if (b) { b.nudge(k); renderEffort(); return; }
   if (!(trainer instanceof SimulatedTrainer)) return;
   if (trainer.simMode === 'auto') trainer.autoPct = Math.max(40, Math.min(simMaxPct(), trainer.autoPct + k * 5 * step));
   else trainer.manualPower = Math.max(0, Math.min(SIM_MAX_W, trainer.manualPower + k * 10 * step));
@@ -2568,7 +2674,7 @@ async function prefillLevel() {
   gIn('g-weight').value = String(profile.weightKg);
   try {
     const rides = await listRides();
-    const lv = levelFromRides(rides.map((r) => ({ startedAt: r.startedAt, durationS: r.durationS, avgPower: r.avgPower, np: rideNp(r), ftp: r.ftp })), ftp);
+    const lv = levelFromRides(rides.filter((r) => !r.sport).map((r) => ({ startedAt: r.startedAt, durationS: r.durationS, avgPower: r.avgPower, np: rideNp(r), ftp: r.ftp })), ftp);
     const saved = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { since?: string; brk?: number; runSince?: string; runBrk?: number; swimSince?: string; swimBrk?: number; css?: string; swimkm?: number; swims?: number; kg?: number; kgTarget?: number; hours?: number; longest?: number; ctl?: number; vma?: number; runkm?: number; runs?: number };
     gIn('g-cur-hours').value = String(saved.hours ?? (lv.hoursPerWeek || 4));
     gIn('g-longest').value = String(saved.longest ?? (lv.longestMin || 90));
@@ -3011,6 +3117,7 @@ function renderDiag() {
   $('diag-body').innerHTML = `<dl class="diag">${[
     row('Bluetooth web', 'bluetooth' in navigator ? '✓ disponible' : '✗ indisponible (ouvre dans Chrome)'),
     row('Home trainer', trainer?.connected ? (isSim() ? '✓ mode simulation' : `✓ ${trainer.name}`) : 'non connecté'),
+    ...(trainer instanceof Treadmill ? [row('Tapis', `${b(trainer.speedKmh, ' km/h')} · pente ${b(trainer.incline, ' %')} · ${trainer.drives ? 'piloté par l’appli' : 'lecture seule'}`)] : []),
     row('Capteur de puissance', powerMeter?.connected ? `✓ ${powerMeter.name}` : 'non connecté'),
     row('Cardio', hrStrap?.connected ? `✓ ${hrStrap.name}` : live.heartRate ? 'via le home trainer' : 'non connecté'),
     row('Puissance reçue', `${b(live.powerW, ' W')} (moy. 3 s ${b(power3(), ' W')})`),
@@ -3446,7 +3553,7 @@ async function renderToday() {
   const lr = rides[rides.length - 1];
   if (lr) {
     $('h-last-name').textContent = lr.name;
-    $('h-last-sub').textContent = `${new Date(lr.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(lr.durationS)} · ${(lr.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${lr.avgPower} W moy. · TSS ${rideTss(lr, ftp)}`;
+    $('h-last-sub').textContent = `${new Date(lr.startedAt).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(lr.durationS)} · ${(lr.distanceM / 1000).toFixed(1).replace('.', ',')} km · ${lr.sport ? `${pace((lr.distanceM / lr.durationS) * 3.6)} /km sur tapis` : `${lr.avgPower} W moy. · TSS ${rideTss(lr, ftp)}`}`;
   }
 }
 
@@ -3473,12 +3580,15 @@ const ready = setupReady({
   riding: () => !!startedAt,
   inGroup: () => mp.joined,
   openDevices: () => $('devices').classList.remove('hidden'),
+  belt: () => (trainer?.connected && belt() ? (trainer instanceof ManualBelt ? 'hand' : 'auto') : ''),
+  openBelt,
   ride() {
     if (startedAt) { showPage('ride'); return; }
     selectMode('free');
     showPage('ride');
     unlockAudio();
     if (isSim()) { $('btn-start').click(); return; }
+    if (trainer instanceof ManualBelt) { $('btn-start').click(); toast('Règle avec moins et plus la vitesse affichée par ton tapis.'); return; }
     waitPedal = true;
     startLabel();
     ready.hint();
