@@ -6,7 +6,7 @@ import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
 import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
-import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider } from './race';
+import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider, packEffort, stayWithMe, FINALE_M } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
 import { Route, haversine, parseGpx, positionAt, gradeAt, virtualLoop } from './route';
 import { stepSpeed } from './physics';
@@ -689,6 +689,7 @@ let gear: Gear = (() => { try { return { ...DEFAULT_GEAR, ...JSON.parse(localSto
 let draft = 0;
 const powerUps = new PowerUps();
 let bots: Bot[] = [];
+let packPct = 0.65; // effort du peloton virtuel, calé sur le mien
 const hare = loadHare();
 /** Course contre des coureurs virtuels en cours (grille, route, arrivée). */
 let halts: Halt[] = []; // monuments du parcours, en mode démo
@@ -705,6 +706,7 @@ function resetBots() {
   const myWkg = ftp / profile.weightKg;
   // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
   bots = mp.racing ? [] : race ? makeBots(race.n, myWkg * race.level, 0, true) : makeBots(botCount(), myWkg, routeD, routeD < 5);
+  packPct = race ? 0.9 : 0.65;
   race?.done.clear();
   placeHare();
   gapClock.clear();
@@ -717,7 +719,7 @@ function resetBots() {
 function placeHare() {
   bots = bots.filter((b) => b.id !== HARE_ID);
   if (!hare.on || mp.racing || race) return;
-  bots.push({ id: HARE_ID, first: 'Lièvre', name: `Lièvre · ${wkgText(hare.wkg)} W/kg`, wkg: hare.wkg, role: 'rouleur', d: routeD + HARE_START_M, v: running ? virtSpeed : 0, phase: 0, wkgRel: 1, reserve: 0 });
+  bots.push({ id: HARE_ID, first: 'Lièvre', name: `Lièvre · ${wkgText(hare.wkg)} W/kg`, wkg: hare.wkg, role: 'rouleur', d: routeD + HARE_START_M, v: running ? virtSpeed : 0, phase: 0, wkgRel: 1, slot: HARE_START_M, reserve: 0 });
 }
 /** Prochaine prime devant une position. */
 const nextPrime = (d: number) => primes.find((p) => p.atM > d) ?? null;
@@ -1456,8 +1458,10 @@ function simTick() {
   if (mode === 'route' && route) {
     // Vitesse virtuelle calculée à partir de la puissance et de la vraie pente du parcours.
     const realGrade = positionAt(route, routeD).grade;
-    // partenaires virtuels : ils roulent à W/kg constant sur le même parcours
     const passes: { id: string; name: string; from: number; to: number; me: boolean }[] = [];
+    // ils restent avec moi, à mon effort ; en course, le dernier kilomètre se joue à la pédale
+    const finale = !!race && routeD > route.lengthM - FINALE_M;
+    packPct = belt() ? 0.65 : packEffort(packPct, live.powerW ?? 0, ftp);
     for (const b of bots) {
       const g = positionAt(route, b.d).grade;
       const np = nextPrime(b.d);
@@ -1470,11 +1474,13 @@ function simTick() {
       const env0 = { crr: phys.crr ?? crrOf(profile), rho: rhoAt(bp.ele, airTemp()), wind: windAt(windUsed(), elapsed, bp.heading).head / 3.6 };
       const isHare = b.id === HARE_ID;
       const watts = isHare ? hare.wkg * profile.weightKg : botWatts(b, {
-        massKg: profile.weightKg, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
-        wheel: front ? { gapM: front.d - b.d, v: front.v } : null, followed,
+        massKg: profile.weightKg, effort: finale ? 1 : packPct, grade: g, t: elapsed, toPrime: np ? { kind: np.kind, m: np.atM - b.d } : null,
+        // au sprint final on ne reste plus dans les roues : chacun à son vrai niveau
+        wheel: front && !finale ? { gapM: front.d - b.d, v: front.v } : null, followed: followed && !finale,
         powerFor: (v) => (roadForce(v, g, massKg, baseCda() * (1 - bd0), env0.crr, env0.rho, env0.wind) * v + massKg * (v - b.v) * 0.5 * v) / 0.975,
       });
-      const from = b.d;
+      b.watts = watts;
+      const from = b.d, v0 = b.v;
       // ils s'abritent aussi : un peloton roule plus vite qu'un coureur seul, une attaque en solo coûte cher
       // le lièvre, lui, tient ses watts sans jamais prendre de roue, et peut m'attendre
       const pace = isHare && hare.waits ? harePace(b.d - routeD) : 1;
@@ -1482,7 +1488,14 @@ function simTick() {
       const bd = isHare ? 0 : draftFactor([...bots.filter((x) => x !== b).map((x) => x.d), routeD, ...mp.active().map((o) => o.d)].map((d) => d - b.d));
       for (let i = 0; i < 4; i++) {
         b.v = stepSpeed(b.v, watts, g, { massKg, cda: baseCda() * (1 - bd), ...env0 }, 0.25);
-        b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
+        if (isHare || finale) b.d = Math.min(route.lengthM, b.d + b.v * pace * 0.25);
+      }
+      if (!isHare && !finale) {
+        const strong = b.wkgRel > 1.05 && g > 3, attack = !!b.attackUntil && elapsed < b.attackUntil;
+        const sprint = !!np && np.atM - b.d < (np.kind === 'sprint' ? 250 : 400);
+        b.v = stayWithMe(b, v0, b.d - routeD, virtSpeed, strong || attack || sprint ? 20 : 0);
+        // j'ai changé d'endroit d'un coup (monument choisi) : ils m'y retrouvent
+        b.d = Math.min(route.lengthM, Math.abs(b.d - routeD) > 150 ? Math.max(0, routeD + b.slot) : b.d + b.v);
       }
       if (race && !race.done.has(b.id) && b.d >= route.lengthM) race.done.set(b.id, crossTime(from, b.v, route.lengthM, elapsed));
       if (!isHare) passes.push({ id: b.id, name: b.name, from, to: b.d, me: false });
@@ -2343,7 +2356,7 @@ for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
 renderHare();
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : kitFor(b.id) })) : [];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.watts ?? b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : kitFor(b.id) })) : [];
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
     ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];

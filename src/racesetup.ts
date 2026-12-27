@@ -7,8 +7,8 @@ export const RACES: RaceCourse[] = [
   { id: 'v-trois-cotes', name: 'Boucle des Trois Côtes', laps: 1, info: '30 km, vallonné' },
   { id: 'v-col', name: 'Col des Brumes', laps: 1, info: '26 km, un vrai col' },
 ];
-/** Niveau des adversaires par rapport à ma FTP. */
-export const LEVELS = { cool: 0.8, mid: 0.93, hard: 1.06 } as const;
+/** Niveau des adversaires par rapport à ma FTP (à « mid », le meilleur est 10 % plus fort que moi). */
+export const LEVELS = { cool: 0.85, mid: 1, hard: 1.08 } as const;
 export type RaceLevel = keyof typeof LEVELS;
 
 export interface RaceCfg { course: number; n: number; level: RaceLevel }
