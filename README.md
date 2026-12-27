@@ -123,3 +123,7 @@ npm run dev     # serveur local
 npm run build   # build dans dist/
 ```
 Le déploiement se fait automatiquement à chaque push sur `main` (GitHub Actions → Pages).
+
+## Essais automatiques
+`npm run build && npm test` (Playwright, dossier `tests/`) : home trainer, tapis et ceinture simulés, deux téléphones, télé et faux serveur,
+sans rien demander à Internet. GitHub les lance sur chaque modification proposée et avant chaque mise en ligne : si l'un échoue, rien n'est publié.

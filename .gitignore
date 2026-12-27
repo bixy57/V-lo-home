@@ -3,3 +3,5 @@ dist
 __pycache__
 *.pkl
 *.idx.json
+test-results
+playwright-report

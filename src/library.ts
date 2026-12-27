@@ -321,10 +321,16 @@ export async function fetchLibraryGpx(r: LibraryRoute): Promise<string> {
 /** Itinéraire sur route revêtue entre des points [lat, lon], calculé par BRouter. */
 export async function roadGpx(via: [number, number][]): Promise<string> {
   const lonlats = via.map(([lat, lon]) => `${lon},${lat}`).join('|');
-  const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=${await roadProfile()}&alternativeidx=0&format=gpx`;
-  const res = await fetch(url);
-  if (!res.ok) { profile = undefined; throw new Error(`Calcul du parcours impossible (${res.status})`); }
-  const raw = await res.text();
+  // ce serveur gratuit refuse par moments (400 ou 504 quand il est chargé) : le même calcul passe un peu plus tard
+  let raw = '';
+  for (let n = 0; ; n++) {
+    const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(lonlats)}&profile=${await roadProfile()}&alternativeidx=0&format=gpx`;
+    const res = await fetch(url);
+    if (res.ok) { raw = await res.text(); break; }
+    profile = undefined;
+    if (n === 2) throw new Error('le serveur de tracés est débordé. Réessaie dans quelques minutes, ou prends un parcours imaginaire.');
+    await new Promise((r) => setTimeout(r, 2000 + 3000 * n));
+  }
   if (!raw.includes('<trkpt')) throw new Error('Parcours introuvable');
   return trimSpurs(raw);
 }
