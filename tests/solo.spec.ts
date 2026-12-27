@@ -1,0 +1,196 @@
+// Rouler seul : home trainer, modes, pause, arrêt, enregistrement, export.
+import { readFileSync } from 'node:fs';
+import { Decoder, Stream } from '@garmin/fitsdk';
+import { bt, connecte, consigne, expect, mode, nombre, ordres, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
+
+test('premier lancement : deux questions, puis simulation et départ', async ({ telephone }) => {
+  const p = await telephone({ neuf: true });
+  await expect(p.locator('#onboard')).toBeVisible();
+  await p.locator('#ob-weight').fill('82');
+  await p.locator('#ob-next').click();
+  await expect(p.locator('#onboard')).toBeHidden();
+  await p.locator('#rd-sim').click();
+  await surLaRoute(p);
+  await expect.poll(() => nombre(p, 'm-speed')).toBeGreaterThan(5);
+});
+
+test('« Prêt à rouler » : connexion, départ au premier coup de pédale, enregistrement', async ({ page: p }) => {
+  await p.locator('#h-ready').click();
+  await p.locator('#rd-go').click();
+  await surLaRoute(p);
+  await expect(p.locator('#btn-start')).toContainText('Pédale pour partir');
+  await p.waitForTimeout(2500);
+  expect(await nombre(p, 'm-dist')).toBe(0); // rien ne part sans pédaler
+  await bt(p, { watts: 180, cadence: 88, kmh: 30 });
+  await expect(p.locator('#btn-start')).toContainText('Pause');
+  await expect(p.locator('#m-power')).toHaveText('180');
+  await expect(p.locator('#m-cadence')).toHaveText('88');
+  await p.waitForTimeout(12_500);
+  await termine(p);
+  await expect(p.locator('#page-home')).toBeVisible();
+  const [s, ...autres] = await sorties(p);
+  expect(autres).toHaveLength(0);
+  expect(s.durationS).toBeGreaterThan(10);
+  expect(s.avgPower).toBeGreaterThan(160);
+  expect(s.distanceM).toBeGreaterThan(20);
+  expect(s.samples.map((x) => x.t)).toEqual(s.samples.map((_, i) => i + 1)); // une mesure par seconde, sans trou
+});
+
+test('connexion refusée : le motif est expliqué et on peut recommencer', async ({ page: p }) => {
+  await bt(p, { refus: true });
+  await p.locator('#h-ready').click();
+  await p.locator('#rd-go').click();
+  await expect(p.locator('#rd-how')).toContainText('Aucun appareil choisi');
+  await bt(p, { refus: false });
+  await p.locator('#rd-go').click();
+  await surLaRoute(p);
+});
+
+test('ERG : la puissance demandée arrive au home trainer, la sortie libre la relâche', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { watts: 150, cadence: 85, kmh: 28 });
+  await p.locator('.h-quick [data-q="free"]').click();
+  await mode(p, 'erg');
+  const vise = await nombre(p, 'erg-target');
+  await expect.poll(() => consigne(p)).toBe(vise);
+  await p.locator('#mode-erg [data-delta]').last().click();
+  const plus = await nombre(p, 'erg-target');
+  expect(plus).toBeGreaterThan(vise);
+  await expect.poll(() => consigne(p)).toBe(plus);
+  await mode(p, 'free');
+  await expect.poll(async () => (await ordres(p)).pop()![0]).toBe(0x11); // pente simulée, plus aucune puissance imposée
+});
+
+test('pause : le temps et la distance s’arrêtent, puis reprennent', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { watts: 200, cadence: 90, kmh: 32 });
+  await p.locator('.h-quick [data-q="free"]').click();
+  await p.locator('#btn-start').click();
+  await expect.poll(() => nombre(p, 'm-dist')).toBeGreaterThan(0);
+  await p.locator('#btn-start').click();
+  await expect(p.locator('#btn-start')).toHaveText('Reprendre');
+  const fige = await p.locator('#m-time').textContent();
+  await p.waitForTimeout(3000);
+  await expect(p.locator('#m-time')).toHaveText(fige!);
+  await expect(p.locator('#m-speed')).toHaveText('0,0');
+  await p.locator('#btn-start').click();
+  await expect(p.locator('#m-time')).not.toHaveText(fige!);
+});
+
+test('coupure Bluetooth en route : les watts tombent à zéro, puis tout se rebranche avec la consigne', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { watts: 170, cadence: 85, kmh: 28 });
+  await p.locator('.h-quick [data-q="free"]').click();
+  await mode(p, 'erg');
+  await p.locator('#btn-start').click();
+  await expect(p.locator('#m-power')).toHaveText('170');
+  await p.evaluate(() => { const d = (window as unknown as { __bt: { dernier: { coupe(): void; injoignable: boolean } } }).__bt.dernier; d.injoignable = true; d.coupe(); });
+  await expect(p.locator('#toasts, .toast').filter({ hasText: 'déconnecté' }).first()).toBeVisible();
+  await expect(p.locator('#m-power')).toHaveText('0');
+  const avant = (await ordres(p)).length;
+  await p.evaluate(() => { (window as unknown as { __bt: { dernier: { injoignable: boolean } } }).__bt.dernier.injoignable = false; });
+  await expect(p.locator('#m-power')).toHaveText('170', { timeout: 20_000 });
+  expect((await ordres(p)).slice(avant).some((o) => o[0] === 0x05)).toBe(true);
+});
+
+const SEANCE = `<workout_file><name>Essai court</name><workout>
+<SteadyState Duration="6" Power="0.60"/><SteadyState Duration="6" Power="1.00"/></workout></workout_file>`;
+test('séance importée : chaque bloc impose ses watts, puis la séance se termine', async ({ page: p }) => {
+  await aller(p, 'workouts');
+  await p.locator('#wk-file').setInputFiles({ name: 'essai.zwo', mimeType: 'text/xml', buffer: Buffer.from(SEANCE) });
+  await expect(p.locator('#workout-select')).toContainText('Essai court');
+  await p.locator('#workout-select').selectOption({ label: 'Essai court' });
+  await connecte(p);
+  await bt(p, { watts: 120, cadence: 88, kmh: 25 });
+  await p.locator('#ride-workout').click();
+  await p.locator('#btn-start').click();
+  await expect.poll(() => consigne(p)).toBe(120);
+  await expect.poll(() => consigne(p)).toBe(200);
+  await expect(p.locator('#wk-step')).toHaveText('Séance terminée');
+  await termine(p);
+  await expect.poll(async () => (await sorties(p)).map((s) => s.name)).toEqual(['Essai court']);
+});
+
+test('historique : bilan, export .fit relu sans erreur, suppression', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#sim-start').click();
+  await p.locator('#btn-start').click();
+  await p.evaluate(() => { const v = (window as unknown as { __velo: { power(w: number): void; warp(n: number): void } }).__velo; v.power(210); v.warp(1800); });
+  await termine(p);
+  await expect(p.locator('#summary-sheet')).toBeVisible();
+  await p.locator('#close-summary').click();
+  await aller(p, 'history');
+  await p.locator('#history li').first().click();
+  await expect(p.locator('#ride-body')).toContainText('210 W');
+  const [f] = await Promise.all([p.waitForEvent('download'), p.locator('#ride-fit').click()]);
+  const d = new Decoder(Stream.fromBuffer(readFileSync(await f.path())));
+  expect(d.isFIT() && d.checkIntegrity()).toBe(true);
+  const { messages: m, errors } = d.read();
+  expect(errors).toEqual([]);
+  const [t] = m.sessionMesgs!;
+  expect(m.recordMesgs!.length).toBeGreaterThanOrEqual(1800);
+  expect(t.totalTimerTime).toBe(m.recordMesgs!.length);
+  expect(Math.abs(t.avgPower! - 210)).toBeLessThan(4);
+  expect(t.totalDistance).toBeGreaterThan(12_000);
+  await p.locator('#ride-del').click();
+  await expect(p.locator('#history')).toContainText('Aucune sortie');
+});
+
+test('appli fermée en pleine sortie : la séance est proposée à la réouverture', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { watts: 190, cadence: 90, kmh: 30 });
+  await p.locator('.h-quick [data-q="free"]').click();
+  await p.locator('#btn-start').click();
+  await p.waitForTimeout(31_000);
+  await p.reload();
+  await expect(p.locator('#draft-sheet')).toBeVisible();
+  await p.locator('#draft-save').click();
+  await expect.poll(async () => (await sorties(p)).length).toBe(1);
+  expect((await sorties(p))[0].durationS).toBeGreaterThanOrEqual(20);
+});
+
+test('test FTP en rampe : puissance croissante, résultat, FTP mise à jour', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#sim-start').click();
+  await mode(p, 'ftp');
+  await p.locator('#ft-type').selectOption('ramp');
+  await p.locator('#ft-go').click();
+  await p.evaluate(() => { const v = (window as unknown as { __velo: { power(w: number): void; warp(n: number): void } }).__velo; v.power(280); v.warp(900); });
+  await p.locator('#ft-stop').click();
+  await expect(p.locator('#ft-result-text')).toContainText('Ta FTP estimée');
+  await p.locator('#ft-apply').click();
+  await expect(p.locator('#chip-ftp')).toContainText('210'); // 75 % de la meilleure minute
+});
+
+test('ceinture cardio : le cœur s’affiche et s’enregistre', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { prochain: 'cardio', bpm: 141, watts: 150, cadence: 85, kmh: 27 });
+  await p.locator('#open-devices').click();
+  await p.locator('#btn-hr').click();
+  await p.locator('#close-devices').click();
+  await p.locator('.h-quick [data-q="free"]').click();
+  await p.locator('#btn-start').click();
+  await expect(p.locator('#m-hr')).toHaveText('141');
+  await p.waitForTimeout(12_500);
+  await termine(p);
+  await expect.poll(async () => (await sorties(p))[0]?.samples.at(-1)?.hr).toBe(141);
+});
+
+test('tapis : la vitesse de la bande fait avancer, la sortie compte comme une course', async ({ page: p }) => {
+  await bt(p, { prochain: 'tapis' });
+  await p.locator('#open-devices').click();
+  await p.locator('#btn-belt').click();
+  await p.locator('#belt-find').click();
+  await expect(p.locator('#belt-state')).toContainText('Faux tapis est connecté');
+  await p.locator('#belt-ok').click();
+  await p.locator('#rd-go').click();
+  await expect(p.locator('#btn-start')).toContainText('Lance le tapis');
+  await bt(p, { kmh: 10 });
+  await expect(p.locator('#m-speed')).toHaveText('10,0');
+  await expect(p.locator('#m-power')).toHaveText('6:00');
+  await p.waitForTimeout(13_000);
+  await termine(p);
+  await expect.poll(async () => (await sorties(p))[0]?.sport).toBe('run');
+  const [s] = await sorties(p);
+  expect(Math.abs((s.distanceM / s.durationS) * 3.6 - 10)).toBeLessThan(1);
+});
