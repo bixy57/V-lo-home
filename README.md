@@ -17,6 +17,10 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 - Mini-carte OpenStreetMap, profil d'altitude, et Street View si tu fournis une clé Google Maps
 - Cycliste animé vu de dos par-dessus Street View (pédale à ta cadence), avec les autres joueurs devant toi
 
+### Accueil et parcours
+
+L'accueil montre mon cycliste sur la dernière route roulée (décors dans `public/lieux`, vus par la même caméra que `src/hero.ts`), puis « Rouler seul » et « Rouler ensemble ». La page Parcours cherche par mot ou par distance, garde les derniers parcours en tête et range le reste par région. La règle « facile, moyen, dur » est dans `src/places.ts`.
+
 ### Prêt à rouler
 Le gros bouton de l'accueil enchaîne tout (`src/ready.ts`) : choix du home trainer, micro et caméra, puis la sortie libre, qui part au
 premier coup de pédale. Le navigateur impose ses propres fenêtres, et Chrome redemande le home trainer à chaque ouverture de l'appli.

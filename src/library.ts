@@ -232,6 +232,20 @@ export function rememberClimb(r: LibraryRoute, climbM: number, km?: number) {
 }
 export const knownKm = (r: LibraryRoute) => Number(localStorage.getItem('route-km:' + r.id)) || undefined;
 
+/** Forme du relief (25 altitudes régulières) pour le petit dessin de la liste ; même règle que le dénivelé. */
+export function knownShape(r: LibraryRoute): number[] | undefined {
+  if (r.virtual) return Array.from({ length: 25 }, (_, i) => Math.round(r.virtual!(i / 24).ele));
+  try { return JSON.parse(localStorage.getItem('route-shape:' + r.id) ?? 'null') ?? undefined; } catch { return undefined; }
+}
+export function rememberShape(r: LibraryRoute, points: { d: number; ele: number }[]) {
+  const end = points[points.length - 1].d;
+  let j = 0;
+  const e = Array.from({ length: 25 }, (_, i) => { while (j < points.length - 1 && points[j].d < (end * i) / 24) j++; return Math.round(points[j].ele); });
+  localStorage.setItem('route-shape:' + r.id, JSON.stringify(e));
+}
+/** Tracé déjà sur l'appareil ou livré avec l'appli : aucun calcul à demander. */
+export const isLocal = (r: LibraryRoute) => !!r.virtual || SHIPPED.has(r.id) || !!localStorage.getItem(CACHE + r.id);
+
 /** Distance approximative (km) d'après les points de passage. */
 export function approxKm(r: LibraryRoute) {
   if (r.lengthKm) return r.lengthKm;

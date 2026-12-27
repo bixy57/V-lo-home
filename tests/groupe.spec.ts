@@ -1,5 +1,5 @@
 // Rouler ensemble : deux téléphones, un faux serveur, une télé.
-import { bt, connecte, expect, nombre, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
+import { bt, connecte, expect, libre, nombre, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
 import type { Page } from '@playwright/test';
 
 async function cree(p: Page, parcours = 'v-criterium') {
@@ -121,8 +121,8 @@ test('télé : le code la relie au téléphone, les compteurs suivent', async ({
   await expect(tv.locator('#hud')).not.toHaveAttribute('hidden');
   if (await p.locator('#tv-close').isVisible()) await p.locator('#tv-close').click();
   await bt(p, { watts: 222, cadence: 91, kmh: 33 });
-  await p.locator('.h-quick [data-q="free"]').click();
-  await p.locator('#btn-start').click();
+  await libre(p); // il pédale déjà : ça part tout seul
+  await expect(p.locator('#btn-start')).toContainText('Pause');
   await expect(tv.locator('#p')).toHaveText('222');
   await expect(tv.locator('#c')).toHaveText('91');
   await expect.poll(() => nombre(tv, 'v')).toBeGreaterThan(5);

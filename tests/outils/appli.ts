@@ -42,6 +42,12 @@ export const consigne = async (p: Page) => { const o = (await ordres(p)).filter(
 export const nombre = async (p: Page, id: string) => Number((await p.locator(`#${id}`).textContent())!.replace(',', '.').replace(/[^\d.-]/g, ''));
 export const page = (p: Page, nom: string) => p.locator(`.bottomnav button[data-page="${nom}"]`).click();
 
+/** Accueil, « Rouler seul », puis « Juste pédaler ». */
+export async function libre(p: Page) {
+  await p.locator('#h-ready').click();
+  await p.locator('#go-free').click();
+  await surLaRoute(p);
+}
 /** Choisit un mode de roulage ; sur téléphone, les onglets sont repliés sous les compteurs. */
 export async function mode(p: Page, m: string) {
   const t = p.locator(`.tab[data-mode="${m}"]`);

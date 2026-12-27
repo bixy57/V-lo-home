@@ -14,6 +14,8 @@ export interface ReadyHost {
   /** lance la sortie (appelé sur un toucher) */
   ride(): void;
   riding(): boolean;
+  /** demande où rouler : dernier parcours, un autre, la séance ou rien de spécial */
+  choose(): void;
   /** un groupe attend son départ */
   inGroup(): boolean;
   /** me met prêt dans mon groupe, ou me ramène sur la route avec lui */
@@ -66,7 +68,8 @@ export function setupReady(h: ReadyHost) {
     const t = h.trainer(), belt = h.belt();
     $('h-ready-sub').textContent = h.riding() ? 'Ta sortie est en cours, touche pour y revenir'
       : h.inGroup() ? 'Touche ici pour partir avec ton groupe'
-      : t === 'sim' ? 'Simulation prête, touche et ça part' : belt ? 'Tapis prêt, touche et cours' : t ? `${t} connecté, touche et pédale` : 'Touche ici, je te guide';
+      : t === 'sim' ? 'Simulation prête' : belt ? 'Tapis prêt' : t ? `${t} connecté` : 'Je te guide jusqu’au départ';
+    $('h-ready-t').textContent = h.riding() ? 'Reprendre ma sortie' : h.inGroup() ? 'Partir avec mon groupe' : 'Rouler seul';
     if (!isOpen()) return;
     row('rd-bt', !hasBt ? 'off' : t ? 'ok' : busy === 'bt' ? 'wait' : 'todo',
       !hasBt ? 'Ce navigateur ne sait pas s’y connecter. Ouvre l’appli dans Chrome, sur Android ou sur ordinateur.'
@@ -146,12 +149,14 @@ export function setupReady(h: ReadyHost) {
     if (hasBt && !h.trainer() && (await navigator.bluetooth.getAvailability?.().catch(() => true)) === false) { problem = 'Le Bluetooth est éteint : allume-le, puis reviens ici.'; render(); }
   }
   $('h-ready').onclick = () => {
-    if (h.riding() || (h.trainer() && !h.inGroup())) { h.ride(); return; }
-    if (h.trainer()) { h.groupReady(); return; }
-    void open();
+    if (h.riding()) h.ride();
+    else if (!h.inGroup()) h.choose();
+    else go();
   };
+  /** Part tout de suite si un appareil est branché, sinon demande avec quoi rouler. */
+  function go() { if (!h.trainer()) void open(); else if (h.inGroup()) h.groupReady(); else h.ride(); }
   // garde l'historique des sorties même si le téléphone manque de place (aucune fenêtre dans Chrome)
   void navigator.storage?.persist?.().catch(() => {});
   render();
-  return { open: (withGroup?: boolean) => void open(withGroup), render, hint: () => toast(h.belt() ? 'Lance la bande : ça part tout seul.' : 'Pédale : ça part tout seul.') };
+  return { go, open: (withGroup?: boolean) => void open(withGroup), render, hint: () => toast(h.belt() ? 'Lance la bande : ça part tout seul.' : 'Pédale : ça part tout seul.') };
 }
