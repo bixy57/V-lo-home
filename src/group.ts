@@ -1,7 +1,7 @@
 // « Rouler ensemble » : créer ou rejoindre un groupe, salon d'attente, départ commun, arrivée.
 import qrcode from 'qrcode-generator';
 import { Multiplayer, GroupMsg } from './multiplayer';
-import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf } from './events';
+import { VeloEvent, createEvent, upcomingEvents, eventByCode, eventFull, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf, ownCodes, deleteEvent } from './events';
 import { roadFor, stretchRoute } from './groupwk';
 import { Workout, totalDuration, stepAt } from './workout';
 import { LIBRARY, approxKm, knownKm } from './library';
@@ -421,7 +421,7 @@ export function setupGroup(h: GroupHost) {
   async function renderList() {
     const ul = $('ev-list');
     try {
-      const codes = mine();
+      const codes = mine(), own = ownCodes();
       const evs = (await upcomingEvents()).filter((e) => !isOpenGroup(e) || codes.includes(e.code));
       ul.innerHTML = evs.length ? '' : '<li class="hint">Rien de prévu. Lance un groupe, ou choisis un jour et envoie le lien.</li>';
       for (const e of evs) {
@@ -434,19 +434,36 @@ export function setupGroup(h: GroupHost) {
         b.textContent = codes.includes(e.code) ? 'Ouvrir' : 'Rejoindre';
         b.onclick = async () => { await ensureName(); await tryEnter(e); };
         li.append(b);
+        if (own.includes(e.code)) li.append(dropButton(e));
         ul.append(li);
       }
     } catch { ul.innerHTML = '<li class="hint">La liste ne répond pas. Vérifie ta connexion internet.</li>'; }
+  }
+  /** Seulement sur les sorties créées ici : la liste est la même pour tout le monde. */
+  function dropButton(e: VeloEvent) {
+    const x = document.createElement('button');
+    x.className = 'ev-del';
+    x.textContent = 'Supprimer';
+    x.onclick = async () => {
+      if (!confirm(`Supprimer « ${e.title} » pour tout le monde ?${e.kind === 'course' ? ' Ses résultats seront effacés aussi.' : ''}`)) return;
+      x.disabled = true;
+      try {
+        toast(await deleteEvent(e.code) ? 'Sortie supprimée.' : 'Cette sortie n’a pas pu être supprimée.');
+      } catch { toast('Sortie non supprimée : pas de réponse du serveur, vérifie ta connexion.'); }
+      void renderList();
+    };
+    return x;
   }
   // ---- Quelqu'un avec qui j'ai déjà roulé ouvre un groupe : le proposer, sans lien ni code ----
   let offer: VeloEvent | null = null, looking = false;
   async function lookForMates() {
     if (ev || looking || document.visibilityState !== 'visible' || !mp.available) return;
-    const mates = listOf(MATES), codes = mine();
+    const mates = listOf(MATES), codes = mine(), own = ownCodes();
     if (!mates.length && !codes.length) return;
     looking = true;
     try {
-      const open_ = (await upcomingEvents()).filter((e) => isOpenGroup(e) && now() - Date.parse(e.created_at) < 45 * 60e3 && e.created_by !== name()
+      const open_ = (await upcomingEvents()).filter((e) => isOpenGroup(e) && now() - Date.parse(e.created_at) < 45 * 60e3 && !own.includes(e.code)
+        && !(codes.includes(e.code) && e.created_by === name()) // créée ici avant que l'appareil ne retienne ses sorties
         && !later.has(e.code) && (mates.includes(e.created_by) || codes.includes(e.code)));
       propose(ev ? null : open_[open_.length - 1] ?? null);
     } catch { /* hors ligne : au prochain passage */ } finally { looking = false; }
