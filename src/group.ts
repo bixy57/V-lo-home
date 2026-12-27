@@ -9,7 +9,7 @@ import type { Route } from './route';
 import type { Kit } from './avatar';
 import { now, syncClock, clockSkew } from './clock';
 import { diag } from './devices';
-import { $, esc, show, toast, drawElevation } from './ui';
+import { $, esc, ico, show, toast, drawElevation } from './ui';
 
 /** Ce que le reste de l'appli prête au groupe. */
 export interface GroupHost {
@@ -142,8 +142,15 @@ export function setupGroup(h: GroupHost) {
     if (ev) leave(true, true);
     h.standDown();
   };
-  let soon = 0;
-  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(render, 60); };
+  let soon = 0, nudged = false;
+  mp.onGroup = () => { clearTimeout(soon); soon = window.setTimeout(() => { nudge(); render(); }, 60); };
+  /** Tous les autres sont prêts et on n'attend que moi : le dire, où que je sois dans l'appli. */
+  function nudge() {
+    const others = mp.members.filter((m) => m.id !== mp.id);
+    const onlyMe = !!ev && startAt === null && !ready && others.length > 0 && !missing().length;
+    if (onlyMe && !nudged) { toast(`${esc(names(others.map((m) => m.name)))} ${others.length > 1 ? 'n’attendent' : 'n’attend'} plus que toi : touche « Je suis prêt ».`, true); navigator.vibrate?.(200); }
+    nudged = onlyMe;
+  }
   function setStart(at: number, live = true) { startAt = at; armed = live; remember(); announce(); render(); }
 
   // ---- Salon ----
@@ -175,21 +182,31 @@ export function setupGroup(h: GroupHost) {
       return `<li><i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>
         <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
     }).join('');
-    show('lob-connect', h.trainer() === ''); show('lob-sim', h.trainer() === '');
     show('lob-together-row', ev.kind === 'sortie');
-    // qui peut donner le départ ? l'organisateur, ou n'importe qui s'il est parti
+    // un seul gros bouton : « Je suis prêt ». Le départ suit tout seul ; partir sans attendre reste possible une fois prêt.
     const late = startAt !== null && startAt < t - 3000 && !started && !armed;
-    const canGo = startAt === null && (host || (mp.status === 'on' && mp.members.length > 0 && !others.some((m) => m.host)));
+    const soonGo = startAt !== null && !late && startAt - t < 15_000; // compte à rebours lancé
+    const boss = host || !others.some((m) => m.host); // l'organisateur, ou n'importe qui s'il est parti
+    const waitFor = missing();
     const go = $('lob-go');
-    show('lob-go', canGo || late || started);
-    go.textContent = started ? 'Revenir sur la route' : late ? 'Rejoindre la route' : 'Donner le départ';
-    show('lob-ready', !started && !late);
-    $('lob-ready').textContent = ready ? 'Prêt' : 'Je suis prêt';
+    const early = ready && boss && !started && !late && !soonGo && mp.status === 'on';
+    show('lob-go', started || late || early);
+    go.textContent = started ? 'Revenir sur la route' : late ? 'Rejoindre la route' : !others.length ? 'Partir seul' : startAt === null ? 'Partir sans attendre' : 'Partir maintenant';
+    go.classList.toggle('ghost', early);
+    // seul dans le groupe : la première chose à faire est d'inviter
+    const alone = !others.length && !started && !late && !soonGo;
+    show('lob-send', alone);
+    show('lob-ready', !started && !late && !soonGo && !(alone && early));
+    $('lob-ready').classList.toggle('ghost', alone);
+    $('lob-ready').innerHTML = ready ? `${ico('check')} Tu es prêt` : 'Je suis prêt';
     $('lob-ready').classList.toggle('on', ready);
-    document.querySelector('.lob-bar')!.classList.toggle('one', !(canGo && !late && !started));
-    $('lob-wait').textContent = started ? '' : late ? (evWk ? 'Tu prendras la séance là où en est le groupe.' : ev.kind === 'sortie' ? 'Tu arriveras directement à côté du groupe.' : 'La course est partie : ton chrono tourne depuis le départ.')
-      : startAt !== null ? 'Reste sur cette page : le départ est automatique.'
-      : canGo ? (others.length ? '' : 'Envoie le lien, tes amis apparaîtront ici.') : 'L’organisateur donne le départ.';
+    $('lob-wait').textContent = started ? '' : late ? (evWk ? 'Tu prendras la séance là où en est le groupe.' : ev.kind === 'sortie' ? 'Le groupe est déjà parti. Tu arriveras juste à côté.' : 'La course est partie : ton chrono tourne depuis le départ.')
+      : soonGo ? 'C’est parti !'
+      : mp.status !== 'on' ? 'Connexion au groupe…'
+      : startAt !== null ? `Départ automatique ${when(startAt)}.${boss && !ready ? ' Pour partir avant, touche « Je suis prêt ».' : ''}`
+      : !others.length ? (ready ? 'Tu es prêt. Envoie le lien : ça partira dès que les autres le seront aussi.' : 'Envoie le lien. Dès que vous êtes tous prêts, ça part tout seul.')
+      : ready ? `On attend ${names(waitFor)}. Ça partira tout seul.`
+      : waitFor.length ? 'Quand tout le monde a touché « Je suis prêt », ça part tout seul.' : `${names(others.map((m) => m.name))} ${others.length > 1 ? 'n’attendent' : 'n’attend'} plus que toi.`;
     renderCount();
   }
   function renderCount() {
@@ -204,19 +221,38 @@ export function setupGroup(h: GroupHost) {
     if (evWk) h.drawWorkout($<HTMLCanvasElement>('lob-prof'), evWk); else drawElevation($<HTMLCanvasElement>('lob-prof'), evRoute);
     drawQr($<HTMLCanvasElement>('lob-qr'), url(ev));
   }
-  $('lob-ready').onclick = () => { ready = !ready; announce(); render(); };
-  $('lob-connect').onclick = () => h.openDevices();
-  $('lob-sim').onclick = () => void h.simulate().then(() => { announce(); render(); });
+  const names = (l: string[]) => (l.length < 2 ? l[0] ?? 'les autres' : `${l.slice(0, -1).join(', ')} et ${l[l.length - 1]}`);
+  /** Les autres qui n'ont pas encore dit « prêt ». */
+  const missing = () => mp.members.filter((m) => m.id !== mp.id && !m.ready).map((m) => m.name);
+  /** Je suis prêt : si je n'ai pas encore dit avec quoi je roule, on le demande d'abord, et la fin de ce panneau me met prêt. */
+  function getReady() {
+    if (!ev || started) return;
+    if (!h.trainer()) { h.openDevices(); return; }
+    if (startAt !== null && startAt < now()) { if (!armed) void begin(true); return; } // le groupe est déjà parti : je le rejoins
+    ready = true;
+    announce(); render();
+  }
+  $('lob-ready').onclick = () => { if (!ready) { getReady(); return; } ready = false; announce(); render(); };
+  let allAt = 0;
+  /** Tout le monde est prêt : ça part. Un seul appareil donne le départ (le premier par identifiant), les autres prennent le relais s'il se tait. */
+  function autoGo() {
+    const all = !!ev && startAt === null && !started && ready && mp.status === 'on' && mp.members.some((m) => m.id !== mp.id) && !missing().length;
+    if (!all) { allAt = 0; return; }
+    allAt ||= Date.now();
+    const first = mp.members.every((m) => m.id >= mp.id);
+    if (Date.now() - allAt > (first ? 700 : 3500)) giveStart();
+  }
+  function giveStart() {
+    const at = now() + 10_000;
+    mp.tell({ type: 'start', at, in: 10_000 });
+    setStart(at);
+  }
   $('ev-banner').onclick = () => { if (!h.trainer()) h.openDevices(); };
   $('lob-go').onclick = () => {
     if (!ev) return;
     if (started) { h.showPage('ride'); return; }
-    if (startAt !== null && startAt < now()) { void begin(true); return; }
-    const notReady = mp.members.filter((m) => m.id !== mp.id && !m.ready).map((m) => m.name);
-    if (notReady.length && !confirm(`Pas encore prêt : ${notReady.join(', ')}. Partir quand même ?`)) return;
-    const at = now() + 10_000;
-    mp.tell({ type: 'start', at, in: 10_000 });
-    setStart(at);
+    if (startAt !== null && startAt < now()) { getReady(); return; }
+    giveStart();
   };
   const share = async (e: VeloEvent) => {
     const text = isOpenGroup(e) ? `${name()} t’attend pour rouler sur Vélo Maison (${e.route_name}).` : `${e.title} sur Vélo Maison, ${when(Date.parse(e.start_at))} (${e.route_name}).`;
@@ -226,7 +262,7 @@ export function setupGroup(h: GroupHost) {
   const copy = async (e: VeloEvent) => {
     try { await navigator.clipboard.writeText(url(e)); toast('Lien copié : colle-le dans un message.'); } catch { toast(`Copie impossible. Donne le code ${e.code}.`); }
   };
-  $('lob-share').onclick = () => { if (ev) void share(ev); };
+  $('lob-share').onclick = $('lob-send').onclick = () => { if (ev) void share(ev); };
   $('lob-copy').onclick = () => { if (ev) void copy(ev); };
   $('lob-cal').onclick = () => {
     if (!ev) return;
@@ -256,8 +292,8 @@ export function setupGroup(h: GroupHost) {
     if (h.route() !== evRoute) await h.useRoute(evRoute);
     catchUp = late && ev.kind === 'sortie' ? Date.now() : 0;
     h.launch(0, evWk && startAt !== null ? { w: evWk, startAt } : undefined);
-    if (!h.trainer()) toast('Pour avancer, touche le bandeau en bas : connecte ton home trainer, ou choisis la simulation.');
-    else if (h.trainer() === 'sim') toast('Simulation active : ton cycliste pédale tout seul. Pour rouler toi-même, connecte ton home trainer dans Options, puis Appareils.');
+    if (!h.trainer()) h.openDevices(); // parti avec les autres sans avoir dit avec quoi je roule
+    else if (h.trainer() === 'sim') toast('Simulation : ton cycliste pédale tout seul.');
     render();
   }
   /** Rattrapage : à l'arrivée d'une première position, je me place à hauteur du groupe. */
@@ -271,6 +307,9 @@ export function setupGroup(h: GroupHost) {
     if (!ev || !evRoute) return;
     // un retardataire apprend l'heure de départ par la fiche des autres
     if (startAt === null) { const s = mp.members.find((m) => m.startAt)?.startAt; if (s) setStart(s, Date.now() - enteredAt > 8000); }
+    // sortie prévue, mais les autres sont partis plus tôt : je pars avec eux
+    else if (!started && !armed && startAt > now() + 15_000) { const s = mp.members.find((m) => m.id !== mp.id && m.startAt && m.startAt < startAt! - 15_000)?.startAt; if (s) setStart(s, Date.now() - enteredAt > 8000); }
+    autoGo();
     const onRoute = h.riding() && h.route() === evRoute;
     const cd = $('countdown'), banner = $('ev-banner');
     if (startAt === null) { show('ev-banner', false); return; }
@@ -546,6 +585,10 @@ export function setupGroup(h: GroupHost) {
 
   return {
     render, name, ensureName,
+    /** le départ du groupe est proche, ou n'attend que nous : le bouton de l'accueil mène au salon */
+    get waiting() { return !!ev && !started && (startAt === null || startAt - now() < 30 * 60e3); },
+    /** « Prêt » dit depuis l'accueil ou le panneau « Prêt à rouler » */
+    ready() { if (!ev) return; if (started) { h.showPage('ride'); return; } h.showPage('group'); getReady(); },
     /** la page Ensemble devient visible */
     onShow() { render(); requestAnimationFrame(drawLobby); if (!ev) void renderList(); },
     redraw: drawLobby,

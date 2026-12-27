@@ -2197,7 +2197,7 @@ const group = setupGroup({
   distance: () => routeD,
   power: () => live.powerW ?? 0,
   trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : 'on'),
-  openDevices: () => ready.open(),
+  openDevices: () => ready.open(true),
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   finishRide: () => stopRide(true),
   askLeave: (solo) => askStop({ solo }),
@@ -3471,7 +3471,8 @@ const ready = setupReady({
   connectTrainer, connectHr,
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   riding: () => !!startedAt,
-  inGroup: () => mp.joined,
+  inGroup: () => group.waiting,
+  groupReady: () => group.ready(),
   openDevices: () => $('devices').classList.remove('hidden'),
   ride() {
     if (startedAt) { showPage('ride'); return; }
