@@ -25,7 +25,9 @@ import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
 import { $, esc, ico, toast, drawElevation } from './ui';
 import { apart, kitFor } from './kits';
-import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, BADGES, JERSEYS, HELMETS, BIKES } from './progress';
+import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, kitOf, lookOf, BADGES } from './progress';
+import { setupCharacter } from './character';
+import { setupFaces } from './faces';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -875,11 +877,7 @@ function tickSegments() {
 
 // ---- Progression ----
 function applyKit() {
-  const p = loadProgress();
-  const j = JERSEYS.find((x) => x.id === p.jersey) ?? JERSEYS[0];
-  const h = HELMETS.find((x) => x.id === p.helmet) ?? HELMETS[0];
-  const bk = BIKES.find((x) => x.id === p.bike) ?? BIKES[0];
-  scenery.setKit({ base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: h.color, frame: bk.color, ...(trainer?.connected && belt() ? { run: true } : {}) });
+  scenery.setKit({ ...kitOf(loadProgress()), ...(trainer?.connected && belt() ? { run: true } : {}) });
 }
 function renderProgress() {
   const p = loadProgress();
@@ -887,20 +885,6 @@ function renderProgress() {
   $('lvl').textContent = String(lv.level);
   $('xp-text').textContent = `${lv.cur} / ${lv.next} XP · ${Math.round(p.totalKm)} km au total`;
   $('xpbar').style.width = `${Math.round((lv.cur / lv.next) * 100)}%`;
-  const kits = (el: HTMLElement, items: { id: string; name: string; level: number }[], sel: string, color: (id: string) => string, key: 'jersey' | 'helmet' | 'bike') => {
-    el.innerHTML = '';
-    for (const it of items) {
-      const b = document.createElement('button');
-      b.className = `kit${it.id === sel ? ' sel' : ''}`;
-      b.disabled = it.level > lv.level;
-      b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${it.level > lv.level ? `Niveau ${it.level}` : it.name}`;
-      b.onclick = () => { const q = loadProgress(); q[key] = it.id; saveProgress(q); applyKit(); renderProgress(); };
-      el.append(b);
-    }
-  };
-  kits($('kit-jerseys'), JERSEYS, p.jersey, (id) => { const j = JERSEYS.find((x) => x.id === id)!; return `linear-gradient(180deg, ${j.base} 55%, ${j.stripe} 55%)`; }, 'jersey');
-  kits($('kit-helmets'), HELMETS, p.helmet, (id) => HELMETS.find((x) => x.id === id)!.color, 'helmet');
-  kits($('kit-bikes'), BIKES, p.bike ?? 'carbone', (id) => BIKES.find((x) => x.id === id)!.color, 'bike');
   const bd = $('badges');
   bd.innerHTML = '';
   for (const b of BADGES) {
@@ -2328,6 +2312,7 @@ const group = setupGroup({
     toast('Le groupe est ouvert dans un autre onglet : cette page se met en pause.');
   },
   kit: () => scenery.overlay.kit,
+  wear(look) { saveProgress({ ...loadProgress(), ...lookOf(look).wear }); applyKit(); },
   setBody(kg, cm, age) {
     // FTP inconnue : estimation prudente, qui baisse avec l'âge ; l'accueil propose ensuite le test
     const guess = Math.max(50, Math.round((kg * 2.4 * (1 - 0.008 * Math.max(0, age - 35))) / 5) * 5);
@@ -2340,6 +2325,9 @@ const group = setupGroup({
   drawWorkout: (c, w) => drawWorkoutOn(c, w, false),
   ftp: () => ftp,
 });
+
+setupFaces();
+setupCharacter({ changed() { applyKit(); group.refresh(); } });
 
 // ---- Lièvre : mêmes réglages sur la fiche du parcours et dans les options pendant la sortie ----
 function renderHare() {

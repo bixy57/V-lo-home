@@ -30,12 +30,17 @@ export interface Member {
   startAt?: number;
   /** présent quand ce cycliste est dans l'appel */
   call?: CallInfo;
+  /** a choisi lui-même son portrait (ou de ne pas en avoir) ; sinon, numéro de la fiche préparée par un proche, qui le lui donne */
+  pic?: boolean;
+  pal?: string;
   /** version de la fiche : la plus récente l'emporte */
   rev?: number;
   /** même appareil : page rouverte, dont l'ancienne fiche traîne encore un moment */
   dev?: string;
 }
 export type GroupMsg = { type: 'start'; at: number; /** délai jusqu'au départ (ms) */ in: number } | { type: 'say'; name: string; text: string };
+/** Portrait d'un membre ; `pal` : préparé par un proche, son téléphone peut le garder. */
+export interface FaceMsg { id: string; img: string; pal?: string }
 export type NetStatus = 'off' | 'connecting' | 'on' | 'lost';
 
 let shared: SupabaseClient | undefined;
@@ -141,6 +146,7 @@ export class Multiplayer {
   onMsg?: (m: GroupMsg) => void;
   onCall?: (m: CallMsg) => void;
   onAv?: (b: ArrayBuffer) => void;
+  onFace?: (m: FaceMsg) => void;
   /** quelqu'un arrive, part ou change sa fiche ; ma connexion change d'état */
   onGroup?: () => void;
   /** vrai quand je roule sur le parcours du groupe : sinon les autres n'influencent pas ma sortie */
@@ -165,6 +171,7 @@ export class Multiplayer {
       });
       ch.on('broadcast', { event: 'grp' }, ({ payload }) => this.onMsg?.(payload as GroupMsg));
       ch.on('broadcast', { event: 'call' }, ({ payload }) => this.onCall?.(payload as CallMsg));
+      ch.on('broadcast', { event: 'face' }, ({ payload }) => this.onFace?.(payload as FaceMsg));
       ch.on('broadcast', { event: 'av' }, ({ payload }) => { if (payload instanceof ArrayBuffer) this.onAv?.(payload); });
       ch.on('broadcast', { event: 'card' }, ({ payload }) => { const m = payload as Member; this.cards.set(m.id, m); this.sync(); });
       ch.on('presence', { event: 'sync' }, () => this.sync());
@@ -221,6 +228,7 @@ export class Multiplayer {
   }
   tell(m: GroupMsg) { this.net?.send('grp', m); }
   sendCall(m: CallMsg) { this.net?.send('call', m); }
+  sendFace(m: FaceMsg) { this.net?.send('face', m); }
   sendAv(b: ArrayBuffer) { this.net?.send('av', b); }
 
   leave() {

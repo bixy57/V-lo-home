@@ -71,6 +71,7 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - « Prévoir une sortie » fixe un jour et une heure : le départ est automatique, et l'organisateur peut l'avancer
 - Un invité ouvre le lien, donne son prénom, son poids, sa taille et son âge, associe son home trainer et touche « Je suis prêt » ; un retardataire arrive à hauteur du groupe. Sur Android, un lien ouvert ailleurs que dans Chrome propose d'y passer
 - « Inviter un proche » : on remplit sa fiche à sa place, il ouvre le lien et touche « C'est moi ». La fiche voyage après le « # » du lien, que le navigateur n'envoie à aucun serveur (`src/pals.ts`)
+- « Mon personnage » (`src/character.ts`) : une tenue complète en un toucher (maillot, vélo, lunettes, gants, cheveux) ou pièce par pièce, et un portrait choisi dans la galerie. Le portrait est réduit sur le téléphone et passe aux membres du groupe par le canal du moment ; rien n'est enregistré en ligne (`src/faces.ts`)
 - Quand quelqu'un avec qui on a déjà roulé ouvre un groupe, l'appli propose « Rejoindre » d'elle-même, sans lien (prénoms gardés sur l'appareil)
 - Pendant une sortie de groupe, les modes, les séances et les autres parcours sont verrouillés : on reste tous sur la même route jusqu'à « Terminer »
 - On supprime une sortie depuis la liste, seulement sur l'appareil qui l'a créée : sans compte, il garde une clé secrète et la base n'en a que l'empreinte (`supabase/migrations/`)

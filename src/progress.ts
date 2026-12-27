@@ -1,4 +1,5 @@
 // Progression : XP, niveaux, badges et équipements à débloquer. Tout est stocké sur le téléphone.
+import type { Kit } from './avatar';
 
 export interface RideStats {
   durationS: number;
@@ -25,6 +26,9 @@ export interface Progress {
   jersey: string;
   helmet: string;
   bike?: string;
+  hair?: string;
+  glasses?: string;
+  gloves?: string;
 }
 
 const KEY = 'progress';
@@ -44,9 +48,11 @@ export function levelOf(xp: number) {
 }
 
 // ---- Équipements ----
-export interface Jersey { id: string; name: string; level: number; base: string; stripe?: string; pattern?: 'band' | 'stripes' | 'halves' | 'chevron' }
+export interface Jersey { id: string; name: string; level: number; base: string; stripe?: string; pattern?: Kit['pattern'] }
 export const JERSEYS: Jersey[] = [
   { id: 'orange', name: 'Orange maison', level: 1, base: '#ff7a1a', stripe: 'rgba(255,255,255,.3)', pattern: 'band' },
+  { id: 'lagon', name: 'Lagon', level: 1, base: '#1f6cb4', stripe: '#a9d6c6', pattern: 'duo' },
+  { id: 'degrade', name: 'Blanc et noir', level: 1, base: '#f3f5f7', stripe: '#14171d', pattern: 'fade' },
   { id: 'bleu', name: 'Bleu lac', level: 2, base: '#2b7de9', stripe: '#ffffff', pattern: 'band' },
   { id: 'mirabelle', name: 'Mirabelle', level: 3, base: '#e6c229', stripe: '#2a5f2a', pattern: 'halves' },
   { id: 'sapin', name: 'Sapin des Vosges', level: 5, base: '#1f6b3a', stripe: '#cfe9d6', pattern: 'stripes' },
@@ -55,9 +61,11 @@ export const JERSEYS: Jersey[] = [
   { id: 'nuit', name: 'Nuit étoilée', level: 13, base: '#141b2e', stripe: '#ffd34d', pattern: 'chevron' },
   { id: 'or', name: 'Or massif', level: 18, base: '#d4a72c', stripe: '#111111', pattern: 'halves' },
 ];
-export const BIKES = [
+export const BIKES: { id: string; name: string; level: number; color: string; fade?: Kit['fade']; bottles?: boolean }[] = [
   { id: 'carbone', name: 'Carbone', level: 1, color: '#20252c' },
   { id: 'blanc', name: 'Blanc nacré', level: 1, color: '#e9edf1' },
+  { id: 'menthe', name: 'Menthe et noir', level: 1, color: '#9fdcaa', fade: 'top', bottles: true },
+  { id: 'orange', name: 'Orange et noir', level: 1, color: '#d0601c', fade: 'front' },
   { id: 'rouge', name: 'Rouge course', level: 3, color: '#c8262c' },
   { id: 'bleu', name: 'Bleu électrique', level: 6, color: '#1f5fd1' },
   { id: 'vert', name: 'Vert sapin', level: 9, color: '#1d5a35' },
@@ -71,6 +79,44 @@ export const HELMETS = [
   { id: 'chrome', name: 'Chrome', level: 8, color: '#c9d1d9' },
   { id: 'or', name: 'Or', level: 15, color: '#e0b43a' },
 ];
+export const HAIRS = [
+  { id: 'brun', name: 'Cheveux bruns', level: 1, color: '#3a2a20' },
+  { id: 'noir', name: 'Cheveux noirs', level: 1, color: '#17151a' },
+  { id: 'blond', name: 'Cheveux blonds', level: 1, color: '#c8a164' },
+  { id: 'roux', name: 'Cheveux roux', level: 1, color: '#9c4a22' },
+  { id: 'gris', name: 'Cheveux gris', level: 1, color: '#b4b7b9' },
+];
+export const GLASSES: { id: string; name: string; level: number; color: string; rim?: string }[] = [
+  { id: 'noires', name: 'Lunettes noires', level: 1, color: '#10131a' },
+  { id: 'blanches', name: 'Monture blanche', level: 1, color: '#2b2832', rim: '#f4f6f7' },
+  { id: 'miroir', name: 'Blanches, verre bleu', level: 1, color: '#1c6271', rim: '#f4f6f7' },
+];
+export const GLOVES = [
+  { id: 'noirs', name: 'Gants noirs', level: 1, color: '#1b1e23' },
+  { id: 'fluo', name: 'Gants fluo', level: 1, color: '#d3ec3a' },
+  { id: 'blancs', name: 'Gants blancs', level: 1, color: '#eef0f2' },
+];
+
+/** Tenues complètes, à mettre en un seul toucher ; `img` : le cycliste 3D ainsi habillé. */
+export type Outfit = Pick<Progress, 'jersey' | 'helmet' | 'bike' | 'hair' | 'glasses' | 'gloves'>;
+export const LOOKS: { id: string; name: string; img: string; wear: Outfit }[] = [
+  { id: 'maison', name: 'Orange maison', img: './perso.webp', wear: { jersey: 'orange', helmet: 'blanc', bike: 'carbone', hair: 'brun', glasses: 'noires', gloves: 'noirs' } },
+  { id: 'lagon', name: 'Lagon et menthe', img: './perso-lagon.webp', wear: { jersey: 'lagon', helmet: 'blanc', bike: 'menthe', hair: 'brun', glasses: 'miroir', gloves: 'fluo' } },
+  { id: 'cuivre', name: 'Blanc et orange', img: './perso-cuivre.webp', wear: { jersey: 'degrade', helmet: 'blanc', bike: 'orange', hair: 'gris', glasses: 'blanches', gloves: 'noirs' } },
+];
+export const lookOf = (id?: string) => LOOKS.find((l) => l.id === id) ?? LOOKS[0];
+/** La tenue complète portée en ce moment, s'il n'y a pas eu de changement pièce par pièce. */
+export const lookWorn = (p: Outfit) => LOOKS.find((l) => { const a = kitOf(l.wear), b = kitOf(p); return JSON.stringify(a) === JSON.stringify(b); });
+
+export function kitOf(p: Outfit): Kit {
+  const pick = <T extends { id: string }>(l: T[], id?: string) => l.find((x) => x.id === id) ?? l[0];
+  const j = pick(JERSEYS, p.jersey), bk = pick(BIKES, p.bike), g = pick(GLASSES, p.glasses);
+  return {
+    base: j.base, stripe: j.stripe, pattern: j.pattern, helmet: pick(HELMETS, p.helmet).color,
+    frame: bk.color, fade: bk.fade, bottles: bk.bottles,
+    hair: pick(HAIRS, p.hair).color, rim: g.rim, lens: g.color, glove: pick(GLOVES, p.gloves).color,
+  };
+}
 
 // ---- Badges ----
 export interface Badge { id: string; icon: string; name: string; desc: string; test: (p: Progress, r: RideStats) => boolean }

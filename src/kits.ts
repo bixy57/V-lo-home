@@ -23,9 +23,9 @@ const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
 const close = (a: string, b: string) => rgb(a).reduce((s, v, i) => s + Math.abs(v - rgb(b)[i]), 0) < 120;
 /** Maillot d'un autre membre du groupe. S'il ressemble au mien (celui de départ, souvent), je lui en prête un autre : sinon, qui est qui ? */
 export function apart(id: string, mine: Kit, kit?: Kit): Kit {
-  if (kit && !close(kit.base, mine.base)) return kit;
+  if (kit && (!close(kit.base, mine.base) || kit.pattern !== mine.pattern)) return kit;
   let own = kitFor(id);
   for (let i = 0; close(own.base, mine.base); i++) own = PALETTE[(hashId(id) + i) % PALETTE.length];
-  return { ...own, run: kit?.run };
+  return { ...kit, ...own, run: kit?.run };
 }
 export function frameFor(id: string) { return FRAMES[(hashId(id) >> 4) % FRAMES.length]; }

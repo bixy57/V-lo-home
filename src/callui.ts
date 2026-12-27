@@ -6,6 +6,7 @@ import { every, onWake } from './background';
 import { $, esc, ico, show, toast } from './ui';
 import type { CallRoute } from './callroute';
 import { diag } from './devices';
+import { faces } from './faces';
 
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
 
@@ -28,11 +29,11 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
   // ---- Vignettes ----
   const box = $('call-tiles');
   const tiles = new Map<string, HTMLElement>();
-  function tile(id: string, name: string, track: MediaStreamTrack | undefined, cls: string, note: string) {
+  function tile(id: string, name: string, track: MediaStreamTrack | undefined, cls: string, note: string, face = '') {
     let t = tiles.get(id);
     if (!t) {
       t = document.createElement('div');
-      t.innerHTML = '<video muted playsinline autoplay></video><b></b><span></span>';
+      t.innerHTML = '<video muted playsinline autoplay></video><b></b><img alt="" hidden><span></span>';
       t.onclick = () => { if (aside.parentElement === onRoad) bar(!aside.classList.contains('bar')); else aside.classList.toggle('large'); };
       tiles.set(id, t);
       box.append(t);
@@ -44,7 +45,10 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
       v.srcObject = track ? new MediaStream([track]) : null;
       if (track) void v.play().catch(() => {});
     }
-    t.querySelector('b')!.textContent = initials(name);
+    const pic = t.querySelector('img')!;
+    pic.hidden = !face;
+    if (face && pic.src !== face) pic.src = face;
+    t.querySelector('b')!.textContent = face ? '' : initials(name);
     t.querySelector('span')!.innerHTML = esc(name) + note;
   }
   // ---- Sortie du son : haut-parleur, téléphone à l'oreille ou écouteurs ----
@@ -137,7 +141,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     document.body.classList.toggle('in-call', inCall);
     if (inCall) {
       const keep = new Set(view.map((p) => p.sid));
-      for (const p of view) tile(p.sid, p.name, p.cam ? p.video : undefined, `${p.talking ? 'talk' : ''}${p.connected ? '' : ' off'}`, p.connected ? (p.mic ? '' : ico('micoff')) + (p.dead ? ' · micro muet' : '') : p.blocked ? ' · liaison bloquée' : ' · connexion…');
+      for (const p of view) tile(p.sid, p.name, p.cam ? p.video : undefined, `${p.talking ? 'talk' : ''}${p.connected ? '' : ' off'}`, p.connected ? (p.mic ? '' : ico('micoff')) + (p.dead ? ' · micro muet' : '') : p.blocked ? ' · liaison bloquée' : ' · connexion…', faces.get(mp.members.find((m) => m.call?.sid === p.sid)?.id ?? ''));
       if (call.cam) { keep.add('me'); tile('me', 'Toi', call.cam, 'self', ''); }
       for (const [id, t] of tiles) if (!keep.has(id)) { t.remove(); tiles.delete(id); }
       show('call-alone', !view.length);
