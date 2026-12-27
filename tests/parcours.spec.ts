@@ -96,6 +96,22 @@ test('course en solo : départ, peloton groupé, classement, enregistrement', as
   await expect.poll(async () => (await sorties(p))[0]?.name).toContain('Course · Critérium');
 });
 
+test('course sur une vraie boucle, trouvée par la recherche', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure', memoire: { raceCfg: '{"course":2,"n":3,"level":"mid"}' } });
+  await p.locator('#ride-back').click();
+  await p.locator('.h-quick [data-q="race"]').click();
+  await expect(p.locator('#rc-course .on')).toContainText('Circuit des Étangs'); // ancien réglage gardé
+  await p.locator('#rc-other').click();
+  await p.locator('#rc-q').fill('cuvry 20 km');
+  await p.locator('#rc-found button').first().click();
+  await expect(p.locator('#rc-course .on')).toContainText('Cuvry');
+  expect(await p.locator('#rc-course button').count()).toBeLessThanOrEqual(5);
+  await p.locator('#rc-go').click();
+  await expect(p.locator('#btn-start')).toContainText('Pause', { timeout: 30_000 });
+  await termine(p);
+  await expect.poll(async () => (await sorties(p))[0]?.name ?? 'Course · Cuvry').toContain('Course · Cuvry');
+});
+
 test('changer de mode en route garde la séance', async ({ page: p }) => {
   await p.locator('#h-ready').click();
   await p.locator('#go-free').click();

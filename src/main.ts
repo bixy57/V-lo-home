@@ -20,7 +20,7 @@ import { setupGroup } from './group';
 import { setupCall } from './callui';
 import { setupReady } from './ready';
 import { now as clock } from './clock';
-import { RACES, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
+import { RACES, raceKey, LEVELS, RaceCfg, RaceLevel, loadRaceCfg, saveRaceCfg, crossTime, finalOrder } from './racesetup';
 import { stretchRoute } from './groupwk';
 import { HARE_ID, HARE_KIT, HARE_START_M, loadHare, saveHare, clampWkg, harePace, wkgText } from './hare';
 import { TvLink, TvTick, packRoute, packLead, cleanCode } from './tvlink';
@@ -33,7 +33,7 @@ import { setupQuiRoule } from './quiroule';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
-import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS } from './ftptest';
+import { TESTS, TestType, phaseAt, rampWatts, computeFtp, totalTestS, judgeRamp, rampAdvice, type EffortS } from './ftptest';
 import { loadProfile, saveProfile, totalMass, cdaOf, crrOf, hrMaxOf, SURFACES, POSITIONS, Surface, Position } from './profile';
 import { haltsOf, fromHome, NEAR_HOME, type Halt, type Look } from './demo';
 import { LOOK0, loadLook, saveLook, lookFromHash, startFromHash, type HouseLook } from './house';
@@ -587,7 +587,7 @@ function currentErgTarget(): number | undefined {
 }
 
 // ---- Test FTP ----
-interface FtpTestState { type: TestType; start: number; baseFtp: number; measured: Record<number, number[]>; done: boolean; result: number | null }
+interface FtpTestState { type: TestType; start: number; baseFtp: number; measured: Record<number, number[]>; /** montée de la rampe, pour juger l'effort */ ramp: EffortS[]; done: boolean; result: number | null }
 let ftpTest: FtpTestState | null = null;
 let ftpSlope = 2;
 let lowCadenceS = 0;
@@ -610,12 +610,21 @@ $('ft-go').onclick = () => {
   if (!trainer?.connected) { ready.open(false); return; } // une fois l'appareil choisi, le test part tout seul
   if (belt()) { toast('Le test FTP se fait sur le vélo.'); return; }
   if (!running) $('btn-start').click();
-  ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, done: false, result: null };
+  ftpTest = { type: ftType.value as TestType, start: elapsed, baseFtp: ftp, measured: {}, ramp: [], done: false, result: null };
   lowCadenceS = 0;
   ftView('live');
   applyResistance();
   renderFtpTest();
 };
+/** Ce que vaut une rampe, et comment sa FTP est calculée. */
+function rampHtml(s: EffortS[]) {
+  const j = judgeRamp(s, hrMaxOf(profile));
+  if (!j) return '';
+  const head = { sure: 'Résultat fiable.', maybe: 'Résultat à confirmer.', early: 'Résultat peu fiable.' }[j.level];
+  return `<b>${head}</b> ${j.why}<br><b>Comment c’est calculé.</b> Ta meilleure minute est à ${j.bestMinute} W, et on tient environ 75 % de cette puissance pendant une heure : ${j.ftp} W. C’est une estimation, à quelques pour cent près.`;
+}
+/** Une rampe déjà enregistrée, jugée d'après la sortie : la montée commence après 5 min d'échauffement. */
+const rideRamp = (r: Ride) => (/^Test FTP — Rampe.* : \d+ W$/.test(r.name) ? rampHtml(r.samples.filter((x) => x.t > 300)) : '');
 function finishFtpTest() {
   if (!ftpTest || ftpTest.done) return;
   ftpTest.done = true;
@@ -628,6 +637,8 @@ function finishFtpTest() {
   $('ft-result-text').innerHTML = r
     ? `Ta FTP estimée : <b>${r} W</b><br>soit ${(r / profile.weightKg).toFixed(2).replace('.', ',')} W/kg (avant : ${ftpTest.baseFtp} W, ${r >= ftpTest.baseFtp ? '+' : ''}${r - ftpTest.baseFtp} W).${isSim() ? '<br>C’était une simulation : ce chiffre n’est pas le tien.' : ''}`
     : 'Test trop court pour calculer une FTP fiable. Réessaie en allant au bout de l’effort.';
+  $('ft-how').innerHTML = !r ? '' : ftpTest.type === 'ramp' ? rampHtml(ftpTest.ramp)
+    : `<b>Comment c’est calculé.</b> ${ftpTest.type === 'twenty' ? '95 % de ta moyenne sur 20 minutes' : '90 % de ta moyenne sur les deux efforts de 8 minutes'}. C’est juste si tu as donné tout ce que tu pouvais, sans t’écrouler avant la fin.`;
   $<HTMLButtonElement>('ft-apply').classList.toggle('hidden', !r);
   ftView('result');
 }
@@ -650,6 +661,7 @@ function tickFtpTest() {
   if (!ph) { finishFtpTest(); return; }
   if (ph.phase.measured) {
     (ftpTest.measured[ph.index] ??= []).push(live.powerW ?? 0);
+    if (ftpTest.type === 'ramp') ftpTest.ramp.push({ power: live.powerW, cadence: live.cadenceRpm, hr: live.heartRate });
     // Rampe : fin automatique si la cadence s'effondre pendant 8 s
     if (ftpTest.type === 'ramp' && ph.t > 60) {
       lowCadenceS = (live.cadenceRpm ?? 0) < 45 ? lowCadenceS + 1 : 0;
@@ -659,7 +671,7 @@ function tickFtpTest() {
 }
 
 function renderFtpTest() {
-    if (!ftpTest || ftpTest.done) return;
+  if (!ftpTest || ftpTest.done) return;
   const t = elapsed - ftpTest.start;
   const ph = phaseAt(ftpTest.type, t);
   if (!ph) return;
@@ -673,7 +685,15 @@ function renderFtpTest() {
   $('ft-target').textContent = target !== undefined ? `${target} W` : 'libre';
   const cur = ftpTest.measured[ph.index];
   const avg = cur?.length ? Math.round(cur.reduce((a, b) => a + b, 0) / cur.length) : undefined;
-  $('ft-avg').textContent = ph.phase.measured && avg !== undefined ? `${avg} W` : '--';
+  const ramp = ftpTest.type === 'ramp';
+  $('ft-avg-l').textContent = ramp ? 'Meilleure minute' : 'Moyenne effort';
+  $('ft-avg').textContent = ramp ? (cur && cur.length >= 60 ? `${judgeRamp(ftpTest.ramp, 200)!.bestMinute} W` : '--') : ph.phase.measured && avg !== undefined ? `${avg} W` : '--';
+  const say = ramp && ph.phase.measured ? rampAdvice(ph.t, target ?? 0, ftpTest.ramp)
+    : { text: ramp ? 'Échauffement : pédale tranquille. Ensuite, les watts montent chaque minute.'
+      : ph.phase.measured ? 'Donne le maximum que tu peux garder jusqu’à la fin du temps. Ne t’arrête pas avant.'
+      : ph.phase.wkg ? 'Pédale tranquille, ce passage ne compte pas dans le résultat.' : 'Force sans te vider : ce passage prépare l’effort qui compte.', warn: false };
+  $('ft-say').textContent = say.text;
+  $('ft-say').classList.toggle('warn', say.warn);
   const order = Object.keys(ftpTest.measured).map(Number).sort((a, b) => a - b).map((k) => ftpTest!.measured[k]);
   const est = ftpTest.type === 'ramp' ? computeFtp('ramp', order)
     : avg !== undefined && ph.phase.measured ? Math.round(avg * (ftpTest.type === 'twenty' ? 0.95 : 0.9)) : null;
@@ -1823,6 +1843,7 @@ function rideReport(r: Ride, all: Ride[]) {
     return `<b class="${Math.abs(d) < 10 ** -dec ? '' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d.toFixed(dec)} ${unit}</b>`;
   };
   return `<div class="rep-head"><h3>${esc(r.name)}</h3><p class="hint">${new Date(r.startedAt).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</p></div>
+    ${(() => { const h = rideRamp(r); return h && `<p class="rep-cmp rep-ftp">${h}</p>`; })()}
     <div class="rep-kpis">${kpi('Durée', fmtTime(r.durationS))}${kpi('Distance', `${(r.distanceM / 1000).toFixed(1).replace('.', ',')} km`)}${kpi('Vitesse', `${spd.toFixed(1).replace('.', ',')} km/h`)}${kpi('D+', `${Math.round(climb)} m`)}
     ${run ? kpi('Allure', `${pace(spd)} /km`) : `${kpi('P. moy.', `${r.avgPower} W`)}${kpi('NP', `${np} W`)}${kpi('IF', ifv.toFixed(2).replace('.', ','))}${kpi('TSS', String(tss))}`}
     ${kpi('FC moy.', hrs.length ? `${Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length)}` : '—')}${kpi('FC max', hrs.length ? String(Math.max(...hrs)) : '—')}${kpi('Cadence', cads.length ? `${Math.round(cads.reduce((a, b) => a + b, 0) / cads.length)}` : '—')}${kpi('Énergie', `${r.kcal ?? Math.round((r.avgPower * r.durationS) / 1000)} ${run ? 'kcal' : 'kJ'}`)}</div>
@@ -2564,15 +2585,52 @@ function endRaceMode() {
 function openRace() {
   if (startedAt) { toast('Termine d’abord ta sortie en cours.'); showPage('ride'); return; }
   if (group.live || mp.racing) { toast('Quitte d’abord ton groupe pour faire une course en solo.'); return; }
+  raceFind = false;
   renderRaceSheet();
   $('race-sheet').classList.remove('hidden');
 }
+/** Un circuit proposé pour la course : une boucle de l'appli, une trace à moi, ou le parcours déjà ouvert. */
+interface RacePick { key: string; name: string; info: string; km: number; lib?: LibraryRoute; mine?: MyRoute; laps: number }
+let raceFind = false; // la liste complète est ouverte
+const frKm = (km: number) => `${Math.round(km) || 1} km`;
+const isRace = (id: string) => RACES.some((c) => c.id === id);
+function racePicks(): RacePick[] {
+  const ofLib = (r: LibraryRoute): RacePick => {
+    const km = knownKm(r) ?? approxKm(r);
+    return { key: raceKey({ id: r.id, laps: 1 }), name: r.name, info: `${frKm(km)}, ${libEffort(r).toLowerCase()}`, km, lib: r, laps: 1 };
+  };
+  const mine = mineAll.map((m): RacePick => ({ key: `mine:${m.id}`, name: m.name, info: `${frKm(m.km)}, à toi`, km: m.km, mine: m, laps: 1 }));
+  // d'abord les boucles : on y repasse devant la ligne de départ, comme sur une vraie course
+  const real = LIBRARY.filter((r) => !isRace(r.id)).map(ofLib).sort((a, b) => Number(!!b.lib!.loop) - Number(!!a.lib!.loop) || a.km - b.km);
+  const circuits = RACES.map((c): RacePick => { const lib = LIBRARY.find((r) => r.id === c.id)!; return { key: raceKey(c), name: c.name, info: c.info, km: (knownKm(lib) ?? approxKm(lib)) * c.laps, lib, laps: c.laps }; });
+  const all = [...mine, ...real, ...circuits];
+  if (route && !all.some((p) => p.name === route!.name || route!.name.startsWith(`${p.name}, `))) all.unshift({ key: 'now', name: route.name, info: `${frKm(route.lengthM / 1000)}, ton parcours ouvert`, km: route.lengthM / 1000, laps: 1 });
+  return all;
+}
+/** Cinq circuits au plus : celui qui est choisi, mes dernières boucles, puis les circuits de l'appli. */
+function shortPicks(all: RacePick[]): RacePick[] {
+  const base = [
+    ...all.filter((p) => p.key === 'now'),
+    ...recents.map((r) => all.find((p) => p.name === r.name && p.laps === 1)).filter((p): p is RacePick => !!p && !(p.lib && isRace(p.lib.id))).slice(0, 2),
+    ...RACES.map((c) => all.find((p) => p.key === raceKey(c))!),
+  ].slice(0, 5);
+  const sel = all.find((p) => p.key === raceCfg.course)!;
+  return base.includes(sel) ? base : [sel, ...base.slice(0, 4)];
+}
+const pickHtml = (p: RacePick) => `<button data-v="${esc(p.key)}" class="${p.key === raceCfg.course ? 'on' : ''}"><b>${esc(p.name)}</b><span>${esc(p.info)}</span></button>`;
+function renderRaceFound(all = racePicks()) {
+  const q = $<HTMLInputElement>('rc-q').value;
+  const hits = all.filter((p) => matches(q, p.km, p.name, p.lib?.description, p.lib?.region, p.lib?.dept, p.mine && 'mes parcours'));
+  $('rc-found').innerHTML = hits.map(pickHtml).join('') || '<p class="hint">Aucun parcours trouvé. Essaie une ville ou une distance.</p>';
+}
 function renderRaceSheet() {
-  const own = route && !RACES.some((r) => route!.name.startsWith(r.name)) ? route : undefined;
-  if (raceCfg.course === RACES.length && !own) raceCfg.course = 0;
-  $('rc-course').innerHTML = [...RACES.map((r) => `<b>${r.name}</b><span>${r.info}</span>`), ...(own ? [`<b></b><span>${(own.lengthM / 1000).toFixed(1).replace('.', ',')} km, ton parcours choisi</span>`] : [])]
-    .map((h, i) => `<button data-v="${i}" class="${i === raceCfg.course ? 'on' : ''}">${h}</button>`).join('');
-  if (own) $('rc-course').lastElementChild!.querySelector('b')!.textContent = own.name;
+  const all = racePicks();
+  if (!all.some((p) => p.key === raceCfg.course)) raceCfg.course = raceKey(RACES[0]);
+  $('rc-course').innerHTML = shortPicks(all).map(pickHtml).join('');
+  $('rc-other').textContent = `Autre parcours (${all.length})`;
+  $('rc-main').classList.toggle('hidden', raceFind);
+  $('rc-find').classList.toggle('hidden', !raceFind);
+  if (raceFind) renderRaceFound(all);
   document.querySelectorAll<HTMLElement>('#rc-n button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === raceCfg.n));
   document.querySelectorAll<HTMLElement>('#rc-level button').forEach((b) => b.classList.toggle('on', b.dataset.v === raceCfg.level));
   const real = !!trainer?.connected && !isSim();
@@ -2581,7 +2639,10 @@ function renderRaceSheet() {
   $('rc-hint').textContent = real ? 'Pédale pour avancer : reste dans les roues pour t’abriter, garde des forces pour le sprint.'
     : 'Sans home trainer, tu règles ton effort avec les boutons moins et plus, ou les flèches du clavier.';
 }
-$('rc-course').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.course = Number(b.dataset.v); renderRaceSheet(); } };
+$('rc-course').onclick = $('rc-found').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.course = b.dataset.v!; raceFind = false; renderRaceSheet(); } };
+$('rc-other').onclick = () => { $<HTMLInputElement>('rc-q').value = ''; raceFind = true; renderRaceSheet(); $('rc-found').scrollTop = 0; };
+$('rc-back').onclick = () => { raceFind = false; renderRaceSheet(); };
+$('rc-q').oninput = () => renderRaceFound();
 $('rc-n').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.n = Number(b.dataset.v); renderRaceSheet(); } };
 $('rc-level').onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-v]'); if (b) { raceCfg.level = b.dataset.v as RaceLevel; renderRaceSheet(); } };
 $('rc-cancel').onclick = () => $('race-sheet').classList.add('hidden');
@@ -2594,16 +2655,16 @@ $('rc-go').onclick = async () => {
     saveRaceCfg(raceCfg);
     if (!trainer?.connected) await startSimulation();
     if (trainer instanceof SimulatedTrainer) { trainer.simMode = 'auto'; trainer.autoPct = 90; } // effort de course, réglable en route
-    const c = RACES[raceCfg.course];
-    let r = route;
-    if (c) {
-      const lib = LIBRARY.find((x) => x.id === c.id)!;
-      r = parseGpx(await fetchLibraryGpx(lib), lib.name);
+    const c = racePicks().find((p) => p.key === raceCfg.course);
+    let r = c?.key === 'now' ? route : undefined;
+    if (c?.mine) r = parseGpx(c.mine.gpx, c.mine.name);
+    else if (c?.lib) {
+      r = parseGpx(await fetchLibraryGpx(c.lib), c.lib.name);
       if (c.laps > 1) r = { ...stretchRoute(r, r.lengthM * c.laps - 5), name: `${c.name}, ${c.laps} tours` };
     }
     if (!r) throw new Error('parcours introuvable');
     race = { level: LEVELS[raceCfg.level], n: raceCfg.n, state: 'grid', done: new Map(), name: `Course · ${r.name}` };
-    $('minimap').classList.toggle('hidden', !!c);
+    $('minimap').classList.toggle('hidden', !!c?.lib?.virtual); // parcours imaginaire : pas de vraie carte
     selectMode('route');
     await useRoute(r);
     scenery.setRace(true);
