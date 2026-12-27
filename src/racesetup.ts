@@ -11,12 +11,17 @@ export const RACES: RaceCourse[] = [
 export const LEVELS = { cool: 0.85, mid: 1, hard: 1.08 } as const;
 export type RaceLevel = keyof typeof LEVELS;
 
-export interface RaceCfg { course: number; n: number; level: RaceLevel }
+/** Ce qui désigne un circuit d'une fois sur l'autre : `lib:id`, `lib:id*tours`, `mine:id`, ou `now` pour le parcours ouvert. */
+export const raceKey = (c: Pick<RaceCourse, 'id' | 'laps'>) => `lib:${c.id}${c.laps > 1 ? `*${c.laps}` : ''}`;
+
+export interface RaceCfg { course: string; n: number; level: RaceLevel }
 export function loadRaceCfg(): RaceCfg {
-  const d: RaceCfg = { course: 0, n: 8, level: 'mid' };
+  const d: RaceCfg = { course: raceKey(RACES[0]), n: 8, level: 'mid' };
   try {
     const c = { ...d, ...JSON.parse(localStorage.getItem('raceCfg') ?? '{}') } as RaceCfg;
-    return { course: c.course >= 0 && c.course <= RACES.length ? c.course : 0, n: [3, 8, 19].includes(c.n) ? c.n : 8, level: c.level in LEVELS ? c.level : 'mid' };
+    // avant, le circuit était gardé par son rang dans la liste
+    const old = c.course as unknown;
+    return { course: typeof old === 'number' ? (RACES[old] ? raceKey(RACES[old]) : 'now') : c.course, n: [3, 8, 19].includes(c.n) ? c.n : 8, level: c.level in LEVELS ? c.level : 'mid' };
   } catch { return d; }
 }
 export const saveRaceCfg = (c: RaceCfg) => localStorage.setItem('raceCfg', JSON.stringify(c));

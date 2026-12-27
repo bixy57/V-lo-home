@@ -1,6 +1,7 @@
 // Rouler seul : home trainer, modes, pause, arrêt, enregistrement, export.
 import { readFileSync } from 'node:fs';
 import { Decoder, Stream } from '@garmin/fitsdk';
+import { judgeRamp, rampAdvice, type EffortS } from '../src/ftptest';
 import { bt, connecte, consigne, expect, libre, mode, nombre, ordres, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
 
 test('premier lancement : deux questions, puis simulation et départ', async ({ telephone }) => {
@@ -163,6 +164,7 @@ test('test FTP en rampe : puissance croissante, résultat, FTP mise à jour', as
   await expect(p.locator('#ft-target')).toHaveText('270 W'); // 11e palier : 70 W au départ, +20 W par minute, quelle que soit l'ancienne FTP
   await p.locator('#ft-stop').click();
   await expect(p.locator('#ft-result-text')).toContainText('Ta FTP estimée');
+  await expect(p.locator('#ft-how')).toContainText('Ta meilleure minute est à 280 W');
   await p.locator('#ft-apply').click();
   await expect(p.locator('#ftp')).toHaveValue('210'); // 75 % de la meilleure minute
 });
@@ -206,6 +208,22 @@ test('test FTP de 20 minutes en simulation : la puissance se règle pendant l’
   const avant = await nombre(p, 'se-v');
   await p.locator('#sim-effort [data-e="1"]').click();
   await expect.poll(() => nombre(p, 'se-v')).toBeGreaterThan(avant);
+});
+
+test('rampe : le résultat dit s’il est fiable, et l’écran quand s’arrêter', () => {
+  const rampe = (min: number, cadence = 85, hr = 140): EffortS[] => Array.from({ length: min * 60 }, (_, i) => ({ power: 70 + 20 * Math.floor(i / 60), cadence, hr }));
+  const n = (k: number, x: EffortS) => Array.from({ length: k }, () => x);
+  const calme = n(120, { power: 70, cadence: 80, hr: 150 });
+  expect(judgeRamp(rampe(12), 180)).toMatchObject({ level: 'maybe', bestMinute: 290, ftp: 218, steps: 12 });
+  expect(judgeRamp([...rampe(12), ...calme], 180)?.level).toBe('maybe'); // le retour au calme n'est pas une défaillance
+  expect(judgeRamp([...rampe(12), ...n(12, { power: 230, cadence: 60 })], 180)?.level).toBe('sure');
+  expect(judgeRamp(rampe(12, 85, 172), 180)?.level).toBe('sure');
+  expect(judgeRamp([...rampe(12).slice(0, -10), ...n(10, { power: 290, cadence: 62, hr: 150 })], 180)?.level).toBe('sure');
+  expect(judgeRamp(rampe(3), 180)?.level).toBe('early');
+  expect(judgeRamp(rampe(12).slice(0, 40), 180)).toBeNull();
+  expect(rampAdvice(500, 230, n(10, { power: 228, cadence: 85 })).warn).toBe(false);
+  expect(rampAdvice(500, 230, n(10, { power: 180, cadence: 85 })).text).toContain('arrête-toi');
+  expect(rampAdvice(485, 230, n(10, { power: 180, cadence: 85 })).warn).toBe(false); // le palier vient de monter
 });
 
 test('Séances : « Test FTP » ne demande pas la FTP et lance le vrai test', async ({ telephone }) => {

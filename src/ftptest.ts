@@ -84,3 +84,45 @@ export function computeFtp(type: TestType, measured: number[][]): number | null 
   const done = measured.filter((p) => p.length >= 60 * 7);
   return done.length ? Math.round(avg(done.map(avg)) * 0.9) : null;
 }
+
+/** Ce que je vois pendant l'effort, seconde par seconde. */
+export interface EffortS { power?: number; cadence?: number; hr?: number }
+export interface RampJudge { ftp: number; bestMinute: number; steps: number; level: 'sure' | 'maybe' | 'early'; why: string }
+
+/**
+ * Le résultat de la rampe vaut-il quelque chose ? Il n'est juste que si on est allé au bout. On le reconnaît
+ * aux watts qui lâchent, aux jambes qui ralentissent ou au cœur proche de son maximum, à la fin de la meilleure minute.
+ * `s` va du début de la montée à l'arrêt ; ce qui suit l'arrêt (retour au calme) ne compte pas.
+ */
+export function judgeRamp(s: EffortS[], hrMax: number): RampJudge | null {
+  if (s.length < 60) return null;
+  let sum = 0, best = 0, end = 60; // fin de la meilleure minute
+  for (let i = 0; i < s.length; i++) {
+    sum += (s[i].power ?? 0) - (i >= 60 ? s[i - 60].power ?? 0 : 0);
+    if (i >= 59 && sum / 60 >= best) { best = sum / 60; end = i + 1; }
+  }
+  const mean = (a: EffortS[], k: 'cadence' | 'power') => { const v = a.map((x) => x[k]).filter((x): x is number => x !== undefined); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : undefined; };
+  const steps = Math.ceil(end / 60);
+  const faded = s.slice(end, end + 60).filter((x) => (x.power ?? 0) > best * 0.55 && (x.power ?? 0) < best * 0.93).length >= 5;
+  const legs = mean(s.slice(end - 10, end), 'cadence'), before = mean(s.slice(Math.max(0, end - 180), end - 30), 'cadence');
+  const slowed = legs !== undefined && !!before && legs < before * 0.85;
+  const hr = Math.max(0, ...s.slice(Math.max(0, end - 60), end + 20).map((x) => x.hr ?? 0));
+  const res = { ftp: Math.round(best * 0.75), bestMinute: Math.round(best), steps };
+  if (steps < 5) return { ...res, level: 'early', why: `Tu t’es arrêté au bout de ${steps} palier${steps > 1 ? 's' : ''} : c’est trop court pour s’y fier.` };
+  if (faded) return { ...res, level: 'sure', why: 'Tes watts ont lâché à la fin : tu es allé au bout.' };
+  if (slowed) return { ...res, level: 'sure', why: 'Tes jambes ont ralenti à la fin : tu es allé au bout.' };
+  if (hr >= hrMax * 0.93) return { ...res, level: 'sure', why: `Ton cœur est monté à ${Math.round(hr)}, près de son maximum : tu es allé au bout.` };
+  return { ...res, level: 'maybe', why: `Rien ne montre que tu étais à bout : watts et jambes tenaient encore${hr ? `, cœur à ${Math.round(hr)}` : ''}. Si tu pouvais continuer, ta vraie FTP est plus haute.` };
+}
+
+/** Une phrase pendant l'effort : où j'en suis, et si c'est le moment de m'arrêter. `last` : les dernières secondes. */
+export function rampAdvice(t: number, target: number, last: EffortS[]): { text: string; warn: boolean } {
+  const ten = last.slice(-10), avg = (k: 'power' | 'cadence') => ten.reduce((a, x) => a + (x[k] ?? 0), 0) / Math.max(1, ten.length);
+  // chaque palier monte d'un coup : on laisse 15 s au home trainer et aux jambes pour suivre
+  if (t >= 60 && t % 60 >= 15 && ten.length === 10) {
+    if (avg('power') < target * 0.88) return { text: `Tu es sous les ${target} W. Relance si tu peux. Si ça ne remonte pas, tu as fini : arrête-toi.`, warn: true };
+    if (ten.every((x) => x.cadence !== undefined) && avg('cadence') < 60) return { text: 'Tes jambes ralentissent. Relance si tu peux, sinon c’est le moment de t’arrêter.', warn: true };
+  }
+  if (t < 240) return { text: 'Encore facile, c’est normal. Le test compte à partir du 5e palier.', warn: false };
+  return { text: `Tiens ${target} W. Ne t’arrête que si tu n’y arrives plus, même en forçant.`, warn: false };
+}
