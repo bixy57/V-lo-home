@@ -69,14 +69,15 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 ## Rouler ensemble
 - « Rouler maintenant » crée un groupe : lien, QR code ou code à 6 caractères à envoyer, salon d'attente. Chacun touche « Je suis prêt » : quand tout le monde l'a fait, ça part tout seul. L'organisateur peut partir sans attendre les autres
 - « Prévoir une sortie » fixe un jour et une heure : le départ est automatique, et l'organisateur peut l'avancer
-- Un invité ouvre le lien, donne son prénom et rejoint ; un retardataire arrive à hauteur du groupe
+- Un invité ouvre le lien, donne son prénom, son poids, sa taille et son âge, associe son home trainer et touche « Je suis prêt » ; un retardataire arrive à hauteur du groupe. Sur Android, un lien ouvert ailleurs que dans Chrome propose d'y passer
+- « Inviter un proche » : on remplit sa fiche à sa place, il ouvre le lien et touche « C'est moi ». La fiche voyage après le « # » du lien, que le navigateur n'envoie à aucun serveur (`src/pals.ts`)
 - Quand quelqu'un avec qui on a déjà roulé ouvre un groupe, l'appli propose « Rejoindre » d'elle-même, sans lien (prénoms gardés sur l'appareil)
 - Pendant une sortie de groupe, les modes, les séances et les autres parcours sont verrouillés : on reste tous sur la même route jusqu'à « Terminer »
 - On supprime une sortie depuis la liste, seulement sur l'appareil qui l'a créée : sans compte, il garde une clé secrète et la base n'en a que l'empreinte (`supabase/migrations/`)
 - En groupe, la caméra recule pour garder à l'image celui qui roule à côté ou juste derrière, chacun a un maillot différent, et le bandeau donne la distance (« Marie est 40 m derrière »)
 - « Rester groupés » rapproche les cyclistes à l'écran sans toucher à la puissance ni à la résistance
 - « Faire une séance » : les mêmes blocs au même moment pour tout le monde, chacun à ses watts selon sa FTP ; un retardataire prend la séance en cours
-- Appel en visio entre les membres du groupe, dans un coin de l'écran (salon, route et page télé) ; la caméra se coupe d'un bouton. La voix et l'image vont directement d'un appareil à l'autre ; si le réseau bloque cette liaison, elles passent après 4 s par le canal Supabase du groupe, en plus léger et sans rien stocker (`src/relay.ts`)
+- Appel entre les membres du groupe : une fois prêt, l'appli demande « Veux-tu appeler ? », puis avec ou sans visio, sans sonnerie. Les visages sont dans le salon, sous les compteurs sur la route, et sur la page télé ; la caméra se coupe d'un bouton. La voix et l'image vont directement d'un appareil à l'autre ; si le réseau bloque cette liaison, elles passent après 4 s par le canal Supabase du groupe, en plus léger et sans rien stocker (`src/relay.ts`)
 - Son de l'appel : un seul micro ouvert à la fois ; un micro qui ne capte rien est relancé tout seul, puis signalé des deux côtés ; « Je n'entends pas » relance le son sur les deux téléphones. Le Diagnostic dit ce que chacun capte et reçoit (`src/call.ts`)
 - Le départ se cale sur l'heure du site, pas sur l'horloge du téléphone (`src/clock.ts`). Un seul onglet à la fois peut être dans un groupe
 - En cas de coupure réseau, la sortie continue et la connexion se rétablit seule

@@ -194,6 +194,7 @@
             <button id="gear-front" class="gear-front">Plateau 50</button>
           </div>
         </div>
+        <div id="ride-incall" class="ride-incall"></div>
 
         <div id="countdown" class="countdown hidden"></div>
 
@@ -417,6 +418,7 @@
           <button id="lob-copy" class="ghost"><svg class="i"><use href="#i-copy"/></svg> Copier</button>
           <button id="lob-cal" class="ghost"><svg class="i"><use href="#i-calendar"/></svg> Agenda</button>
         </div>
+        <button id="lob-pal" class="linkbtn center">Inviter un proche en remplissant sa fiche</button>
 
         <label id="lob-together-row" class="check"><input id="lob-together" type="checkbox" /><span><b>Rester groupés</b><br>L'appli rapproche les cyclistes sur la route, même si vos niveaux sont différents. Ta puissance et ta résistance ne changent pas.</span></label>
         <div class="lob-bar">
@@ -608,11 +610,10 @@
     </nav>
 
     <!-- Appel du groupe : par-dessus toutes les pages -->
-    <aside id="ring" class="ring-card hidden" role="alertdialog" aria-labelledby="ring-who">
-      <div><b id="ring-who"></b><small>t’appelle</small></div>
-      <button id="ring-no" class="round no" aria-label="Refuser"><svg class="i"><use href="#i-call"/></svg></button>
-      <button id="ring-yes" class="round yes" aria-label="Répondre sans caméra"><svg class="i"><use href="#i-call"/></svg></button>
-      <button id="ring-cam" class="round yes" aria-label="Répondre en visio"><svg class="i"><use href="#i-camera"/></svg></button>
+    <aside id="ask" class="ring-card ask hidden" role="alertdialog" aria-labelledby="ask-txt">
+      <b id="ask-txt"></b>
+      <button id="ask-no" class="no"></button>
+      <button id="ask-yes" class="yes"></button>
     </aside>
     <aside id="mate" class="ring-card mate hidden" role="alertdialog" aria-labelledby="mate-who">
       <div><b id="mate-who"></b><small id="mate-what"></small></div>
@@ -723,12 +724,42 @@
         <h2 id="gst-title" class="title"></h2>
         <canvas id="gst-prof" class="lob-prof"></canvas>
         <p id="gst-info" class="lob-route"></p>
-        <label class="col">Ton prénom ou pseudo <input id="gst-name" type="text" maxlength="20" autocomplete="nickname" /></label>
-        <label id="gst-weight-row" class="col">Ton poids (il compte dans les montées) <span class="unit"><input id="gst-weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" /> kg</span></label>
-        <p id="gst-bt" class="warnbox hidden">Ce navigateur ne sait pas se connecter à un home trainer. Ouvre le lien dans Chrome, sur Android ou sur ordinateur. Ici, tu peux seulement essayer en simulation.</p>
-        <button id="gst-go" class="big">Rejoindre le groupe</button>
+        <div id="gst-bt" class="gst-bt hidden"><p id="gst-bt-txt"></p><a id="gst-chrome" class="btn">Ouvrir dans Chrome</a><button id="gst-here" class="linkbtn center">Continuer ici</button></div>
+        <div id="gst-pal" class="hidden">
+          <div class="pal-card"><img src="./perso.webp" width="101" height="160" alt="" /><div><b id="gst-pal-name"></b><span id="gst-pal-nick"></span><small id="gst-pal-size"></small></div></div>
+          <button id="gst-me" class="big">C’est moi, j’y vais</button>
+          <button id="gst-notme" class="linkbtn center">Je suis quelqu’un d’autre</button>
+        </div>
+        <div id="gst-form">
+          <label class="col">Ton prénom ou pseudo <input id="gst-name" type="text" maxlength="20" autocomplete="nickname" /></label>
+          <div id="gst-body" class="three-in">
+            <label class="col">Poids <span class="unit"><input id="gst-weight" type="number" min="30" max="200" step="0.5" inputmode="decimal" /> kg</span></label>
+            <label class="col">Taille <span class="unit"><input id="gst-height" type="number" min="120" max="220" inputmode="numeric" /> cm</span></label>
+            <label class="col">Âge <span class="unit"><input id="gst-age" type="number" min="10" max="99" inputmode="numeric" /> ans</span></label>
+          </div>
+          <p id="gst-body-why" class="hint">Pour une vitesse juste, en côte et sur le plat. Ça reste sur ton téléphone.</p>
+          <button id="gst-go" class="big">Rejoindre le groupe</button>
+        </div>
         <button id="gst-no" class="linkbtn center">Pas maintenant</button>
       </div>
+    </div>
+
+    <div id="pal-sheet" class="sheet hidden">
+      <form id="pal-form" class="sheet-body">
+        <h2 class="sheet-title">Inviter un proche</h2>
+        <p class="hint">Remplis sa fiche à sa place : il ouvre le lien et touche « C’est moi ». Elle reste sur ton téléphone et dans le lien que tu lui envoies, jamais sur le site.</p>
+        <div id="pal-list" class="chips wrap"></div>
+        <label class="col">Son prénom <input id="pal-name" type="text" maxlength="20" required /></label>
+        <label class="col">Son surnom, si tu veux <input id="pal-nick" type="text" maxlength="40" placeholder="Le roi du col" /></label>
+        <div class="three-in">
+          <label class="col">Poids <span class="unit"><input id="pal-kg" type="number" min="30" max="200" step="0.5" inputmode="decimal" required /> kg</span></label>
+          <label class="col">Taille <span class="unit"><input id="pal-cm" type="number" min="120" max="220" inputmode="numeric" required /> cm</span></label>
+          <label class="col">Âge <span class="unit"><input id="pal-age" type="number" min="10" max="99" inputmode="numeric" required /> ans</span></label>
+        </div>
+        <button id="pal-send" class="big" type="submit"><svg class="i"><use href="#i-share"/></svg> <span>Envoyer son lien</span></button>
+        <button id="pal-drop" class="linkbtn center hidden" type="button">Effacer cette fiche</button>
+        <button id="pal-close" class="linkbtn center" type="button">Fermer</button>
+      </form>
     </div>
 
     <div id="inv-sheet" class="sheet hidden">

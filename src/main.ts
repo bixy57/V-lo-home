@@ -2315,8 +2315,12 @@ const group = setupGroup({
     toast('Le groupe est ouvert dans un autre onglet : cette page se met en pause.');
   },
   kit: () => scenery.overlay.kit,
-  weight: () => profile.weightKg,
-  setWeight(kg) { profile = { ...profile, weightKg: kg, ftp: Math.round((kg * 2.5) / 5) * 5 }; saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); },
+  setBody(kg, cm, age) {
+    // FTP inconnue : estimation prudente, qui baisse avec l'âge ; l'accueil propose ensuite le test
+    const guess = Math.max(50, Math.round((kg * 2.4 * (1 - 0.008 * Math.max(0, age - 35))) / 5) * 5);
+    profile = { ...profile, weightKg: kg, heightCm: cm, age, ftp: guess };
+    saveProfile(profile); massKg = totalMass(profile); setFtp(profile.ftp); fillProfileForm();
+  },
   fmtTime,
   workouts: () => [...loadCustom(), ...WORKOUTS.filter((w) => w.id !== 'ftp-ramp')],
   workout: () => workout.id,
@@ -3713,7 +3717,7 @@ let paintHud = () => {};
     obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
     obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age);
     $('onboard').classList.remove('hidden');
-  } else if (!localStorage.getItem('onboarded')) localStorage.setItem('onboarded', '1');
+  } else if (!localStorage.getItem('onboarded') && !/[?&]event=/.test(location.search)) localStorage.setItem('onboarded', '1'); // un invité remplit sa fiche en rejoignant
 }
 
 // page de départ : l'accueil (sauf liens spéciaux)

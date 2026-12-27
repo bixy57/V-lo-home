@@ -9,6 +9,7 @@ import type { Route } from './route';
 import type { Kit } from './avatar';
 import { now, syncClock, clockSkew } from './clock';
 import { diag } from './devices';
+import { Pal, LIMITS, loadPals, savePal, dropPal, palHash, palFromHash } from './pals';
 import { $, esc, ico, show, toast, drawElevation } from './ui';
 
 /** Ce que le reste de l'appli prête au groupe. */
@@ -42,12 +43,11 @@ export interface GroupHost {
   /** l'appli est ouverte dans un autre onglet, qui prend la suite */
   standDown(): void;
   kit(): Kit;
-  weight(): number;
-  setWeight(kg: number): void;
+  setBody(kg: number, cm: number, age: number): void;
   fmtTime(s: number): string;
 }
 
-const NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates';
+const NICK = 'mpNick', NAME = 'mpName', CUR = 'mpGroup', MINE = 'mpMine', MATES = 'mpMates';
 const SAYS = ['Allez !', 'On accélère ?', 'Doucement…', 'Attendez-moi', 'Beau relais !', 'Sprint !', 'Je bois un coup', 'Bravo !'];
 const inputOf = (id: string) => $<HTMLInputElement>(id);
 
@@ -76,7 +76,8 @@ export function setupGroup(h: GroupHost) {
   };
   const remember = () => { if (ev) localStorage.setItem(CUR, JSON.stringify({ code: ev.code, host, startAt, t: Date.now() })); else localStorage.removeItem(CUR); };
   const saved = () => { try { return JSON.parse(localStorage.getItem(CUR) ?? 'null') as { code: string; host: boolean; startAt: number | null; t: number } | null; } catch { return null; } };
-  const announce = () => mp.update({ name: name(), kit: h.kit(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
+  const nick = () => localStorage.getItem(NICK) || undefined;
+  const announce = () => mp.update({ name: name(), nick: nick(), kit: h.kit(), ready, trainer: h.trainer(), host, startAt: startAt ?? undefined });
 
   // ---- Nom : pas de compte, il suffit ----
   function ensureName(force = false): Promise<string> {
@@ -89,6 +90,7 @@ export function setupGroup(h: GroupHost) {
         e.preventDefault();
         const v = inputOf('mp-name').value.trim();
         if (!v) return;
+        if (v !== localStorage.getItem(NAME)) localStorage.removeItem(NICK);
         localStorage.setItem(NAME, v);
         show('name-sheet', false);
         renderMe(); announce();
@@ -120,7 +122,7 @@ export function setupGroup(h: GroupHost) {
     startAt = isOpenGroup(full) ? opt.startAt ?? null : Date.parse(full.start_at);
     localStorage.setItem(MINE, JSON.stringify([full.code, ...mine().filter((c) => c !== full.code)].slice(0, 20)));
     remember();
-    mp.me = { ...mp.me, name: name(), kit: h.kit(), trainer: h.trainer(), host, ready, startAt: startAt ?? undefined };
+    mp.me = { ...mp.me, name: name(), nick: nick(), kit: h.kit(), trainer: h.trainer(), host, ready, startAt: startAt ?? undefined };
     mp.join(`evt-${full.code.toLowerCase()}`);
     if (!h.trainer() && sessionStorage.getItem('sim') === '1') void h.simulate().then(render);
     render();
@@ -198,7 +200,7 @@ export function setupGroup(h: GroupHost) {
       const k = m.kit ?? { base: '#8a9299' };
       const state = m.trainer === 'on' ? 'Home trainer connecté' : m.trainer === 'sim' ? 'En simulation' : m.trainer === 'run' ? 'Sur un tapis de course' : 'Home trainer pas encore connecté';
       return `<li><i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>
-        <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
+        <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.nick ? `${esc(m.nick)} · ` : ''}${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
     }).join('');
     show('lob-together-row', ev.kind === 'sortie');
     // un seul gros bouton : « Je suis prêt ». Le départ suit tout seul ; partir sans attendre reste possible une fois prêt.
@@ -272,16 +274,42 @@ export function setupGroup(h: GroupHost) {
     if (startAt !== null && startAt < now()) { getReady(); return; }
     giveStart();
   };
-  const share = async (e: VeloEvent) => {
+  const share = async (e: VeloEvent, pal?: Pal) => {
+    const link = url(e) + (pal ? palHash(pal) : '');
     const text = isOpenGroup(e) ? `${name()} t’attend pour rouler sur Vélo Maison (${e.route_name}).` : `${e.title} sur Vélo Maison, ${when(Date.parse(e.start_at))} (${e.route_name}).`;
-    if (navigator.share) { try { await navigator.share({ title: e.title, text, url: url(e) }); } catch { /* annulé */ } return; }
-    await copy(e);
+    if (navigator.share) { try { await navigator.share({ title: e.title, text, url: link }); } catch { /* annulé */ } return; }
+    await copy(e, link);
   };
-  const copy = async (e: VeloEvent) => {
-    try { await navigator.clipboard.writeText(url(e)); toast('Lien copié : colle-le dans un message.'); } catch { toast(`Copie impossible. Donne le code ${e.code}.`); }
+  const copy = async (e: VeloEvent, link = url(e)) => {
+    try { await navigator.clipboard.writeText(link); toast('Lien copié : colle-le dans un message.'); } catch { toast(`Copie impossible. Donne le code ${e.code}.`); }
   };
   $('lob-share').onclick = $('lob-send').onclick = () => { if (ev) void share(ev); };
   $('lob-copy').onclick = () => { if (ev) void copy(ev); };
+  // ---- Inviter un proche : sa fiche est remplie d'avance, il n'a plus qu'à dire « C'est moi » ----
+  function fillPal(p?: Pal) {
+    inputOf('pal-name').value = p?.name ?? ''; inputOf('pal-nick').value = p?.nick ?? '';
+    inputOf('pal-kg').value = String(p?.kg ?? ''); inputOf('pal-cm').value = String(p?.cm ?? ''); inputOf('pal-age').value = String(p?.age ?? '');
+    $('pal-list').innerHTML = loadPals().map((x) => `<button type="button" class="${x.name === p?.name ? 'on' : ''}" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join('');
+    show('pal-list', loadPals().length > 0);
+    show('pal-drop', !!p);
+    palLabel();
+  }
+  const palLabel = () => { const n = inputOf('pal-name').value.trim(); $('pal-send').querySelector('span')!.textContent = n ? `Envoyer le lien à ${n}` : 'Envoyer son lien'; };
+  $('lob-pal').onclick = () => { fillPal(loadPals()[0]); show('pal-sheet', true); };
+  $('pal-list').onclick = (e) => { const n = (e.target as HTMLElement).closest<HTMLElement>('[data-n]')?.dataset.n; if (n) fillPal(loadPals().find((x) => x.name === n)); };
+  inputOf('pal-name').oninput = palLabel;
+  $('pal-form').onsubmit = (e) => {
+    e.preventDefault();
+    const n = inputOf('pal-name').value.trim();
+    if (!n || !ev) return;
+    const p: Pal = { name: n, nick: inputOf('pal-nick').value.trim(), kg: Number(inputOf('pal-kg').value), cm: Number(inputOf('pal-cm').value), age: Number(inputOf('pal-age').value) };
+    savePal(p);
+    show('pal-sheet', false);
+    void share(ev, p);
+  };
+  $('pal-drop').onclick = () => { dropPal(inputOf('pal-name').value.trim()); fillPal(); };
+  $('pal-close').onclick = () => show('pal-sheet', false);
+  $('pal-sheet').onclick = (e) => { if (e.target === $('pal-sheet')) show('pal-sheet', false); };
   $('lob-cal').onclick = () => {
     if (!ev) return;
     const f = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, '');
@@ -610,40 +638,71 @@ export function setupGroup(h: GroupHost) {
     } finally { btn.disabled = false; btn.textContent = 'Créer le groupe'; }
   };
 
+  /**
+   * Le lien reçu s'ouvre dans le navigateur du téléphone, pas toujours Chrome : sur Android, un toucher y emmène
+   * (le Bluetooth et l'appel n'ont été essayés que là). Ailleurs, on dit quoi faire si le Bluetooth manque.
+   */
+  function rightBrowser(code: string, stay: boolean, pal: Pal | null) {
+    const ua = navigator.userAgent, android = /Android/.test(ua), ios = /iPhone|iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const other = android && !stay && (!/Chrome\//.test(ua) || /SamsungBrowser|EdgA|OPR|; wv\)/.test(ua));
+    const none = !('bluetooth' in navigator);
+    show('gst-bt', other || none);
+    $('gst-bt').classList.toggle('warnbox', !other);
+    show('gst-chrome', other); show('gst-here', other); show('gst-pal', !other && !!pal); show('gst-form', !other && !pal);
+    $('gst-here').onclick = () => rightBrowser(code, true, pal);
+    $('gst-bt-txt').textContent = other ? 'Pour que ton home trainer et l’appel marchent bien, on continue dans Chrome.'
+      : ios ? 'Sur iPhone et iPad, Safari et Chrome ne savent pas se connecter à un home trainer. Il faut l’appli gratuite Bluefy : installe-la, puis ouvre ce lien dedans. Sinon, continue ici sans home trainer.'
+      : 'Ce navigateur ne sait pas se connecter à un home trainer : ouvre ce lien dans Chrome. Ici, tu peux rejoindre le groupe sans home trainer.';
+    // sans Chrome sur le téléphone, on revient ici, et la question n'est plus posée
+    const here = `${location.host}${location.pathname}?event=${code}`, back = encodeURIComponent(`${location.protocol}//${here}&ici=1${pal ? palHash(pal) : ''}`);
+    $<HTMLAnchorElement>('gst-chrome').href = `intent://${here}${pal ? palHash(pal) : ''}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;S.browser_fallback_url=${back};end`;
+  }
+
   // ---- Invité : le lien ouvre une seule page (nom, poids, rejoindre) ----
   async function guest(c: string) {
     let e: VeloEvent | null = null;
     try { e = await eventByCode(c); } catch { toast('Le serveur ne répond pas. Recharge la page dans un instant.'); return; }
     if (!e) { toast('Cette invitation n’existe plus.'); return; }
+    const stay = new URLSearchParams(location.search).has('ici'), pal = palFromHash(location.hash);
     history.replaceState(null, '', location.pathname);
     const known = !!localStorage.getItem('onboarded') && !!localStorage.getItem(NAME);
-    if (known) { await tryEnter(e); return; }
+    if (known && (!pal || pal.name === name())) { await tryEnter(e); return; }
     const r = routeFromEvent(e);
     $('gst-kind').textContent = `${e.created_by} t’invite`;
     $('gst-title').textContent = e.title;
     const gw = workoutOf(e);
     $('gst-info').textContent = `${gw ? `${gw.name}, ${h.fmtTime(totalDuration(gw))}` : `${e.route_name} · ${(r.lengthM / 1000).toFixed(1).replace('.', ',')} km`} · ${isOpenGroup(e) ? 'départ dès que vous êtes prêts' : when(Date.parse(e.start_at))}`;
     inputOf('gst-name').value = localStorage.getItem(NAME) ?? '';
-    inputOf('gst-weight').value = String(h.weight());
-    show('gst-weight-row', !localStorage.getItem('onboarded'));
-    show('gst-bt', !('bluetooth' in navigator));
+    show('gst-body', !known); show('gst-body-why', !known);
+    if (pal) {
+      $('gst-pal-name').textContent = pal.name;
+      $('gst-pal-nick').textContent = pal.nick;
+      $('gst-pal-size').textContent = `${Math.floor(pal.cm / 100)} m ${String(Math.round(pal.cm % 100)).padStart(2, '0')} · ${String(pal.kg).replace('.', ',')} kg · ${pal.age} ans`;
+    }
+    rightBrowser(e.code, stay, pal);
     show('guest-sheet', true);
     requestAnimationFrame(() => (gw ? h.drawWorkout($<HTMLCanvasElement>('gst-prof'), gw) : drawElevation($<HTMLCanvasElement>('gst-prof'), r)));
     $('gst-no').onclick = () => show('guest-sheet', false);
-    $('gst-go').onclick = async () => {
-      const n = inputOf('gst-name').value.trim();
-      if (!n) { inputOf('gst-name').focus(); return; }
+    const join = async (n: string, surname: string, body?: { kg: number; cm: number; age: number }) => {
       localStorage.setItem(NAME, n);
-      if (!localStorage.getItem('onboarded')) {
-        const kg = Number(inputOf('gst-weight').value);
-        if (kg >= 30 && kg <= 200) h.setWeight(kg);
-        localStorage.setItem('onboarded', '1');
-        localStorage.setItem('ftpTodo', '1');
-      }
+      if (surname) localStorage.setItem(NICK, surname); else localStorage.removeItem(NICK);
+      if (body) { h.setBody(body.kg, body.cm, body.age); localStorage.setItem('ftpTodo', '1'); }
+      localStorage.setItem('onboarded', '1');
       renderMe();
       show('guest-sheet', false);
       await tryEnter(e!);
-      if (ev && !h.trainer()) h.openDevices(); // nouvel invité : tout autoriser d'un coup
+      if (ev && !h.trainer()) h.openDevices(); // la suite : choisir son home trainer
+    };
+    $('gst-me').onclick = () => { if (pal) void join(pal.name, pal.nick, pal); };
+    $('gst-notme').onclick = () => rightBrowser(e!.code, true, null);
+    $('gst-go').onclick = () => {
+      const n = inputOf('gst-name').value.trim();
+      if (!n) { inputOf('gst-name').focus(); return; }
+      if (known) { void join(n, ''); return; }
+      // chaque mesure compte : on montre celle qui manque plutôt que d'en inventer une
+      const read = (id: string, [min, max]: readonly [number, number]) => { const v = Number(inputOf(id).value); if (v >= min && v <= max) return v; inputOf(id).focus(); toast('Il manque ton poids, ta taille ou ton âge.'); return 0; };
+      const kg = read('gst-weight', LIMITS.kg), cm = kg && read('gst-height', LIMITS.cm), age = cm && read('gst-age', LIMITS.age);
+      if (age) void join(n, '', { kg, cm, age });
     };
   }
 

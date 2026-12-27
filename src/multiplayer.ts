@@ -19,6 +19,8 @@ export interface RiderState {
 export interface Member {
   id: string;
   name: string;
+  /** surnom, affiché sous le prénom */
+  nick?: string;
   kit?: Kit;
   ready?: boolean;
   /** home trainer connecté, simulation, ou tapis de course */
