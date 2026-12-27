@@ -205,7 +205,7 @@ export function setupGroup(h: GroupHost) {
       : mp.status !== 'on' ? 'Connexion au groupe…'
       : startAt !== null ? `Départ automatique ${when(startAt)}.${boss && !ready ? ' Pour partir avant, touche « Je suis prêt ».' : ''}`
       : !others.length ? (ready ? 'Tu es prêt. Envoie le lien : ça partira dès que les autres le seront aussi.' : 'Envoie le lien. Dès que vous êtes tous prêts, ça part tout seul.')
-      : ready ? `On attend ${names(waitFor)}. Ça partira tout seul.`
+      : ready ? (waitFor.length ? `On attend ${names(waitFor)}. Ça partira tout seul.` : 'Tout le monde est prêt, c’est parti !')
       : waitFor.length ? 'Quand tout le monde a touché « Je suis prêt », ça part tout seul.' : `${names(others.map((m) => m.name))} ${others.length > 1 ? 'n’attendent' : 'n’attend'} plus que toi.`;
     renderCount();
   }
