@@ -17,7 +17,7 @@ import { Ortho } from './ortho';
 import type { Spans, Way3 } from './spans';
 import { Buf, type V3 } from './buf';
 import type { HouseLook } from './house';
-import { enrich, photo, Post, sky as look } from './look';
+import { enrich, lamplit, night as lights, photo, Post, sky as look } from './look';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
 import type { LiveSky } from './weather';
@@ -331,9 +331,9 @@ export class World3D {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.soft, powerPreference: 'high-performance' });
-    this.pr = Math.min(1.5, devicePixelRatio);
+    this.pr = Math.min(1.4, devicePixelRatio);
     this.renderer.setPixelRatio(this.pr);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = THREE.CustomToneMapping; // ACES étalonné, voir look.ts
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -541,7 +541,7 @@ export class World3D {
     rg.setIndex(ri);
     rg.computeVertexNormals();
     const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide });
-    enrich(roadMat, 'road', { flat: true });
+    enrich(roadMat, 'road', { flat: true, worn: ['(vMapUv.x - 0.5) * 2.0', `vMapUv.y * ${DASH.toFixed(1)}`] });
     const road = new THREE.Mesh(rg, roadMat);
     road.receiveShadow = true;
     this.worldGroup.add(road);
@@ -645,7 +645,8 @@ export class World3D {
     this.worldGroup.add(blobs);
     const nBush = Math.min(5000, Math.round(route.lengthM / 4));
     const bush = new THREE.InstancedMesh(shrub(21), vegMat, nBush);
-    if (this.top === 3) { for (const m of [...conifers, ...leafy, bush]) m.castShadow = true; blobs.visible = false; }
+    for (const m of [...conifers, ...leafy, bush]) m.castShadow = this.leafy;
+    blobs.visible = this.top < 3;
     for (let k = 0; k < nBush; k++) {
       const s = S[Math.floor(rand(k + 401) * S.length)];
       const o = (rand(k + 403) < 0.5 ? -1 : 1) * (5 + rand(k + 407) * 5);
@@ -1128,7 +1129,7 @@ export class World3D {
     const S = this.samples, { lat, lon, y0 } = this.origin;
     const t = new Town({
       n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.ride(d), sample: (i) => S[i],
-      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), deck: (i) => this.deck[i] === 1, floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, bare: (x, z) => !!this.ortho?.bare(x, z),
+      alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), deck: (i) => this.deck[i] === 1, floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, shade: () => this.leafy, bare: (x, z) => !!this.ortho?.bare(x, z),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
     const s = t.samples();
@@ -1263,7 +1264,7 @@ export class World3D {
   setQuality(q: Quality) {
     this.quality = q;
     const max = Math.min(2, devicePixelRatio);
-    this.pr = q === 'light' ? Math.min(max, 1) : q === 'high' ? max : Math.min(max, 1.5);
+    this.pr = q === 'light' ? Math.min(max, 1) : q === 'high' ? max : Math.min(max, this.top === 3 ? 1.5 : 1.4); // téléphone : un rien moins fin au départ, pour payer la lumière et les ombres
     let tier = q === 'light' ? 0 : this.top;
     if (q === 'auto') { // on repart de ce qui était fluide la dernière fois sur cet appareil
       try {
@@ -1277,20 +1278,24 @@ export class World3D {
     this.setTier(tier);
   }
   private patch?: THREE.Mesh;
-  private beam?: THREE.Mesh;
-  /** Phare du vélo : la nuit, une tache claire sur la route devant la roue. */
-  private updateBeam() {
+  /** Les arbres font de l'ombre : seulement là où cela se voit (de jour, ou sur grand écran) et si l'appareil suit. */
+  private leafy = false;
+  private shadeTrees() {
+    const on = !this.soft && (this.tier === 3 || (this.tier === 2 && this.ambience.time !== 'night'));
+    if (on === this.leafy) return;
+    this.leafy = on;
+    const go = (o: THREE.Object3D) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.material === this.flora) m.castShadow = on; };
+    this.worldGroup.traverse(go); this.town?.group.traverse(go);
+  }
+  /** Nuit : lampadaires proches et phare du vélo éclairent la route, les façades et les feuillages (look.ts). */
+  private updateLights(p: { x: number; z: number; dirX: number; dirZ: number }) {
     const on = this.ambience.time === 'night';
-    if (this.beam) this.beam.visible = on;
+    lights.uNight.value = on ? 1 : 0;
     if (!on) return;
-    if (!this.beam) {
-      const t = canvasTex(64, 128, (x) => { x.fillStyle = '#000'; x.fillRect(0, 0, 64, 128); x.scale(1, 2); const g = x.createRadialGradient(32, 40, 2, 32, 36, 30); g.addColorStop(0, 'rgba(255,240,205,.85)'); g.addColorStop(0.5, 'rgba(255,226,170,.32)'); g.addColorStop(1, 'rgba(255,220,160,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); }, false);
-      const g = new THREE.PlaneGeometry(4.2, 13, 1, 6).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 7.6);
-      this.beam = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
-      this.beam.frustumCulled = false; this.beam.renderOrder = 3;
-      this.scene.add(this.beam);
-    }
-    this.beam.position.copy(this.me!.group.position); this.beam.position.y += 0.06; this.beam.quaternion.copy(this.me!.group.quaternion);
+    const g = this.me!.group;
+    lights.uBeam.value.set(0, 1.0, 0.75).applyQuaternion(g.quaternion).add(g.position);
+    lights.uBeamD.value.set(0, -0.09, 1).normalize().applyQuaternion(g.quaternion);
+    if (this.town) this.town.lampsNear(p.x + p.dirX * 14, p.z + p.dirZ * 14, lights.uLamp.value); else for (const l of lights.uLamp.value) l.w = 0;
   }
   private setTier(t: number) {
     this.tier = t;
@@ -1608,6 +1613,7 @@ export class World3D {
     if (!this.samples.length || !this.me) return;
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h || this.warming) return;
+    this.shadeTrees();
     if (this.canvas.width !== Math.round(w * this.renderer.getPixelRatio())) {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
@@ -1632,7 +1638,7 @@ export class World3D {
     if (this.tour) this.ortho?.step((this.tour.x + this.camera.position.x) / 2, (this.tour.z + this.camera.position.z) / 2); else this.ortho?.step(p.x, p.z);
     this.moveBase(p);
 
-    this.updateBeam();
+    this.updateLights(p);
     if (this.patch?.visible) { this.patch.position.copy(this.me.group.position); this.patch.position.y += 0.02; this.patch.quaternion.copy(this.me.group.quaternion); }
 
     // autres cyclistes (positions lissées, chacun dans sa file)
@@ -1683,14 +1689,15 @@ export class World3D {
     this.animateCrowd(performance.now() / 1000);
     this.sun.target.position.copy(rp);
     // en ville, les maisons font de l'ombre sur la chaussée : la zone d'ombre s'élargit et avance devant le cycliste
-    const far = this.tier === 3, sc = this.sun.shadow.camera;
-    const span = far ? 72 : this.town && this.town.urban[Math.min(this.samples.length - 1, Math.round(this.wrap(this.shownD) / STEP))] ? 30 : 14;
-    if (sc.right !== span) { sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = far ? -160 : span > 14 ? -40 : 1; sc.far = far ? 260 : 120; this.sun.shadow.normalBias = far ? 0.05 : 0.02; sc.updateProjectionMatrix(); }
-    const lead = far ? (this.tour ? 0 : 52) : span > 14 ? 14 : 0;
-    if (far) { // la zone avance par pas entiers de sa grille, sinon le bord des ombres scintille
+    // de nuit, sur téléphone, la lune ne vaut pas le prix de ses ombres lointaines
+    const far = this.tier === 3, wide = far || (this.tier === 2 && this.ambience.time !== 'night'), sc = this.sun.shadow.camera;
+    const span = far ? 72 : wide ? 40 : this.town && this.town.urban[Math.min(this.samples.length - 1, Math.round(this.wrap(this.shownD) / STEP))] ? 30 : 14;
+    if (sc.right !== span) { sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = wide ? -160 : span > 14 ? -40 : 1; sc.far = wide ? 260 : 120; this.sun.shadow.normalBias = wide ? 0.04 : 0.02; this.sun.shadow.bias = wide ? -0.00012 : -0.0005; /* part de la profondeur couverte : 5 cm */ sc.updateProjectionMatrix(); }
+    const lead = wide ? (this.tour ? 0 : far ? 52 : 25) : span > 14 ? 14 : 0;
+    if (wide) { // la zone avance par pas entiers de sa grille, sinon le bord des ombres scintille
       const T = this.sun.target.position.set(rp.x + p.dirX * lead, rp.y, rp.z + p.dirZ * lead);
       if (this.tour) T.set(this.tour.x, rp.y, this.tour.z);
-      const D = this.sunDir.clone().normalize(), X = new THREE.Vector3(0, 1, 0).cross(D).normalize(), Y = D.clone().cross(X), px = (span * 2) / TIERS[3].shadow;
+      const D = this.sunDir.clone().normalize(), X = new THREE.Vector3(0, 1, 0).cross(D).normalize(), Y = D.clone().cross(X), px = (span * 2) / TIERS[this.tier].shadow;
       T.addScaledVector(X, Math.round(T.dot(X) / px) * px - T.dot(X)).addScaledVector(Y, Math.round(T.dot(Y) / px) * px - T.dot(Y));
       this.sun.position.copy(T).add(this.sunDir);
     } else if (lead) { this.sun.position.x += p.dirX * lead; this.sun.position.z += p.dirZ * lead; this.sun.target.position.x += p.dirX * lead; this.sun.target.position.z += p.dirZ * lead; }
@@ -1776,10 +1783,9 @@ export class World3D {
   private air(gain: number) {
     const f = this.scene.fog as THREE.FogExp2;
     f.color.copy(this.haze).multiplyScalar(gain); (this.scene.background as THREE.Color).copy(f.color); this.sky.uniforms.gain.value = gain;
-    const rich = gain > 1; // plus de soleil, moins de lumière d'ambiance : les volumes ressortent
-    this.sun.intensity = this.lit[0] * (rich ? 1.25 : 1); this.hemi.intensity = this.lit[1]; this.hemi.groundColor.set(rich ? '#8d8877' : '#6b7a45');
-    // les halos s'ajoutent en haute lumière : plus faibles, ils laissent voir le bitume
-    this.town?.halo(rich ? 0.28 : 1); if (this.beam) (this.beam.material as THREE.MeshBasicMaterial).color.setScalar(rich ? 0.3 : 1);
+    // plus de soleil, moins de lumière d'ambiance : les volumes ressortent
+    this.sun.intensity = this.lit[0] * 1.3; this.hemi.intensity = this.lit[1] * (gain > 1 ? 1 : 0.88); this.hemi.groundColor.set('#8d8877');
+    this.town?.halo(0.28); // les lampadaires proches éclairent déjà pour de vrai
   }
   private lit: [number, number] = [2.6, 1.45];
 }

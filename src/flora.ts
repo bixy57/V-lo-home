@@ -1,7 +1,7 @@
 // Végétation et vie des champs du monde 3D : feuillages en « cartes » de feuilles éclairées comme un
 // volume (normales vers l'extérieur), balancement au vent, meules, clôtures et vaches.
 import * as THREE from 'three';
-import { sky } from './look';
+import { lamplit, sky } from './look';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Tirage déterministe : mêmes arbres à chaque visite. */
@@ -178,7 +178,7 @@ export function floraMaterial(small = false) {
           outgoingLight += diffuseColor.rgb * uSunC * vec3(0.95, 1.05, 0.45) * back * 0.22; }
         #include <opaque_fragment>`);
   };
-  return m;
+  return lamplit(m, 0, 0.8, true);
 }
 
 /** Casse la répétition de l'herbe : la même image relue à deux autres échelles. */

@@ -1,7 +1,7 @@
 // Vraies rues en 3D : à partir des données de real.ts, monte bâtiments, voies, trottoirs, feux, commerces et arbres
 // autour du cycliste, par carrés de 200 m construits petit à petit (jamais plus de quelques millisecondes par image).
 import { rect } from './rect';
-import { enrich } from './look';
+import { enrich, lamplit } from './look';
 import { KNOWN } from './landmarks';
 import { weatherize } from './sky';
 import * as THREE from 'three';
@@ -43,7 +43,7 @@ export interface TownGround {
   twin: Int32Array;
   lat: number; lon: number;
   home?: { lat: number; lon: number; look?: HouseLook };
-  floraMat: THREE.Material; /** ordinateur ou télé : les arbres aussi font de l'ombre */ rich?: boolean; /** pierre ou éboulis sur la photo aérienne */ bare?: (x: number, z: number) => boolean;
+  floraMat: THREE.Material; /** ordinateur ou télé : les arbres aussi font de l'ombre */ rich?: boolean; /** les arbres font de l'ombre */ shade?: () => boolean; /** pierre ou éboulis sur la photo aérienne */ bare?: (x: number, z: number) => boolean;
 }
 
 const rnd = (s: number) => { const x = Math.sin(s * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
@@ -170,7 +170,7 @@ const tilesTex = () => smallTex((x) => {
     x.fillStyle = 'rgba(0,0,0,.28)'; x.fillRect(i * 21.33 + (j % 2) * 10, j * 32 + 27, 21, 5);
   }
 });
-const groundTex = () => smallTex((x) => { for (let i = 0; i < 9000; i++) { x.fillStyle = i % 2 ? 'rgba(0,0,0,.1)' : 'rgba(255,255,255,.5)'; x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2); } });
+const groundTex = () => smallTex((x) => { for (let i = 0; i < 14000; i++) { x.fillStyle = i % 2 ? 'rgba(0,0,0,.05)' : 'rgba(255,255,255,.5)'; x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2); } });
 const paveTex = () => smallTex((x) => {
   for (let j = 0; j < 8; j++) for (let i = 0; i < 4; i++) { const g = 218 + Math.random() * 36; x.fillStyle = `rgb(${g},${g},${g})`; x.fillRect(i * 64 + (j % 2) * 32, j * 32, 62, 30); x.fillStyle = 'rgba(0,0,0,.2)'; x.fillRect(i * 64 + (j % 2) * 32, j * 32 + 30, 64, 2); x.fillRect(i * 64 + (j % 2) * 32 + 62, j * 32, 2, 32); }
 });
@@ -183,7 +183,7 @@ interface Area { y?: number; /** part de sapins, si on la connaît */ con?: numb
 interface Line { k: string; pts: number[] }
 interface Spot { ring?: number[]; k: string; x: number; z: number; n: Near; name?: string; h?: number }
 interface Label { text: string; bg: string; fg: string; at: V3; ux: number; uz: number; w: number; h: number; kind?: 'town' | 'end' | 'street' | 'ort' | 'ortsende' }
-interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; job?: Generator<void>; dirty?: boolean }
+interface Cell { ix: number; iz: number; b: Bld[]; over: Bld[]; w: Piece[]; a: Area[]; l: Line[]; s: Spot[]; road: number[]; occ?: Uint8Array; group?: THREE.Group; /** ampoules des lampadaires */ lamps?: V3[]; job?: Generator<void>; dirty?: boolean }
 
 const inside = (r: number[], x: number, z: number) => {
   let c = false;
@@ -251,7 +251,7 @@ class Mats {
   night = { value: 0 };
   walls: THREE.MeshLambertMaterial; roof: THREE.MeshLambertMaterial; pave: THREE.MeshLambertMaterial; slab: THREE.MeshLambertMaterial; asph: THREE.MeshLambertMaterial;
   over: THREE.MeshLambertMaterial; mark: THREE.MeshLambertMaterial; prop: THREE.MeshLambertMaterial; water: THREE.MeshPhongMaterial;
-  glow: THREE.MeshBasicMaterial; pool: THREE.MeshBasicMaterial;
+  glow: THREE.MeshBasicMaterial; pool: THREE.MeshBasicMaterial; halo: THREE.PointsMaterial;
   lights = ['#ff3b30', '#ffb020', '#39e07a'].map((c) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false }));
   tree = [broadleaf(5), broadleaf(12, 1.22), conifer(3)];
   bush = shrub(21);
@@ -266,14 +266,17 @@ class Mats {
     this.pave = enrich(L({ map: paveTex(), ...lay(-1) }), 'pave', { flat: true }) as THREE.MeshLambertMaterial;
     this.slab = enrich(L({ map: paveTex(), ...lay(-3) }), 'pave', { flat: true }) as THREE.MeshLambertMaterial; // dalles posées sur la route du parcours
     this.asph = enrich(L({ map: ground, ...lay(-1.6) }), 'road', { flat: true }) as THREE.MeshLambertMaterial;
-    this.over = enrich(L({ map: ground, ...lay(-3) }), 'road', { flat: true }) as THREE.MeshLambertMaterial;
-    this.mark = L({ ...lay(-4.5) });
-    this.prop = L({ side: THREE.DoubleSide });
+    this.over = enrich(L({ map: ground, ...lay(-3) }), 'road', { flat: true, worn: ['vMapUv.x - 1.0', 'vMapUv.y * 3.0'] }) as THREE.MeshLambertMaterial;
+    this.mark = lamplit(L({ ...lay(-4.5) }));
+    this.prop = lamplit(L({ side: THREE.DoubleSide }));
     this.water = new THREE.MeshPhongMaterial({ color: '#5d8ea6', specular: '#cfe6f2', shininess: 70, vertexColors: false });
     this.glow = new THREE.MeshBasicMaterial({ color: '#fff3d6' });
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const x = c.getContext('2d')!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,205,130,.55)'); g.addColorStop(1, 'rgba(255,190,100,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
     this.pool = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, ...lay(-6) });
+    const hc = document.createElement('canvas'); hc.width = hc.height = 64; // halo : cœur vif, bord qui se perd dans la nuit
+    { const h = hc.getContext('2d')!, r = h.createRadialGradient(32, 32, 0, 32, 32, 32); for (const [t, a] of [[0, 1], [0.08, 0.55], [0.2, 0.2], [0.45, 0.06], [0.75, 0.012], [1, 0]]) r.addColorStop(t, `rgba(255,214,160,${a})`); h.fillStyle = r; h.fillRect(0, 0, 64, 64); }
+    this.halo = new THREE.PointsMaterial({ map: new THREE.CanvasTexture(hc), toneMapped: false, size: 7, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     const b = new Buf();
     b.color('#ffffff').box(0, 0.32, 0, 0.86, 0.52, 2.05); b.color('#2a333c').box(0, 0.84, -0.15, 0.74, 0.46, 1.1); b.color('#f4f4f4').box(0, 1.3, -0.15, 0.7, 0.05, 0.95);
     b.color('#16181a'); for (const [a, d] of [[-0.8, 1.25], [0.8, 1.25], [-0.8, -1.25], [0.8, -1.25]]) b.box(a, 0, d, 0.1, 0.62, 0.32);
@@ -365,6 +368,14 @@ export class Town {
   }
 
   /** Force des taches de lumière sous les lampadaires. */
+  /** Les lampadaires les plus proches d'un point ; le dernier s'éteint en douceur avant de céder sa place. */
+  lampsNear(x: number, z: number, out: THREE.Vector4[]) {
+    const near: { p: V3; d: number }[] = [];
+    for (const c of this.live) for (const p of c.lamps ?? []) { const d = Math.hypot(p[0] - x, p[2] - z); if (d < 110) near.push({ p, d }); }
+    near.sort((a, b) => a.d - b.d);
+    const end = Math.min(110, near[out.length]?.d ?? 110);
+    out.forEach((v, i) => { const n = near[i]; if (n) v.set(n.p[0], n.p[1], n.p[2], Math.min(1, (end - n.d) / 14)); else v.set(0, 0, 0, 0); });
+  }
   halo(k: number) { this.mats.pool.color.setScalar(k); }
   private cell(k: number) {
     let c = this.cells.get(k);
@@ -715,6 +726,7 @@ export class Town {
     const G = new THREE.Group(), M = this.mats, b = new Buf(), c = new THREE.Color('#fff');
     b.color('#ffffff').box(0, 0, 0, 0.1, 0.1, 0.1);
     for (const m of [M.walls, M.roof, M.pave, M.slab, M.asph, M.over, M.mark, M.prop, M.water, M.glow, M.pool, M.lights[0]]) G.add(new THREE.Mesh(b.mesh(m)!.geometry, m));
+    G.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), M.halo));
     for (const [g, m] of [[M.tree[0], M.flora], [M.bush, M.flora], [M.car, M.prop]] as const) { const e = new THREE.InstancedMesh(g, m, 1); e.setColorAt(0, c); G.add(e); }
     return G;
   }
@@ -955,7 +967,7 @@ export class Town {
     yield;
 
     // -- équipements de la rue --
-    let lamps = 0;
+    let lamps = 0; const bulbs: V3[] = [];
     const lamp = (x: number, z: number, n: Near) => {
       const sg = Math.sign(n.o) || 1, p = g.at(n.d), ao = Math.max(Math.abs(n.o), HALF + 0.7);
       if (Math.abs(n.o) < HALF + 0.7) { x = p.x - p.dirZ * sg * ao; z = p.z + p.dirX * sg * ao; }
@@ -965,7 +977,7 @@ export class Town {
       glow.color('#ffffff').box(x + tx * 1.4, y + 5.86, z + tz * 1.4, 0.32, 0.07, 0.12, tx, tz);
       const cx = x + tx * 1.6, cz = z + tz * 1.6, r = 5.5, h = Math.max(gy(cx, cz), p.y - (ao > 9 ? 99 : 0)) + CURB + 0.03;
       pool.quad([cx - r, h, cz - r], [cx + r, h, cz - r], [cx + r, h, cz + r], [cx - r, h, cz + r], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1]);
-      lamps++;
+      bulbs.push([x + tx * 1.4, y + 5.8, z + tz * 1.4]); lamps++;
     };
     for (const q of lone) lamp(q.x, q.z, q.n);
     const lights = new Set<number>();
@@ -1067,6 +1079,7 @@ export class Town {
     add(pave, M.pave); add(slab, M.slab); add(asph, M.asph); add(over, M.over); add(mark, M.mark); yield;
     add(water, M.water); const pr = add(prop, M.prop); if (pr) pr.castShadow = true; add(glow, M.glow);
     const pm = add(pool, M.pool, 2); if (pm) { pm.userData.night = true; pm.visible = this.night; pm.receiveShadow = false; }
+    if (bulbs.length) { const h = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(bulbs.flat(), 3)), M.halo); h.userData.night = true; h.visible = this.night; G.add(h); }
     this.plates(labels, G);
     yield;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), s3 = new THREE.Vector3(), col = new THREE.Color();
@@ -1074,7 +1087,7 @@ export class Town {
       if (!list.length) return undefined;
       const m = new THREE.InstancedMesh(geo, mat, list.length);
       list.forEach((e, i) => { const r = f(e, i); m.setMatrixAt(i, m4.compose(v.set(e.x, r.y, e.z), q.setFromAxisAngle(up, r.a), s3.set(r.s, r.s * (r.h ?? 1), r.s))); m.setColorAt(i, r.c); });
-      m.computeBoundingSphere(); m.castShadow = !!g.rich; m.receiveShadow = true; G.add(m); return m;
+      m.computeBoundingSphere(); m.castShadow = mat === M.flora ? !!g.shade?.() : !!g.rich; m.receiveShadow = true; G.add(m); return m;
     };
     // du plus proche au plus lointain de la route : un appareil lent n'en dessine que le début
     { // étage alpin : plus de feuillus, puis plus d'arbres du tout (un sommet relevé au laser y est un rocher ou un pylône)
@@ -1095,7 +1108,7 @@ export class Town {
       this.signals.push({ mesh: m, d: h.d, x: h.x, z: h.z, cell: c, phase: rnd(Math.round(h.d / 30)) * 26, heads: [{ p: h.p, m }] });
     }
     if (c.group) this.clear(c.group);
-    c.group = G; c.dirty = false; this.count++;
+    c.group = G; c.lamps = bulbs; c.dirty = false; this.count++;
     G.traverse((o) => { if (o !== G) { o.matrixAutoUpdate = false; o.updateMatrix(); } });
     for (const s of this.signals) if (s.cell === c) s.mesh.matrixAutoUpdate = true;
     this.group.add(G);
