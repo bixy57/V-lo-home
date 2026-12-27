@@ -1003,9 +1003,18 @@ const feltGrade = (g: number) => Math.round(Math.max(-5, g * (difficulty / 100))
 const freeLoop = virtualLoop();
 const freeGrade = () => Math.round(gradeAt(freeLoop, distance % freeLoop.lengthM) * 10) / 10 + 0; // + 0 : jamais « -0,0 »
 
+/** En sortie de groupe, tout le monde reste sur la même route : une autre séance ou un autre parcours ferait quitter les autres. */
+function withGroup() {
+  if (!group.live) return false;
+  toast('Tu roules avec ton groupe. Pour faire autre chose, termine d’abord cette sortie.');
+  showPage('ride');
+  return true;
+}
+
 // ---- Onglets et réglages ----
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
   b.onclick = () => {
+    if (b.dataset.mode !== 'route' && withGroup()) return;
     mode = b.dataset.mode as Mode;
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('hidden', m.id !== `mode-${mode}`));
@@ -1256,8 +1265,8 @@ setTimeout(() => void findDraft().then((d) => {
   if (!d || startedAt) return;
   const close = () => $('draft-sheet').classList.add('hidden');
   $('draft-info').textContent = `${d.route?.name ?? 'Sortie libre'} · ${fmtTime(d.elapsed)} · ${(d.distance / 1000).toFixed(1).replace('.', ',')} km`;
-  $('draft-go').onclick = async () => { close(); await restoreDraft(d); showPage('ride'); if (!trainer?.connected) $('devices').classList.remove('hidden'); };
-  $('draft-save').onclick = async () => { close(); await restoreDraft(d); $('btn-stop').click(); };
+  $('draft-go').onclick = async () => { close(); if (withGroup()) return; await restoreDraft(d); showPage('ride'); if (!trainer?.connected) $('devices').classList.remove('hidden'); };
+  $('draft-save').onclick = async () => { close(); if (withGroup()) return; await restoreDraft(d); $('btn-stop').click(); };
   $('draft-del').onclick = () => { if (confirm('Supprimer cette séance interrompue ?')) { close(); void clearDraft(); } };
   $('draft-sheet').classList.remove('hidden');
 }).catch(() => {}), 800);
@@ -2059,6 +2068,7 @@ async function withHome(r: Route): Promise<Route> {
 }
 
 async function loadRoute(getGpx: () => Promise<string>, fallbackName: string) {
+  if (withGroup()) return;
   $('route-info').textContent = 'Chargement du parcours…';
   try {
     await useRoute(await withHome(parseGpx(await getGpx(), fallbackName)));
@@ -2101,6 +2111,7 @@ $<HTMLInputElement>('gpx').onchange = (e) => {
 
 // ---- Mes parcours : traces importées, gardées sur l'appareil ----
 async function openMine(m: Pick<MyRoute, 'name' | 'gpx'>) {
+  if (withGroup()) return;
   $('minimap').classList.remove('hidden');
   try { await useRoute({ ...parseGpx(m.gpx, m.name), name: m.name, mine: true }); }
   catch (err) { toast(`Parcours non chargé : ${esc((err as Error).message)}`); return; }
@@ -2888,6 +2899,7 @@ $('plan-start').onclick = () => {
 };
 
 function startPlanSession(key: string, workoutId: string) {
+  if (withGroup()) return;
   const w = findWorkout(workoutId);
   if (!w) return;
   workout = w;
@@ -3210,7 +3222,7 @@ function renderMyWorkouts() {
       const b = document.createElement('button');
       b.className = cls; b.textContent = txt; b.title = title; b.onclick = fn; btns.append(b);
     };
-    mk('Rouler', 'secondary', () => { fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
+    mk('Rouler', 'secondary', () => { if (withGroup()) return; fillWorkoutSelect(w.id); workout = w; startPlanSession('', w.id); planSessionKey = null; }, 'Rouler');
     mk('Modifier', 'ghost', () => openEditor(w), 'Modifier');
     mk('⤓', 'ghost', () => downloadZwo(w), 'Exporter .zwo');
     mk('Supprimer', 'ghost', () => {
@@ -3612,6 +3624,7 @@ $('h-today-go').onclick = () => {
     return;
   }
   if (t.key) { startPlanSession(t.key, t.w.id); return; }
+  if (withGroup()) return;
   if (t.w.id === 'ftp-ramp') { selectMode('ftp'); showPage('ride'); return; }
   workout = t.w;
   select.value = t.w.id;

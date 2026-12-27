@@ -285,7 +285,7 @@ body.hud-compact .stats .x, body.hud-compact .power em, body.hud-compact .power-
 .seg { display: grid; grid-template-columns: repeat(6, auto); gap: 2px; }
 .seg .tab { background: none; padding: 0; font-weight: 500; font-size: .98rem; color: var(--muted); border-radius: 8px; min-height: 42px; }
 .seg .tab.active { background: var(--text); color: #15181b; font-weight: 600; }
-body.running .seg, body.running #btn-stop, body.running .sim-cta { display: none; }
+body.running .seg, body.with-group .seg, body.running #btn-stop, body.running .sim-cta { display: none; }
 .free-note { margin: 0; text-align: center; color: var(--muted); }
 body.running .free-note { display: none; }
 .setter { display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; text-align: center; }

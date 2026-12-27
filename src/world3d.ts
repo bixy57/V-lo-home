@@ -324,6 +324,7 @@ export class World3D {
   /** sortie de groupe */
   friends = false;
   private wide = 0;
+  private turn = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.soft, powerPreference: 'high-performance' });
@@ -1652,6 +1653,7 @@ export class World3D {
     this.camLook.lerp(look, k);
     const camAbs = this.camPos.clone().add(base), lookAbs = this.camLook.clone().add(base);
     if (cm !== 'bars') camAbs.y = Math.max(camAbs.y, p.y + 1.2);
+    this.keepMates(camAbs, lookAbs, dt);
     this.camera.position.copy(camAbs);
     this.camera.lookAt(lookAbs);
     if (this.homeLook && this.town?.homeSpot()) this.flyover(this.homeLook);
@@ -1681,6 +1683,24 @@ export class World3D {
       if (this.post.broken) this.noPost = true;
     } else { this.air(1); this.renderer.render(this.scene, this.camera); this.drawCalls = this.renderer.info.render.calls; }
     this.renderMs += (performance.now() - tr - this.renderMs) * 0.2;
+  }
+  /** Sortie de groupe : dans un virage, un écran de téléphone est trop étroit pour deux. On tourne la caméra juste ce qu'il faut. */
+  private keepMates(cam: THREE.Vector3, look: THREE.Vector3, dt: number) {
+    let turn = 0;
+    if (this.friends && this.camMode === 'chase') {
+      const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect);
+      const yaw = Math.atan2(look.x - cam.x, look.z - cam.z);
+      let lo = Infinity, hi = -Infinity;
+      const near = [...this.others.values()].filter((r) => r.shownD - this.shownD > -10 && r.shownD - this.shownD < 20);
+      for (const { group: { position: q } } of near.length ? [this.me!, ...near] : []) {
+        const dx = q.x - cam.x, dz = q.z - cam.z, a = Math.atan2(dx, dz) - yaw;
+        const rel = Math.atan2(Math.sin(a), Math.cos(a)), room = Math.atan(0.6 / Math.max(1, Math.hypot(dx, dz))); // la largeur d'un cycliste
+        lo = Math.min(lo, rel - room); hi = Math.max(hi, rel + room);
+      }
+      if (near.length) turn = hi - lo > 2 * half ? (hi + lo) / 2 : hi > half ? hi - half : lo < -half ? lo + half : 0;
+    }
+    this.turn += (turn - this.turn) * Math.min(1, dt * 3);
+    if (Math.abs(this.turn) > 1e-4) look.sub(cam).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.turn).add(cam);
   }
   /** Ciel et brume : l'étalonnage les assombrit, on les calcule donc plus lumineux. */
   private air(gain: number) {

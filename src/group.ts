@@ -172,6 +172,7 @@ export function setupGroup(h: GroupHost) {
 
   // ---- Salon ----
   function render() {
+    document.body.classList.toggle('with-group', !!ev && started);
     show('grp-none', !ev); show('grp-lobby', !!ev);
     const hg = $('h-group');
     show('h-group', !!ev && !started);
