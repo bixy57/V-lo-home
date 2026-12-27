@@ -8,6 +8,7 @@ export function rideToFit(ride: Ride): Uint8Array {
   const start = new Date(ride.startedAt);
   const at = (t: number) => new Date(start.getTime() + t * 1000);
   const end = at(ride.durationS);
+  const run = ride.sport === 'run';
   const s = ride.samples;
   const hasGps = s.some((x) => x.lat !== undefined);
   const nums = (k: 'power' | 'cadence' | 'hr' | 'speed') => s.map((x) => x[k]).filter((v): v is number => v !== undefined);
@@ -18,7 +19,7 @@ export function rideToFit(ride: Ride): Uint8Array {
   for (let i = 1; i < s.length; i++) climb += Math.max(0, (s[i].ele ?? 0) - (s[i - 1].ele ?? 0));
 
   // puissance normalisée (moyenne glissante 30 s à la puissance 4), IF et TSS
-  const np = (() => {
+  const np = run ? undefined : (() => {
     const p = s.map((x) => x.power ?? 0);
     if (p.length < 30) return avg(power);
     let acc = 0, n = 0, win = 0;
@@ -44,7 +45,7 @@ export function rideToFit(ride: Ride): Uint8Array {
       avgSpeed: avg(sp), maxSpeed: max(sp), avgPower: r(avg(pw)), maxPower: max(pw), avgCadence: r(avg(cd)), maxCadence: r(max(cd)),
       avgHeartRate: r(avg(h)), maxHeartRate: max(h), totalAscent: r(up), totalDescent: r(down),
       totalCalories: r(pw.length ? (avg(pw)! * (t1 - t0)) / 1000 : undefined),
-      sport: 'cycling', subSport: hasGps ? 'virtualActivity' : 'indoorCycling',
+      sport: run ? 'running' : 'cycling', subSport: hasGps ? 'virtualActivity' : run ? 'treadmill' : 'indoorCycling',
     };
   };
   const totals = {
@@ -52,7 +53,7 @@ export function rideToFit(ride: Ride): Uint8Array {
     startTime: start, totalElapsedTime: ride.durationS, totalTimerTime: ride.durationS,
     totalCalories: kcal,
     normalizedPower: np !== undefined ? Math.round(np) : undefined,
-    intensityFactor: ifac, trainingStressScore: tss, thresholdPower: ftp,
+    intensityFactor: ifac, trainingStressScore: tss, thresholdPower: run ? undefined : ftp,
   };
   void climb; void speed; void cad; void hr;
   const lapStarts = (ride.laps?.length ? ride.laps : [0]).filter((t) => t < ride.durationS);

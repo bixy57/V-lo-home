@@ -76,7 +76,7 @@ interface UploadReply { id: number; id_str?: string; error: string | null; statu
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Envoie une sortie et attend que Strava l'ait traitée. Rend le numéro d'activité (null si Strava traite encore). */
-export async function stravaUpload(ride: { startedAt: string; name: string }, fit: Uint8Array, onRoad: boolean): Promise<string | null> {
+export async function stravaUpload(ride: { startedAt: string; name: string; sport?: 'run' }, fit: Uint8Array, onRoad: boolean): Promise<string | null> {
   const id = `velo-maison-${ride.startedAt.replace(/\D/g, '').slice(0, 14)}`;
   const fd = new FormData();
   fd.append('file', new Blob([fit as BlobPart], { type: 'application/octet-stream' }), `${id}.fit`);
@@ -84,7 +84,7 @@ export async function stravaUpload(ride: { startedAt: string; name: string }, fi
   fd.append('external_id', id);
   fd.append('name', ride.name);
   // sortie virtuelle : jamais mêlée aux classements des vraies routes
-  fd.append('sport_type', onRoad ? 'VirtualRide' : 'Ride');
+  fd.append('sport_type', ride.sport === 'run' ? (onRoad ? 'VirtualRun' : 'Run') : onRoad ? 'VirtualRide' : 'Ride');
   fd.append('trainer', '1');
   const r = await authed('/uploads', { method: 'POST', body: fd });
   let u = await r.json().catch(() => null) as UploadReply | null;

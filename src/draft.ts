@@ -14,6 +14,7 @@ export interface Draft {
   route?: Route;
   workoutId?: string;
   planSessionKey: string | null;
+  sport?: 'run';
 }
 
 function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {

@@ -23,6 +23,8 @@ export interface Ride {
   laps?: number[]; // débuts de tour (s)
   ftp?: number;
   kcal?: number;
+  /** couru sur un tapis ; absent = vélo */
+  sport?: 'run';
 }
 
 const DB = 'velo-maison';

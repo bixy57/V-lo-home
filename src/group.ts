@@ -32,7 +32,7 @@ export interface GroupHost {
   riding(): boolean;
   distance(): number;
   power(): number;
-  trainer(): 'on' | 'sim' | '';
+  trainer(): 'on' | 'sim' | 'run' | '';
   openDevices(): void;
   simulate(): Promise<void>;
   /** enregistre et termine la sortie en cours, sans bilan */
@@ -171,7 +171,7 @@ export function setupGroup(h: GroupHost) {
     $('lob-n').textContent = `(${list.length})`;
     $('lob-riders').innerHTML = list.map((m) => {
       const k = m.kit ?? { base: '#8a9299' };
-      const state = m.trainer === 'on' ? 'Home trainer connecté' : m.trainer === 'sim' ? 'En simulation' : 'Home trainer pas encore connecté';
+      const state = m.trainer === 'on' ? 'Home trainer connecté' : m.trainer === 'sim' ? 'En simulation' : m.trainer === 'run' ? 'Sur un tapis de course' : 'Home trainer pas encore connecté';
       return `<li><i class="jersey" style="background:linear-gradient(${esc(k.base)} 60%, ${esc(k.stripe ?? '#fff')} 60%)"></i>
         <div><b>${esc(m.name)}${m.id === mp.id ? ' (toi)' : ''}</b><small>${m.host ? 'Organise · ' : ''}${state}</small></div><em class="${m.ready ? 'rdy' : ''}">${m.ready ? 'Prêt' : 'Se prépare'}</em></li>`;
     }).join('');
