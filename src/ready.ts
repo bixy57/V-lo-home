@@ -49,8 +49,9 @@ export function setupReady(h: ReadyHost) {
   let av: Av = 'prompt', busy: '' | 'bt' | 'av' | 'hr' = '', problem = '', group = false;
   const isOpen = () => !$('ready-sheet').classList.contains('hidden');
 
-  // En solo, le micro et la caméra ne sont proposés qu'une fois : ils ne servent qu'en groupe.
-  const needAv = () => av === 'prompt' && (group || !localStorage.getItem(ASKED));
+  // En solo, le micro et la caméra ne sont proposés qu'une fois. En groupe, on ne les demande qu'à celui qui répond « Oui » à l'appel :
+  // un invité n'a que son home trainer à choisir.
+  const needAv = () => av === 'prompt' && !group && !localStorage.getItem(ASKED);
   const needBt = () => hasBt && !h.trainer();
 
   function row(id: string, state: 'ok' | 'todo' | 'wait' | 'off', text: string) {
@@ -74,6 +75,7 @@ export function setupReady(h: ReadyHost) {
     row('rd-av', av === 'granted' ? 'ok' : av === 'none' ? 'off' : busy === 'av' ? 'wait' : 'todo',
       av === 'granted' ? 'Autorisés' : av === 'none' ? 'Introuvables sur cet appareil'
         : av === 'denied' ? 'Refusés. Touche l’icône à gauche de l’adresse du site, puis Autorisations.' : 'Pour se parler et se voir en groupe');
+    show('rd-av', !group);
     const hr = h.hr();
     show('rd-hr', hasBt);
     row('rd-hr', hr ? 'ok' : busy === 'hr' ? 'wait' : 'todo', hr ? `${hr} connectée` : 'Facultatif, si tu en as une');
@@ -119,7 +121,7 @@ export function setupReady(h: ReadyHost) {
     if (bt && !(await step('bt', h.connectTrainer))) missed = problem;
     if (needAv()) await doAv();
     if (missed) { problem = missed; render(); return; }
-    if (both) return; // première fois : on montre que tout est vert avant de partir
+    if (both || (bt && group && !h.riding())) return; // on montre que tout est vert : c'est lui qui dit « Je suis prêt »
     if (!isOpen()) return; // fermé pendant la recherche
     if (!h.trainer()) await h.simulate();
     leave();

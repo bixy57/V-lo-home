@@ -295,6 +295,7 @@ export class Scenery {
       this.world.d = target === this.freeRoute ? this.freeD : this.myD;
       this.world.otherStates = target === this.freeRoute ? this.mates : this.otherDs;
       this.world.race = this.race;
+      this.world.friends = this.friends;
       if (this.visible && !this.suspended) this.world.start(); // la page a pu changer pendant le chargement
     }
   }
@@ -600,6 +601,9 @@ export class Scenery {
 
   private race = false;
   /** Course : la route est fermée, personne n'arrive en face. */
+  private friends = false;
+  /** sortie de groupe : personne en face, et la caméra garde les autres à l'image */
+  setFriends(on: boolean) { this.friends = on; if (this.world) this.world.friends = on; }
   setRace(on: boolean) { this.race = on; if (this.world) this.world.race = on; }
   get soft() { return !!this.world?.soft; }
 
