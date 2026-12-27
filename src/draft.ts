@@ -2,6 +2,7 @@
 // Base à part : l'historique des sorties n'est jamais touché.
 import type { Sample } from './storage';
 import type { Route } from './route';
+import { baseDe } from './profils';
 
 export interface Draft {
   at: number;
@@ -19,7 +20,7 @@ export interface Draft {
 
 function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('velo-maison-en-cours', 1);
+    const r = indexedDB.open(baseDe('velo-maison-en-cours'), 1);
     r.onupgradeneeded = () => r.result.createObjectStore('draft');
     r.onerror = () => rej(r.error);
     r.onsuccess = () => {

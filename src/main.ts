@@ -1,3 +1,4 @@
+import './profils'; // en premier : dit à qui sont les réglages lus ensuite
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, BikeData, CalibrationEvent } from './ftms';
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
@@ -28,6 +29,7 @@ import { apart, kitFor } from './kits';
 import { loadProgress, saveProgress, levelOf, xpForLevel, awardRide, kitOf, lookOf, BADGES } from './progress';
 import { setupCharacter } from './character';
 import { setupFaces } from './faces';
+import { setupQuiRoule } from './quiroule';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -3910,9 +3912,13 @@ let paintHud = () => {};
   if (!localStorage.getItem('onboarded') && !localStorage.getItem('profile') && !location.search) {
     obIn('ob-weight').value = String(profile.weightKg); obIn('ob-bike').value = String(profile.bikeKg);
     obIn('ob-height').value = String(profile.heightCm); obIn('ob-age').value = String(profile.age);
+    const nom = localStorage.getItem('mpName'); // profil ajouté sur un appareil déjà utilisé
+    if (nom) $('ob-title').textContent = `Bienvenue ${nom}`;
     $('onboard').classList.remove('hidden');
   } else if (!localStorage.getItem('onboarded') && !/[?&]event=/.test(location.search)) localStorage.setItem('onboarded', '1'); // un invité remplit sa fiche en rejoignant
 }
+
+setupQuiRoule({ empeche: () => (startedAt ? 'Termine d’abord la sortie en cours.' : group.waiting ? 'Quitte d’abord le groupe.' : '') });
 
 // page de départ : l'accueil (sauf liens spéciaux)
 showPage(/mesure/.test(location.search) ? 'ride' : /shared/.test(location.search) ? 'route' : 'home');
