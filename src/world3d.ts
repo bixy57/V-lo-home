@@ -9,8 +9,9 @@ import { kitFor, frameFor } from './kits';
 import { createFigure, outdated, Figure } from './figure';
 import { Life, LifeView } from './life';
 import { Glide } from './glide';
+import { RidePath } from './path';
 import { SV_PITCH, SV_ZOOM } from './streetview';
-import { Town, type Near } from './town';
+import { CURVED, Town, type Near } from './town';
 import { KNOWN, Landmarks } from './landmarks';
 import { Ortho } from './ortho';
 import type { Spans, Way3 } from './spans';
@@ -237,6 +238,8 @@ export class World3D {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(62, 1, 0.1, 12000);
   private samples: Sample[] = [];
+  /** ligne lisse que suivent les cyclistes et la caméra */
+  private path!: RidePath;
   me?: Figure;
   private others = new Map<string, Other>();
   /** nombre de cyclistes qui projettent une ombre (les plus proches) */
@@ -383,9 +386,10 @@ export class World3D {
       const a = pts[lo], b = pts[hi], t = b.d > a.d ? (d - a.d) / (b.d - a.d) : 0;
       return { x: (a.lon + (b.lon - a.lon) * t - lon0) * kx, z: -(a.lat + (b.lat - a.lat) * t - lat0) * kz, y: a.ele + (b.ele - a.ele) * t };
     };
-    const raw: { x: number; y: number; z: number; d: number }[] = [];
-    for (let d = 0; d <= route.lengthM; d += STEP) raw.push({ ...interp(d), d });
-    raw.push({ ...interp(route.lengthM), d: route.lengthM });
+    const path = (this.path = new RidePath(interp, route.lengthM, loop));
+    const raw: Sample[] = [];
+    for (let d = 0; d <= route.lengthM; d += STEP) raw.push({ ...path.at(d), y: interp(d).y, d });
+    raw.push({ ...path.at(route.lengthM), y: interp(route.lengthM).y, d: route.lengthM });
     const y0 = raw[0].y;
     this.origin = { lat: lat0, lon: lon0, y0 };
     // boucle : lissage « circulaire » pour que la fin raccorde exactement le départ (pas de marche ni de trou)
@@ -397,12 +401,9 @@ export class World3D {
       return s / 7;
     });
     if (loop) ys[n] = ys[0];
+    else if (n > 2) ys[n] = ys[n - 1] + ((ys[n - 1] - ys[n - 2]) * (raw[n].d - raw[n - 1].d)) / STEP; // dernier tronçon, parfois de quelques centimètres : même pente, pas de marche
     this.twin = this.levelTwins(raw, ys);
-    this.samples = raw.map((p, i) => {
-      const a = raw[wi(i - 3)], b = raw[wi(i + 3)];
-      const dx = b.x - a.x, dz = b.z - a.z, n = Math.hypot(dx, dz) || 1;
-      return { x: p.x, y: ys[i] - y0, z: p.z, d: p.d, dirX: dx / n, dirZ: dz / n };
-    });
+    this.samples = raw.map((p, i) => ({ ...p, y: ys[i] - y0 }));
     const S = this.samples;
 
     this.indexRoute();
@@ -424,7 +425,8 @@ export class World3D {
         const lim = Math.abs(E[at(j - 1)]), top = s.y + heights[at(j - 1)]; let far = lim, y = top, open = true;
         for (const step of [2, 5, 7, 9, 10, 12]) {
           if (j >= n - 1 || !open) break;
-          const o = far + step, g = this.groundY(s.x - s.dirZ * o * side, s.z + s.dirX * o * side);
+          const o = far + step, gx = s.x - s.dirZ * o * side, gz = s.z + s.dirX * o * side, q = this.nearest(gx, gz), g = this.groundY(gx, gz, q);
+          if (step > 2 && q && Math.abs(q.o) < 9) { open = false; break; } // plus loin, il passerait par-dessus l'autre route
           if (Math.abs(g - 0.45 - y) > step * 0.3 + 0.4) { open = false; break; } // lacets : l'autre route est trop haut ou trop bas
           far = o; y = g - 0.45; tail[at(j)] = far * side; tailH[at(j)] = y - s.y; j++;
         }
@@ -518,13 +520,19 @@ export class World3D {
 
     // ---- Route bitumée ----
     const rp: number[] = [], ruv: number[] = [], ri: number[] = [];
-    S.forEach((s, i) => {
-      const nx = -s.dirZ, nz = s.dirX;
+    const row = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, d: number) => {
+      const b = rp.length / 3, a = b - 3;
       for (const [o, u] of [[-ROAD_W / 2, 0], [0, 0.5], [ROAD_W / 2, 1]] as const) {
-        rp.push(s.x + nx * o, s.y + 0.02, s.z + nz * o);
-        ruv.push(u, s.d / DASH);
+        rp.push(s.x - s.dirZ * o, s.y + 0.02, s.z + s.dirX * o);
+        ruv.push(u, d / DASH);
       }
-      if (i > 0) { const a = (i - 1) * 3, b = i * 3; ri.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2); }
+      if (b) ri.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+    };
+    S.forEach((s, i) => {
+      const e = S[i - 1];
+      // virage : quatre fois plus de points, la chaussée suit la ligne des cyclistes
+      if (e && e.dirX * s.dirX + e.dirZ * s.dirZ < CURVED) for (const t of [0.25, 0.5, 0.75]) { const d = e.d + (s.d - e.d) * t; row(this.ride(d), d); }
+      row(s, s.d);
     });
     const rg = new THREE.BufferGeometry();
     rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
@@ -1001,9 +1009,11 @@ export class World3D {
       return v;
     };
     const road = raw.map((_, i) => { let t = 0, k = 0; for (let q = -5; q <= 5; q++) { const v = raw[i + q]; if (v === v && v !== undefined) { t += v; k++; } } return k ? t / k : NaN; });
+    // dans un virage serré en pente, le sol dessiné par tronçons dépasserait un peu de la chaussée : on le creuse dessous
+    const bend = S.map((_, i) => { const a = S[Math.max(0, i - 1)], b = S[Math.min(S.length - 1, i + 1)]; return Math.min(0.3, (1 - a.dirX * b.dirX - a.dirZ * b.dirZ) * 0.35); });
     const shape = (i: number, o: number, x: number, z: number) => {
       const ao = Math.abs(o);
-      if (ao < ROAD_W / 2 + 0.95) return this.deck[i] ? Math.min(-0.95, carve(x, z, S[i].y) - S[i].y) : -0.06;
+      if (ao < ROAD_W / 2 + 0.95) return this.deck[i] ? Math.min(-0.95, carve(x, z, S[i].y) - S[i].y) : -0.06 - bend[i];
       const e = alt(x, z) - road[i];
       if (e !== e) return terrainH(S[i].d, o);
       const b = Math.min(1, (ao - 4) / 40), lim = (ao - 3) * 0.75; // talus : jamais plus raides que nature au bord de la route
@@ -1086,7 +1096,7 @@ export class World3D {
   private newTown() {
     const S = this.samples, { lat, lon, y0 } = this.origin;
     const t = new Town({
-      n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.at(d), sample: (i) => S[i],
+      n: S.length, step: STEP, near: (x, z) => this.nearest(x, z), y: (x, z, n) => this.groundY(x, z, n), at: (d) => this.ride(d), sample: (i) => S[i],
       alt: (i) => S[i].y + y0, twin: this.twin, lat, lon, home: this.home, drape: this.ortho && ((m) => this.ortho!.drape(m, true)), deck: (i) => this.deck[i] === 1, floraMat: (this.flora ??= floraMaterial(this.top < 3)), rich: this.top === 3, bare: (x, z) => !!this.ortho?.bare(x, z),
     }, this.soft || this.quality === 'light');
     this.scene.add(t.group);
@@ -1325,6 +1335,9 @@ export class World3D {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, dirX: dirX / n, dirZ: dirZ / n, slope: this.slopeAt(i) * (1 - t) + this.slopeAt(i + 1) * t };
   }
 
+  /** Comme at(), mais sur la ligne lisse : entre deux points de la route dessinée, la direction ne casse pas. */
+  private ride(d: number) { return { ...this.at(d), ...this.path.at(this.wrap(d)) }; }
+
   /** Sans carte graphique : matières simples, deux à trois fois moins de calcul par point. */
   private simplify() {
     const made = new Map<THREE.Material, THREE.Material>();
@@ -1343,13 +1356,13 @@ export class World3D {
   private addLife() { const l = new Life(); this.scene.add(l.group); return l; }
   private lifeView(): LifeView {
     return {
-      d: this.shownD, at: (d) => this.at(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race || this.friends,
+      d: this.shownD, at: (d) => this.ride(d), ground: (d, o) => this.hAt(d, o), real: !!this.town, loop: this.loop, length: this.length, race: this.race || this.friends,
       grim: this.ambience.time === 'night' || this.ambience.weather === 'rain' || this.ambience.weather === 'snow' || this.ambience.weather === 'fog',
     };
   }
 
   private place(r: Figure, d: number, lateral: number) {
-    const p = this.at(d);
+    const p = this.ride(d);
     r.group.position.set(p.x - p.dirZ * lateral, p.y + 0.02, p.z + p.dirX * lateral);
     r.group.rotation.set(0, Math.atan2(p.dirX, p.dirZ), 0);
     r.group.rotateX(-Math.atan(p.slope));
@@ -1659,7 +1672,7 @@ export class World3D {
     const off = (fwd: number, side: number, up: number) => new THREE.Vector3(p.x + p.dirX * fwd - p.dirZ * side, p.y + up, p.z + p.dirZ * fwd + p.dirX * side);
     const target = cm === 'side' ? off(0.6, myLane + 4.2, 1.25) : cm === 'drone' ? off(-9, myLane * 0.5, 9.5) : cm === 'bars' ? off(0.55, myLane, 1.32)
       : new THREE.Vector3(p.x - p.dirZ * lat - p.dirX * back, p.y + height, p.z + p.dirX * lat - p.dirZ * back);
-    const ahead = this.at(this.shownD + (cm === 'drone' ? 14 : cm === 'bars' ? 25 : 10));
+    const ahead = this.ride(this.shownD + (cm === 'drone' ? 14 : cm === 'bars' ? 25 : 10));
     const look = cm === 'side' ? off(0.3, myLane, 0.95) : new THREE.Vector3(ahead.x - ahead.dirZ * myLane, ahead.y + (cm === 'bars' ? 1.1 : 0.2), ahead.z + ahead.dirX * myLane);
     this.me.group.visible = cm !== 'bars';
     // lissage relatif au cycliste : pas de retard de la caméra quand la vitesse augmente

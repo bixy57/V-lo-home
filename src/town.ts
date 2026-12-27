@@ -21,6 +21,9 @@ const CURB = 0.13;
 
 /** Point du parcours le plus proche : numéro du point de route, distance, écart latéral signé (droite positive). */
 export interface Near { i: number; d: number; o: number; dirX: number; dirZ: number }
+/** cosinus entre les directions de deux points de route voisins : en dessous, la route tourne */
+export const CURVED = 0.997;
+
 export interface TownGround {
   n: number;
   step: number;
@@ -826,8 +829,10 @@ export class Town {
       if (i + 1 >= g.n || this.urban[i] || g.twin[i] >= 0 || g.deck?.(i)) continue;
       const kind = this.bare(i); if (!kind) continue;
       const a = g.sample(i), b = g.sample(i + 1), e = (s: typeof a, o: number): V3 => [s.x - s.dirZ * o, s.y + 0.03, s.z + s.dirX * o];
-      over.color(kind === 1 ? '#a8977a' : '#77797c').quad(e(a, -HALF), e(a, HALF), e(b, HALF), e(b, -HALF), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]);
-      for (const sg of [-1, 1]) pave.color('#d2ccbf').quad(e(a, sg * (HALF - 0.02)), e(a, sg * (HALF + 0.16)), e(b, sg * (HALF + 0.16)), e(b, sg * (HALF - 0.02)), [0, 1, 0]);
+      for (const [a, b] of this.along(i)) {
+        over.color(kind === 1 ? '#a8977a' : '#77797c').quad(e(a, -HALF), e(a, HALF), e(b, HALF), e(b, -HALF), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]);
+        for (const sg of [-1, 1]) pave.color('#d2ccbf').quad(e(a, sg * (HALF - 0.02)), e(a, sg * (HALF + 0.16)), e(b, sg * (HALF + 0.16)), e(b, sg * (HALF - 0.02)), [0, 1, 0]);
+      }
       if (i % 4 === 0 && kind !== 3) { const sg = i % 8 ? 1 : -1, x = a.x - a.dirZ * sg * (HALF + 0.9), z = a.z + a.dirX * sg * (HALF + 0.9); if (!this.blocked(x, z) && this.waterAt(x, z) === undefined) lone.push({ x, z, n: { i, d: a.d, o: sg * (HALF + 0.9), dirX: a.dirX, dirZ: a.dirZ } }); }
     }
     yield;
@@ -842,9 +847,9 @@ export class Town {
       if (soil) { // place pavée, allée de parc ou rue en béton clair : ni ligne ni bordure
         const f = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number): V3 => { const p = e(s, o, 0.03); if (Math.abs(o) > HALF) p[1] = Math.max(p[1] - 0.5, gy(p[0], p[2]) + 0.04); return p; };
         const w = soil.half, cuts = w ? [-w, ...(w > 6 ? [-6] : []), -HALF, HALF, ...(w > 6 ? [6] : []), w] : [-HALF, HALF];
-        const B = soil.park ? over : slab, k = soil.park ? 3 : 2.4; B.color(soil.col); for (let q = 0; q + 1 < cuts.length; q++) B.quad(f(a, cuts[q]), f(a, cuts[q + 1]), f(b, cuts[q + 1]), f(b, cuts[q]), [0, 1, 0], [cuts[q] / k, a.d / k, cuts[q + 1] / k, a.d / k, cuts[q + 1] / k, b.d / k, cuts[q] / k, b.d / k]);
+        const B = soil.park ? over : slab, k = soil.park ? 3 : 2.4; B.color(soil.col); for (const [a, b] of this.along(i)) for (let q = 0; q + 1 < cuts.length; q++) B.quad(f(a, cuts[q]), f(a, cuts[q + 1]), f(b, cuts[q + 1]), f(b, cuts[q]), [0, 1, 0], [cuts[q] / k, a.d / k, cuts[q + 1] / k, a.d / k, cuts[q + 1] / k, b.d / k, cuts[q] / k, b.d / k]);
         if (w) continue;
-      } else { over.color('#6a6d71'); over.quad(e(a, -HALF, 0.03), e(a, HALF, 0.03), e(b, HALF, 0.03), e(b, -HALF, 0.03), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]); }
+      } else { over.color('#6a6d71'); for (const [a, b] of this.along(i)) over.quad(e(a, -HALF, 0.03), e(a, HALF, 0.03), e(b, HALF, 0.03), e(b, -HALF, 0.03), [0, 1, 0], [0, a.d / 3, 2, a.d / 3, 2, b.d / 3, 0, b.d / 3]); }
       let rank = this.rank[i]; for (let q = 1; !rank && q < 9; q++) rank = this.rank[i - q] || this.rank[i + q];
       if (!soil && rank !== 1 && Math.floor(a.d / 8) % 2 === 0) { const m = at(a.d + 3); mark.color('#eceae4').quad(e(a, -0.07, 0.045), e(a, 0.07, 0.045), e(m, 0.07, 0.045), e(m, -0.07, 0.045), [0, 1, 0]); }
       for (const right of [false, true]) {
@@ -1087,6 +1092,14 @@ export class Town {
     const w = Math.min(2.2, 0.4 + name.length * 0.08), s = g.at(d), o = sg * Math.max(HALF + 0.45, Math.min(side - 0.2, HALF + 0.45 + w / 2)), x = s.x - s.dirZ * o, z = s.z + s.dirX * o;
     prop.color('#5a646c').pole(x, s.y, z, 0.035, CURB + 2.75);
     this.panel(labels, prop, [x, s.y + CURB + 2.5, z], s, w, 0.38, name, '#1c3f94', '#ffffff', true, 'street');
+  }
+
+  /** Tronçon de route entre deux points, découpé plus finement dans les virages pour suivre la ligne des cyclistes. */
+  private along(i: number) {
+    const g = this.g, a = g.sample(i), b = g.sample(i + 1);
+    if (a.dirX * b.dirX + a.dirZ * b.dirZ >= CURVED) return [[a, b]];
+    const p = [a, ...[0.25, 0.5, 0.75].map((t) => { const d = a.d + (b.d - a.d) * t; return { ...g.at(d), d }; }), b];
+    return p.slice(1).map((q, k) => [p[k], q]);
   }
 
   /** Panneaux d'entrée et de sortie, avec le vrai nom de la commune. */
