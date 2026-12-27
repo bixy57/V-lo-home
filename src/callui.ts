@@ -21,6 +21,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     log: diag,
     onChange: () => render(),
     onError: (t) => toast(esc(t)),
+    onDeaf: (who, muted) => toast(muted ? `${esc(who)} ne t’entend pas : ton micro est coupé. Touche le micro pour le rouvrir.` : `${esc(who)} ne t’entend pas bien : je relance ton micro. Dis quelque chose !`, true),
   });
   mp.onCall = (m) => call.signal(m);
   mp.onAv = (b) => call.av(b);
@@ -53,7 +54,7 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
   const OUT: Record<CallRoute, [icon: string, name: string]> = { speaker: ['volume', 'Haut-parleur'], phone: ['phone', 'Téléphone à l’oreille'], headset: ['headset', 'Écouteurs'] };
   let picking = false;
   function renderRoutes() {
-    const can = !!call.me?.sid && !!call.routes.speaker;
+    const can = !!call.me;
     if (!can) picking = false;
     show('call-out', can);
     show('call-routes', picking);
@@ -62,19 +63,41 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     $('call-out').setAttribute('aria-label', `Son : ${OUT[call.route][1]}. Changer`);
     $('call-out').setAttribute('aria-expanded', String(picking));
     if (!picking) return;
-    $('call-routes').innerHTML = (Object.keys(OUT) as CallRoute[]).map((r) => {
+    $('call-routes').innerHTML = (call.routes.speaker ? Object.keys(OUT) as CallRoute[] : []).map((r) => {
       const on = call.route === r, ok = !!call.routes[r];
       return ok || r === 'headset' ? `<button data-r="${r}" class="${on ? 'on' : ''}" aria-pressed="${on}"${ok ? '' : ' disabled'}>${ico(OUT[r][0])}<span>${OUT[r][1]}${ok ? '' : '<small>Branche-les ou connecte-les</small>'}</span></button>` : '';
-    }).join('');
+    }).join('') + `<button data-deaf>${ico('mute')}<span>Je n’entends pas<small>Relance le son des deux côtés</small></span></button>`;
   }
   $('call-out').onclick = () => { picking = !picking; renderRoutes(); };
+  /** « Je n'entends pas » : on relance tout, et on dit où ça coince d'après ce qui est vraiment arrivé. */
+  function deaf() {
+    picking = false;
+    const dead = call.dead, { names, heard } = call.fixSound(), who = esc(names.join(', '));
+    toast(dead ? 'Je relance ton micro. Si rien ne change, ferme les autres applis qui l’utilisent, puis raccroche et rappelle.'
+      : !who ? 'Tu es seul dans l’appel pour l’instant.'
+      : heard ? `La voix de ${who} arrive bien sur ton téléphone. Monte le son maintenant, avec les boutons sur le côté : pendant un appel, le volume est à part.`
+      : `Aucune voix n’arrive de ${who}. Je relance le son des deux côtés : attends 5 secondes, puis dites quelque chose.`, true);
+    renderRoutes();
+  }
+  $('lob-deaf').onclick = $('call-warn').onclick = deaf;
   $('call-routes').onclick = (e) => {
+    if ((e.target as HTMLElement).closest('[data-deaf]')) { deaf(); return; }
     const r = (e.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset.r as CallRoute | undefined;
     if (!r) return;
     picking = false;
     renderRoutes();
     void call.setRoute(r);
   };
+  /** Dans le salon, l'appel fait partie de la page ; ailleurs, il flotte par-dessus. */
+  const aside = $('call'), floating = aside.parentElement!, page = $('page-group');
+  function place() {
+    const to = page.classList.contains('hidden') || !mp.joined ? floating : $('lob-incall');
+    if (aside.parentElement === to) return;
+    to.prepend(aside);
+    aside.classList.remove('large');
+    for (const v of aside.querySelectorAll('video')) void v.play().catch(() => {}); // déplacée, une vidéo se met en pause
+  }
+  new MutationObserver(place).observe(page, { attributeFilter: ['class'] });
   let askedAt = 0;
   /** appels déjà annoncés : une coupure de réseau ne refait pas sonner */
   const seen = new Set<string>();
@@ -99,13 +122,18 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     document.body.classList.toggle('in-call', inCall);
     if (inCall) {
       const keep = new Set(view.map((p) => p.sid));
-      for (const p of view) tile(p.sid, p.name, p.cam ? p.video : undefined, `${p.talking ? 'talk' : ''}${p.connected ? '' : ' off'}`, p.connected ? (p.mic ? '' : ico('micoff')) : p.blocked ? ' · liaison bloquée' : ' · connexion…');
+      for (const p of view) tile(p.sid, p.name, p.cam ? p.video : undefined, `${p.talking ? 'talk' : ''}${p.connected ? '' : ' off'}`, p.connected ? (p.mic ? '' : ico('micoff')) + (p.dead ? ' · micro muet' : '') : p.blocked ? ' · liaison bloquée' : ' · connexion…');
       if (call.cam) { keep.add('me'); tile('me', 'Toi', call.cam, 'self', ''); }
       for (const [id, t] of tiles) if (!keep.has(id)) { t.remove(); tiles.delete(id); }
       show('call-alone', !view.length);
       const rest = mp.members.filter((m) => m.id !== mp.id).map((m) => m.name);
       $('call-alone').textContent = rest.length ? (Date.now() - askedAt < RING_MS ? `Ça sonne chez ${rest.join(', ')}…` : 'Pas de réponse pour l’instant. Reste en ligne ou raccroche.') : 'Tu es seul dans le groupe : envoie le lien.';
+      const mute = view.find((p) => p.dead);
+      $('call-warn').textContent = call.silenced ? 'Touche ici pour entendre les autres' : call.dead ? 'Ton micro ne capte rien : les autres ne t’entendent pas. Touche ici pour le relancer.'
+        : mute ? `Le micro de ${mute.name} ne capte rien. Touche ici pour le relancer.` : '';
+      show('call-warn', !!$('call-warn').textContent);
       $('call-mic').innerHTML = ico(call.me!.mic ? 'mic' : 'micoff');
+      $('call-mic').classList.toggle('hear', call.loud);
       $('call-mic').classList.toggle('cut', !call.me!.mic);
       $('call-mic').setAttribute('aria-label', call.me!.mic ? 'Couper mon micro' : 'Rouvrir mon micro');
       $('call-cam').innerHTML = ico(call.cam ? 'camera' : 'camoff');
@@ -117,6 +145,9 @@ export function setupCall(o: { mp: Multiplayer; tv: TvLink; name(): Promise<stri
     show('ride-call', can && !inCall);
     $('ride-call').classList.toggle('ring', others.length > 0);
     show('lob-call', can && !inCall);
+    show('lob-incall', can && inCall);
+    show('lob-deaf', view.length > 0);
+    place();
     const who = others.map((m) => m.name).join(', ');
     $('lob-call-go').innerHTML = `${ico('call')} ${call.joining ? 'Autorise le micro et la caméra…' : others.length ? 'Rejoindre l’appel' : wantCam() ? 'Appeler en visio' : 'Appeler'}`;
     $('lob-call-txt').textContent = others.length ? `${who} ${others.length > 1 ? 'sont' : 'est'} en appel.` : 'Vous vous parlez et vous vous voyez en roulant. Le son sort sur le haut-parleur ; pendant l’appel, tu peux passer au téléphone ou aux écouteurs.';

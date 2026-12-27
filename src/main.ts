@@ -403,7 +403,7 @@ async function findBelt(all: boolean) {
 $('belt-find').onclick = () => void findBelt(false);
 $('belt-all').onclick = () => void findBelt(true);
 $('belt-hand').onclick = () => { beltWhy = ''; void beltByHand().then(renderBeltSheet); };
-$('belt-ok').onclick = () => { closeBelt(); if (startedAt) showPage('ride'); else ready.open(); };
+$('belt-ok').onclick = () => { closeBelt(); if (startedAt) showPage('ride'); else ready.open(mp.joined && currentPage === 'group' ? true : undefined); };
 $('belt-off').onclick = () => {
   if (beltBusy()) return;
   trainer?.disconnect(); trainer = undefined;
@@ -2292,7 +2292,7 @@ const group = setupGroup({
   distance: () => routeD,
   power: () => live.powerW ?? 0,
   trainer: () => (!trainer?.connected ? '' : isSim() ? 'sim' : belt() ? 'run' : 'on'),
-  openDevices: () => ready.open(),
+  openDevices: () => ready.open(true),
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   finishRide: () => stopRide(true),
   askLeave: (solo) => askStop({ solo }),
@@ -3578,7 +3578,8 @@ const ready = setupReady({
   connectTrainer, connectHr,
   simulate: async () => { if (!trainer?.connected) await startSimulation(); },
   riding: () => !!startedAt,
-  inGroup: () => mp.joined,
+  inGroup: () => group.waiting,
+  groupReady: () => group.ready(),
   openDevices: () => $('devices').classList.remove('hidden'),
   belt: () => (trainer?.connected && belt() ? (trainer instanceof ManualBelt ? 'hand' : 'auto') : ''),
   openBelt,
