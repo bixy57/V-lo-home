@@ -40,7 +40,7 @@ export const WORKOUTS: Workout[] = [
   { id: 'activation', name: 'Activation veille d’objectif', steps: [warm(10), ...repeat(3, [s('Tonique', 1, 105), s('Récup', 3, 55)]), s('Tranquille', 5, 55), cool(4)] },
   {
     id: 'ftp-ramp',
-    name: 'Test de rampe (FTP)',
+    name: 'Test FTP', // les pourcentages ne servent qu'au dessin : le vrai test est dans ftptest.ts
     steps: [s('Échauffement', 5, 40), ...Array.from({ length: 30 }, (_, i) => s(`Palier ${i + 1}`, 1, 50 + i * 6.25))],
   },
 ];

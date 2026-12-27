@@ -160,10 +160,11 @@ test('test FTP en rampe : puissance croissante, résultat, FTP mise à jour', as
   await p.locator('#ft-type').selectOption('ramp');
   await p.locator('#ft-go').click();
   await p.evaluate(() => { const v = (window as unknown as { __velo: { power(w: number): void; warp(n: number): void } }).__velo; v.power(280); v.warp(900); });
+  await expect(p.locator('#ft-target')).toHaveText('270 W'); // 11e palier : 70 W au départ, +20 W par minute, quelle que soit l'ancienne FTP
   await p.locator('#ft-stop').click();
   await expect(p.locator('#ft-result-text')).toContainText('Ta FTP estimée');
   await p.locator('#ft-apply').click();
-  await expect(p.locator('#chip-ftp')).toContainText('210'); // 75 % de la meilleure minute
+  await expect(p.locator('#ftp')).toHaveValue('210'); // 75 % de la meilleure minute
 });
 
 test('test FTP quitté en route : le suivant repart de zéro', async ({ telephone }) => {
@@ -180,6 +181,58 @@ test('test FTP quitté en route : le suivant repart de zéro', async ({ telephon
   await p.locator('#ft-go').click();
   await expect(p.locator('#btn-start')).toContainText('Pause');
   await expect(p.locator('#ft-est')).toHaveText('--');
+});
+
+test('test FTP sans rien de branché : on choisit avec quoi rouler et il part tout seul', async ({ telephone }) => {
+  const p = await telephone();
+  await aller(p, 'workouts');
+  await p.locator('#wk-ftp').click();
+  await p.locator('#ft-go').click();
+  await p.locator('#rd-sim').click();
+  await expect(p.locator('#ft-phase')).toContainText('Échauffement');
+  await expect(p.locator('#btn-start')).toContainText('Pause');
+  await expect(p.locator('#ft-target')).toHaveText('56 W'); // 0,8 W/kg pour 70 kg, sans rien saisir
+});
+
+test('test FTP de 20 minutes en simulation : la puissance se règle pendant l’effort libre', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#sim-start').click();
+  await mode(p, 'ftp');
+  await p.locator('#ft-type').selectOption('twenty');
+  await p.locator('#ft-go').click();
+  await expect(p.locator('#sim-effort')).toBeHidden(); // échauffement : la cible est imposée
+  await p.evaluate(() => (window as unknown as { __velo: { warp(n: number): void } }).__velo.warp(1805));
+  await expect(p.locator('#ft-phase')).toContainText('Effort 20 min');
+  const avant = await nombre(p, 'se-v');
+  await p.locator('#sim-effort [data-e="1"]').click();
+  await expect.poll(() => nombre(p, 'se-v')).toBeGreaterThan(avant);
+});
+
+test('Séances : « Test FTP » ne demande pas la FTP et lance le vrai test', async ({ telephone }) => {
+  const p = await telephone();
+  await aller(p, 'workouts');
+  await p.locator('#ftp').click();
+  await p.keyboard.type('245'); // taper remplace l'ancienne valeur
+  await p.keyboard.press('Enter');
+  await expect(p.locator('#wk-info')).toContainText('FTP 245 W');
+  await p.locator('#workout-select').selectOption('ftp-ramp');
+  await expect(p.locator('#ftp')).toBeHidden();
+  await expect(p.locator('#wk-info')).not.toContainText(/TSS|kJ|245/);
+  await p.locator('#ride-workout').click();
+  await expect(p.locator('#ft-go')).toBeVisible();
+});
+
+test('test FTP sur le home trainer : il reçoit les watts du test, qui montent tout seuls', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure' });
+  await p.locator('#ride-back').click();
+  await connecte(p);
+  await bt(p, { watts: 150, cadence: 85, kmh: 27 });
+  await aller(p, 'workouts');
+  await p.locator('#wk-ftp').click();
+  await p.locator('#ft-go').click();
+  await expect.poll(() => consigne(p)).toBe(55); // 0,8 W/kg pour 70 kg, à 5 W près
+  await p.evaluate(() => (window as unknown as { __velo: { warp(n: number): void } }).__velo.warp(425));
+  await expect.poll(() => consigne(p)).toBe(110); // 3e palier : 70 W, puis 20 W de plus par minute
 });
 
 test('ceinture cardio : le cœur s’affiche et s’enregistre', async ({ page: p }) => {
