@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Route } from './route';
 import type { Kit } from './avatar';
-import { broadleaf, conifer, shrub, grassTuft, floraMaterial, breakTiling, hayBale, fence, cow, wind } from './flora';
+import { broadleaf, conifer, shrub, grassTuft, floraMaterial, restyleFlora, breakTiling, hayBale, fence, cow, wind } from './flora';
 import { kitFor, frameFor } from './kits';
 import { createFigure, outdated, Figure } from './figure';
 import { Life, LifeView } from './life';
@@ -17,6 +17,7 @@ import { Ortho } from './ortho';
 import type { Spans, Way3 } from './spans';
 import { Buf, type V3 } from './buf';
 import type { HouseLook } from './house';
+import { DRAWN_ROUTES, DRAWN_SKY, PALETTE, drawn, leafTint, paintedClouds } from './drawn';
 import { enrich, lamplit, night as lights, photo, Post, sky as look } from './look';
 import { dropWeatherEffects, ground, lookOf, weatherizeAll, type TimeOfDay, type Weather } from './sky';
 import { Precip } from './precip';
@@ -144,18 +145,19 @@ function skyDome() {
   const geo = new THREE.SphereGeometry(4000, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { gain: { value: 1 }, tCloud: { value: photo(Math.min(screen.width, screen.height) < 700 ? 'clouds-s' : 'clouds', false, (t) => { t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.anisotropy = 1; mat.uniforms.cloudOn.value = 1; mat.uniforms.tCloud.value = t; }) }, cloudOn: { value: 0 }, cloudC: { value: new THREE.Color('#fff') }, cloudO: { value: 0.75 }, drift: { value: 0 }, top: { value: new THREE.Color('#3f82cc') }, mid: { value: new THREE.Color('#93c3ea') }, bottom: { value: new THREE.Color(HORIZON) }, sun: { value: new THREE.Vector3(-0.45, 0.55, 0.3).normalize() } },
+    uniforms: { drawnSky: { value: 0 }, tDrawn: { value: null }, gain: { value: 1 }, tCloud: { value: photo(Math.min(screen.width, screen.height) < 700 ? 'clouds-s' : 'clouds', false, (t) => { t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.anisotropy = 1; mat.uniforms.cloudOn.value = 1; mat.uniforms.tCloud.value = t; }) }, cloudOn: { value: 0 }, cloudC: { value: new THREE.Color('#fff') }, cloudO: { value: 0.75 }, drift: { value: 0 }, top: { value: new THREE.Color('#3f82cc') }, mid: { value: new THREE.Color('#93c3ea') }, bottom: { value: new THREE.Color(HORIZON) }, sun: { value: new THREE.Vector3(-0.45, 0.55, 0.3).normalize() } },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: `uniform sampler2D tCloud; uniform float gain; uniform float cloudOn; uniform vec3 cloudC; uniform float cloudO; uniform float drift; uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sun; varying vec3 vDir;
+    fragmentShader: `uniform float drawnSky; uniform sampler2D tDrawn; uniform sampler2D tCloud; uniform float gain; uniform float cloudOn; uniform vec3 cloudC; uniform float cloudO; uniform float drift; uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sun; varying vec3 vDir;
       void main(){ float h = vDir.y; vec3 c = mix(bottom, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h));
         float s = max(dot(vDir, sun), 0.0); c += vec3(1.0,0.92,0.75) * (pow(s, 600.0) * 1.5 + pow(s, 12.0) * 0.18);
-        if (cloudOn > 0.0 && h > 0.0) { // vrais nuages photographiés (Poly Haven), éclairés par le ciel du moment
+        if (drawnSky < 0.5 && cloudOn > 0.0 && h > 0.0) { // vrais nuages photographiés (Poly Haven), éclairés par le ciel du moment
           vec2 q = vec2(atan(vDir.z, vDir.x) / 6.28318 + drift, asin(clamp(h, 0.0, 1.0)) / 1.5708);
           vec2 t = texture2D(tCloud, q).rg; float m = smoothstep(0.0, 1.0, clamp(t.r * (0.45 + cloudO * 0.9), 0.0, 1.0)) * smoothstep(0.02, 0.14, h) * min(1.0, cloudO * 1.3);
           vec3 lit = cloudC * mix(0.62, 1.12, smoothstep(0.45, 0.95, t.g)) + vec3(1.0, 0.9, 0.7) * pow(s, 9.0) * 0.25 * (1.0 - t.r * 0.5);
           float veil = smoothstep(0.86, 1.0, cloudO) * smoothstep(0.0, 0.1, h); // ciel couvert : une nappe grise, à peine modelée
           c = mix(c, lit, m); c = mix(c, cloudC * (0.5 + 0.2 * t.g * t.r), veil * 0.85);
         }
+        ${DRAWN_SKY}
         gl_FragColor = vec4(c * gain, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -368,6 +370,7 @@ export class World3D {
     this.loop = loop;
     this.home = real?.home;
     this.length = route.lengthM;
+    this.restyle(DRAWN_ROUTES.has(route.real ?? ''));
     this.warming = true; // jusqu'à la fin de la préparation, plus bas
     this.worldGroup.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
     this.worldGroup.clear();
@@ -469,7 +472,7 @@ export class World3D {
     // découpé en tronçons d'environ 500 m : ceux qui sont hors champ ne coûtent rien
     const groundMat = enrich(breakTiling(new THREE.MeshStandardMaterial({ vertexColors: true, map: grassTexture(), roughness: 1, side: THREE.DoubleSide })), 'grass', { flat: true, rock: true });
     // vraies photos aériennes, sauf sans carte graphique ou si l'appareil demande d'économiser les données
-    if (real && !this.soft && covered(lat0, lon0) && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
+    if (real && !drawn.on && !this.soft && covered(lat0, lon0) && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
       this.ortho = new Ortho(this.renderer, lat0, lon0, this.quality === 'light' || Math.min(screen.width, screen.height) < 600);
       this.ortho.drape(groundMat);
       if (dem) {
@@ -611,7 +614,7 @@ export class World3D {
 
     // ---- Arbres, bosquets et haies ----
     const nTrees = Math.min(8000, Math.round(route.lengthM / 3.6));
-    const vegMat = (this.flora ??= floraMaterial(this.top < 3));
+    const vegMat = (this.flora ??= floraMaterial(this.top < 3)); restyleFlora(vegMat);
     (vegMat as THREE.MeshLambertMaterial).color.set(this.ortho ? '#c3c4ae' : '#ffffff'); // à côté de vraies photos, un feuillage moins vif
     // deux silhouettes par essence : une forêt n'est pas un tampon répété
     const conifers = [3, 8].map((k) => new THREE.InstancedMesh(conifer(k), vegMat, nTrees));
@@ -629,8 +632,8 @@ export class World3D {
       q.setFromAxisAngle(up, rand(k + 13) * 6.28);
       m4.compose(at, q, new THREE.Vector3(sc, sc * (0.9 + rand(k + 17) * 0.3), sc));
       const v = rand(k + 23) < 0.5 ? 0 : 1;
-      if (s.y > 120 || rand(k + 5) < 0.4) { conifers[v].setMatrixAt(nc[v], m4); conifers[v].setColorAt(nc[v]++, tint.setHSL(0.24 + rand(k + 19) * 0.1, 0.16, 0.56 + rand(k + 29) * 0.22)); }
-      else { leafy[v].setMatrixAt(nl[v], m4); leafy[v].setColorAt(nl[v]++, tint.setHSL(0.2 + rand(k + 19) * 0.13, 0.4, 0.56 + rand(k + 29) * 0.24)); }
+      if (s.y > 120 || rand(k + 5) < 0.4) { conifers[v].setMatrixAt(nc[v], m4); conifers[v].setColorAt(nc[v]++, drawn.on ? leafTint(tint, rand(k + 19), rand(k + 29), true) : tint.setHSL(0.24 + rand(k + 19) * 0.1, 0.16, 0.56 + rand(k + 29) * 0.22)); }
+      else { leafy[v].setMatrixAt(nl[v], m4); leafy[v].setColorAt(nl[v]++, drawn.on ? leafTint(tint, rand(k + 19), rand(k + 29), false) : tint.setHSL(0.2 + rand(k + 19) * 0.13, 0.4, 0.56 + rand(k + 29) * 0.24)); }
     }
     conifers.forEach((m, i) => (m.count = nc[i])); leafy.forEach((m, i) => (m.count = nl[i]));
     this.worldGroup.add(...conifers, ...leafy);
@@ -655,7 +658,7 @@ export class World3D {
       if (!clear(at, ROAD_W / 2 + 1.4 * sc)) { m4.makeScale(0, 0, 0); bush.setMatrixAt(k, m4); continue; }
       m4.compose(at, q.setFromAxisAngle(up, rand(k + 411) * 6), new THREE.Vector3(sc, sc, sc));
       bush.setMatrixAt(k, m4);
-      bush.setColorAt(k, tint.setHSL(0.22 + rand(k + 413) * 0.12, 0.38, 0.52 + rand(k + 417) * 0.24));
+      bush.setColorAt(k, drawn.on ? leafTint(tint, rand(k + 413), rand(k + 417) * 0.88, false) : tint.setHSL(0.22 + rand(k + 413) * 0.12, 0.38, 0.52 + rand(k + 417) * 0.24));
     }
     this.worldGroup.add(bush);
 
@@ -1216,7 +1219,7 @@ export class World3D {
       };
       for (let k = 0; k < NEAR_TUFTS * TIERS[this.tier].grass; k++) {
         const r = put(tuft, nt, k, 1, ROAD_W / 2 + 0.7, 18, 0.85);
-        tuft.setColorAt(nt++, tint.setHSL(0.22 + r * 0.08, 0.34, 0.54 + r * 0.2));
+        tuft.setColorAt(nt++, drawn.on ? tint.setHSL(0.235 + r * 0.05, 0.72, 0.2 + r * 0.07) : tint.setHSL(0.22 + r * 0.08, 0.34, 0.54 + r * 0.2));
       }
       for (let k = 0; k < 6; k++) put(flowers, nf++, k, 51, ROAD_W / 2 + 1.2, 12, 1);
       for (let k = 0; k < 4; k++) put(stones, ns++, k, 91, ROAD_W / 2 + 0.25, ROAD_W / 2 + 1.4, 1);
@@ -1572,8 +1575,29 @@ export class World3D {
   }
 
   /** Heure du jour et météo : ciel, lumières, brouillard, nuages, pluie, neige. live : le vrai temps du parcours, à la place des réglages. */
+  /** l'heure suit la vraie : personne ne l'a choisie à la main */
+  autoSky = false;
+  private asked?: [TimeOfDay, Weather, LiveSky | undefined];
+  /** Passe du rendu habituel au style dessiné, ou l'inverse : les matières déjà prêtes sont refaites. */
+  private restyle(on: boolean) {
+    if (on === drawn.on) return;
+    drawn.on = on;
+    this.renderer.toneMapping = on ? THREE.CineonToneMapping : THREE.CustomToneMapping; // courbes de drawn.ts et de look.ts
+    this.sun.shadow.radius = on ? 1.3 : 3; // ombres découpées
+    if (on) this.sky.uniforms.tDrawn.value ??= paintedClouds();
+    this.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+    if (this.asked) this.setAmbience(...this.asked);
+  }
   setAmbience(time: TimeOfDay, weather: Weather, live?: LiveSky) {
-    const K = lookOf(time, weather, live), before = this.ambience;
+    this.asked = [time, weather, live];
+    // essai du style dessiné : le ciel du moment (gris ou nuit d'hiver) le cacherait, on roule donc par beau temps ; une heure choisie à la main reste respectée
+    if (drawn.on && this.autoSky) { time = 'day'; weather = 'clear'; live = undefined; }
+    const K = lookOf(time, weather, live), before = this.ambience, P = drawn.on ? PALETTE[K.time] : undefined;
+    this.sky.uniforms.drawnSky.value = P && K.kind === 'clear' ? 1 : 0;
+    if (P && K.kind === 'clear') {
+      K.top.set(P.top); K.mid.set(P.mid); K.horizon.set(P.horizon); K.sunColor.set(P.sunColor); K.hemiColor.set(P.hemi); K.cloudColor.set(P.cloud);
+      K.sunI = P.sunI; K.hemi = P.hemiI; K.fog *= 0.55; K.exposure = 1;
+    }
     this.ambience = { time: K.time, weather: K.kind };
     this.sky.uniforms.top.value = K.top;
     this.sky.uniforms.mid.value = K.mid;
@@ -1782,9 +1806,9 @@ export class World3D {
   /** Ciel et brume : l'étalonnage les assombrit, on les calcule donc plus lumineux. */
   private air(gain: number) {
     const f = this.scene.fog as THREE.FogExp2;
-    f.color.copy(this.haze).multiplyScalar(gain); (this.scene.background as THREE.Color).copy(f.color); this.sky.uniforms.gain.value = gain;
+    f.color.copy(this.haze).multiplyScalar(gain); (this.scene.background as THREE.Color).copy(f.color); this.sky.uniforms.gain.value = drawn.on ? 1 : gain; if (this.sky.uniforms.drawnSky.value) this.sky.uniforms.drawnSky.value = this.tier === 3 ? 2 : 1;
     // plus de soleil, moins de lumière d'ambiance : les volumes ressortent
-    this.sun.intensity = this.lit[0] * 1.3; this.hemi.intensity = this.lit[1] * (gain > 1 ? 1 : 0.88); this.hemi.groundColor.set('#8d8877');
+    this.sun.intensity = this.lit[0] * 1.3; this.hemi.intensity = this.lit[1] * (gain > 1 ? 1 : 0.88); this.hemi.groundColor.set(drawn.on ? PALETTE[this.ambience.time]?.ground ?? '#4a5078' : '#8d8877');
     this.town?.halo(0.28); // les lampadaires proches éclairent déjà pour de vrai
   }
   private lit: [number, number] = [2.6, 1.45];

@@ -154,6 +154,7 @@ export class Scenery {
     if (!this.world) return;
     const a = this.daylight ? { time: this.daylight, weather: 'clear' } : this.ambience, m = await import('./world3d');
     const t = (a.time === 'auto' ? m.realTimeOfDay() : a.time) as import('./world3d').TimeOfDay;
+    if (this.world) this.world.autoSky = !this.daylight && a.time === 'auto';
     this.world?.setAmbience(t, (a.weather === 'live' ? 'clear' : a.weather) as import('./world3d').Weather, this.daylight ? undefined : this.live?.());
   }
   private markers: import('./world3d').Marker[] = [];

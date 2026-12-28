@@ -8,6 +8,7 @@ import '/src/style.css';
 let w;
 window.apercu = async (id, time, chunks, home) => {
   const route = parseGpx(await (await fetch(id.includes('/') ? id : `/routes/${id}.gpx`)).text());
+  if (!id.includes('/')) route.real = id; // comme dans l'appli
   w = window.w = new World3D(document.getElementById('c'));
   const s = window.s = new RealStream(route);
   const t0 = performance.now(); await s.ready; const t1 = performance.now();

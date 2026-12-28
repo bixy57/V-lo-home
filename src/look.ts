@@ -1,5 +1,6 @@
 // Rendu « jeu vidéo » : matières photo (Poly Haven, CC0), image calculée en haute lumière, ombres de contact, halo, étalonnage.
 import * as THREE from 'three';
+import { DRAWN_TONE, drawn, drawnDefine } from './drawn';
 
 // ---------- Matières ----------
 
@@ -74,15 +75,15 @@ export function lamplit<T extends THREE.Material>(m: T, rim = 0, wrap = 0.3, che
         q = instanceMatrix * q;
       #endif
       vNp = (modelMatrix * q).xyz; ${cheap ? `vNl = uNight > 0.0 ? nightLight(vNp, normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz), ${wrap.toFixed(2)}) : vec3(0.0);` : ''} }`);
-    s.fragmentShader = `varying vec3 vNp; ${rim ? 'uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC;' : ''} ${cheap ? 'varying vec3 vNl;' : NIGHT_DECL}\n${s.fragmentShader}`.replace('#include <opaque_fragment>', cheap ? `outgoingLight += diffuseColor.rgb * vNl;
+    s.fragmentShader = `${drawnDefine()}varying vec3 vNp; ${rim ? 'uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC;' : ''} ${cheap ? 'varying vec3 vNl;' : NIGHT_DECL}\n${s.fragmentShader}`.replace('#include <opaque_fragment>', cheap ? `outgoingLight += diffuseColor.rgb * vNl;
       #include <opaque_fragment>` : `
       ${rim ? '' : 'if (uNight > 0.0)'} { vec3 wN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
         ${rim ? `float fr = pow(1.0 - clamp(dot(wN, normalize(cameraPosition - vNp)), 0.0, 1.0), 3.0);
-        outgoingLight += (uLow * (0.35 + 0.65 * max(0.0, wN.y)) + uSunC * 1.6 * max(0.0, dot(wN, uSun)) * smoothstep(0.02, 0.2, dot(reflectedLight.directDiffuse, vec3(1.0)) / (dot(diffuseColor.rgb, vec3(1.0)) + 0.001))) * fr * ${rim.toFixed(2)};` : ''}
+        outgoingLight += (uLow * (0.35 + 0.65 * max(0.0, wN.y)) + uSunC * 1.6 * max(0.0, dot(wN, uSun)) * smoothstep(0.02, 0.2, dot(reflectedLight.directDiffuse, vec3(1.0)) / (dot(diffuseColor.rgb, vec3(1.0)) + 0.001))) * fr * ${(drawn.on ? rim * 0.35 : rim).toFixed(2)};` : ''}
         if (uNight > 0.0) outgoingLight += diffuseColor.rgb * nightLight(vNp, wN, ${wrap.toFixed(2)}); }
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `nuit${rim}/${wrap}${cheap}|${was}`;
+  m.customProgramCacheKey = () => `${drawn.on ? 'D' : ''}nuit${rim}/${wrap}${cheap}|${was}`;
   return m;
 }
 
@@ -112,16 +113,16 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
     s.uniforms.uGrain = grainOf(kind); if (o.rock) s.uniforms.uRock = grainOf('rock'); Object.assign(s.uniforms, sky, night);
     s.vertexShader = `varying vec3 vGp; varying vec3 vGn;\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
       vGp = (modelMatrix * vec4(transformed, 1.0)).xyz; vGn = mat3(modelMatrix) * objectNormal;`);
-    s.fragmentShader = `uniform sampler2D uGrain; ${o.rock ? 'uniform sampler2D uRock;' : ''} uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC; varying vec3 vGp; varying vec3 vGn; vec3 gT; vec3 gB; vec3 gTex; float gGlass = 0.0; float gFade = 0.0; float gWorn = 0.0;\n${NIGHT_DECL}${s.fragmentShader}`
+    s.fragmentShader = `${drawnDefine()}uniform sampler2D uGrain; ${o.rock ? 'uniform sampler2D uRock;' : ''} uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC; varying vec3 vGp; varying vec3 vGn; vec3 gT; vec3 gB; vec3 gTex; float gGlass = 0.0; float gFade = 0.0; float gWorn = 0.0;\n${NIGHT_DECL}${s.fragmentShader}`
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 N = normalize(vGn);
           ${o.flat ? 'gT = vec3(1.0, 0.0, 0.0); gB = vec3(0.0, 0.0, -1.0);' : 'gT = abs(N.y) > 0.96 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N)); gB = cross(N, gT);'}
           vec2 g = vec2(dot(vGp, gT), dot(vGp, gB)) / ${SIZE[kind].toFixed(2)};
           gTex = texture2D(uGrain, g).rgb;
-          ${o.rock ? 'float bare = 1.0 - smoothstep(0.08, 0.28, (diffuseColor.g - diffuseColor.b) / (diffuseColor.g + 0.02)); if (bare > 0.0) gTex = mix(gTex, texture2D(uRock, g * 0.9).rgb, bare);' : ''}
+          ${o.rock && !drawn.on ? 'float bare = 1.0 - smoothstep(0.08, 0.28, (diffuseColor.g - diffuseColor.b) / (diffuseColor.g + 0.02)); if (bare > 0.0) gTex = mix(gTex, texture2D(uRock, g * 0.9).rgb, bare);' : ''}
           gFade = 1.0 - smoothstep(18.0, 95.0, distance(cameraPosition, vGp));
-          ${kind === 'road' ? '{ float close = 1.0 - smoothstep(4.0, 16.0, distance(cameraPosition, vGp)); if (close > 0.0) gTex = mix(gTex, texture2D(uGrain, g * 3.3 + 0.17).rgb, close * 0.5); }' : ''}
+          ${kind === 'road' && !drawn.on ? '{ float close = 1.0 - smoothstep(4.0, 16.0, distance(cameraPosition, vGp)); if (close > 0.0) gTex = mix(gTex, texture2D(uGrain, g * 3.3 + 0.17).rgb, close * 0.5); }' : ''}
           float wide = texture2D(uGrain, g * 0.173 + 0.31).r;
           ${o.glass ? `gGlass = 1.0 - smoothstep(0.35, 0.65, sampledDiffuseColor.a);
           // la vitre est en retrait du mur : vu de biais, on voit le tableau de la fenêtre
@@ -150,6 +151,22 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
             vec3 k = vec3(0.86 + 0.20 * gWorn) * mix(vec3(1.0), vec3(0.74, 0.75, 0.79), in1) * (1.0 - 0.32 * seam) * mix(vec3(1.0), vec3(0.80, 0.76, 0.70), edge * (0.6 + w.y)) * (1.0 + w.x * 1.1);
             diffuseColor.rgb *= mix(vec3(1.0), k, dry);
           }` : ''}
+          #ifdef DRAWN
+          { // peint : moins de grain, des couleurs franches
+            float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            ${kind === 'grass' ? `float green = smoothstep(0.0, 0.10, diffuseColor.g - max(diffuseColor.b, diffuseColor.r * 0.92));
+            float big = texture2D(uGrain, vGp.xz * 0.0061 + 0.2).r, mid = texture2D(uGrain, vGp.xz * 0.031).r;
+            vec3 g1 = mix(vec3(0.10, 0.27, 0.025), vec3(0.25, 0.43, 0.035), smoothstep(0.42, 0.56, mid)); g1 = mix(g1, vec3(0.50, 0.47, 0.06), smoothstep(0.54, 0.64, big) * 0.7);
+            diffuseColor.rgb = mix(mix(vec3(lum), diffuseColor.rgb, 1.5), g1 * (0.86 + 0.28 * gTex.r), max(green, 0.55));`
+            : kind === 'road' ? `float dry2 = 1.0 - smoothstep(0.5, 0.62, max(diffuseColor.r, diffuseColor.b));
+            vec2 cp = vGp.xz + (gTex.gb - 0.5) * 0.22; // fissures : longues lignes souples, rares
+            float n1 = sin(cp.x * 0.83 + 1.9 * sin(cp.y * 0.37)) + sin(cp.y * 0.71 + 1.6 * sin(cp.x * 0.49 + 2.0)), n2 = sin(cp.x * 0.21 + 1.0) + sin(cp.y * 0.17 + 0.6 * sin(cp.x * 0.3));
+            float crack = (1.0 - smoothstep(0.004, 0.016 + 0.002 * distance(cameraPosition, vGp), abs(n1))) * smoothstep(0.5, 0.8, n2) * (1.0 - smoothstep(14.0, 32.0, distance(cameraPosition, vGp)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.190, 0.188, 0.180) * (0.55 + 1.9 * lum) * (0.88 + 0.5 * (gTex.r - 0.5)) * (1.0 - 0.6 * crack), dry2 * 0.92);`
+            : `diffuseColor.rgb = max(vec3(0.0), mix(vec3(lum), diffuseColor.rgb, ${kind === 'wall' ? '1.6' : '1.4'})) * ${kind === 'wall' ? 'mix(vec3(1.06, 1.0, 0.92), vec3(1.0), gGlass)' : 'vec3(1.0)'};
+            ${o.glass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.75, 1.05, 1.35), gGlass);' : ''}`}
+          }
+          #endif
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
@@ -178,7 +195,7 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
   };
   // chaque effet suivant se sert de ce texte pour distinguer les programmes
   hook.toString = () => `gr${kind}${o.glass ? 1 : 0}${o.flat ? 1 : 0}${o.rock ? 1 : 0}${o.worn ? 1 : 0}${o.k ?? 1}|${was}`;
-  m.onBeforeCompile = hook; m.customProgramCacheKey = () => hook.toString();
+  m.onBeforeCompile = hook; m.customProgramCacheKey = () => (drawn.on ? 'D' : '') + hook.toString();
   return m;
 }
 
@@ -226,7 +243,7 @@ export class Post {
   private mDown = pass(`uniform sampler2D tMap; uniform vec2 uStep; uniform float uCut;
     vec3 g(vec2 o){ vec3 c = min(texture2D(tMap, vUv + o * uStep).rgb, vec3(12.0)); float l = max(c.r, max(c.g, c.b)); return uCut > 0.0 ? c * max(0.0, l - uCut) / max(l, 0.001) : c; }
     void main(){ gl_FragColor = vec4((g(vec2(-1.0)) + g(vec2(1.0)) + g(vec2(1.0, -1.0)) + g(vec2(-1.0, 1.0)) + 2.0 * (g(vec2(0.0, 1.4)) + g(vec2(1.4, 0.0)) + g(vec2(0.0, -1.4)) + g(vec2(-1.4, 0.0)))) / 12.0, 1.0); }`, { tMap: { value: null }, uStep: { value: new THREE.Vector2() }, uCut: { value: 0 } });
-  private mOut = pass(`uniform sampler2D tMap; uniform sampler2D tAo; uniform sampler2D g0; uniform sampler2D g1; uniform sampler2D g2; uniform float uExp; uniform vec2 uPx; uniform float uAsp;
+  private mOut = pass(`${DRAWN_TONE} uniform float uDrawn; uniform sampler2D tMap; uniform sampler2D tAo; uniform sampler2D g0; uniform sampler2D g1; uniform sampler2D g2; uniform float uExp; uniform vec2 uPx; uniform float uAsp;
     vec3 fit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
     vec3 aces(vec3 c){ const mat3 A = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777), B = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
       return clamp(B * fit(A * c * uExp / 0.6), 0.0, 1.0); }
@@ -234,6 +251,7 @@ export class Post {
       vec3 c = texture2D(tMap, vUv).rgb; float ao = texture2D(tAo, vUv).r;
       c *= mix(vec3(ao), vec3(1.0), 0.18 + 0.25 * smoothstep(0.6, 2.0, dot(c, vec3(0.333))));
       c += texture2D(g0, vUv).rgb * 0.10 + texture2D(g1, vUv).rgb * 0.12 + texture2D(g2, vUv).rgb * 0.14;
+      if (uDrawn > 0.5) { c = drawnTone(c * uExp); vec2 w = (vUv - 0.5) * vec2(min(uAsp, 1.6) / 1.6, 1.0); gl_FragColor = vec4(c * (1.0 - dot(w, w) * 0.14), 1.0); return; }
       c = aces(c);
       c = mix(vec3(0.0), vec3(1.0), c); c = pow(c, vec3(1.0 / 2.2));
       float l = dot(c, vec3(0.299, 0.587, 0.114));
@@ -242,7 +260,7 @@ export class Post {
       vec2 v = (vUv - 0.5) * vec2(min(uAsp, 1.6) / 1.6, 1.0); c *= 1.0 - dot(v, v) * 0.32;
       c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 220.0;
       gl_FragColor = vec4(c, 1.0);
-    }`, { tMap: { value: null }, tAo: { value: null }, g0: { value: null }, g1: { value: null }, g2: { value: null }, uExp: { value: 1 }, uPx: this.u.uPx, uAsp: { value: 1 } });
+    }`, { tMap: { value: null }, tAo: { value: null }, g0: { value: null }, g1: { value: null }, g2: { value: null }, uExp: { value: 1 }, uDrawn: { value: 0 }, uPx: this.u.uPx, uAsp: { value: 1 } });
 
   constructor(private r: THREE.WebGLRenderer) { this.mesh.frustumCulled = false; this.stage.add(this.mesh); }
   static ok(r: THREE.WebGLRenderer) { return r.capabilities.isWebGL2 && !!r.extensions.has('EXT_color_buffer_float'); }
@@ -275,7 +293,7 @@ export class Post {
     const d = this.mDown.uniforms; let from = this.scene!;
     this.glow.forEach((g, i) => { d.tMap.value = from.texture; d.uStep.value.set(1.5 / from.width, 1.5 / from.height); d.uCut.value = i ? 0 : 1.1 / exp; this.draw(this.mDown, g); from = g; });
     const o = this.mOut.uniforms;
-    o.tMap.value = this.scene!.texture; o.tAo.value = this.ao.texture; o.g0.value = this.glow[0].texture; o.g1.value = this.glow[1].texture; o.g2.value = this.glow[2].texture; o.uExp.value = exp; o.uAsp.value = s.x / s.y;
+    o.tMap.value = this.scene!.texture; o.tAo.value = this.ao.texture; o.g0.value = this.glow[0].texture; o.g1.value = this.glow[1].texture; o.g2.value = this.glow[2].texture; o.uExp.value = exp; o.uDrawn.value = drawn.on ? 1 : 0; o.uAsp.value = s.x / s.y;
     this.draw(this.mOut, null);
     r.shadowMap.autoUpdate = shadow;
     return calls;

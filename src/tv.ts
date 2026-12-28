@@ -65,7 +65,7 @@ async function applySetup(s: TvSetup) {
     world.setKit(s.kit);
     world.camMode = s.cam as World3D['camMode'];
     world.setMarkers(route ? s.markers : []);
-    paintSky = () => world?.setAmbience((s.ambience.time === 'auto' ? m.realTimeOfDay() : s.ambience.time) as TimeOfDay, s.ambience.weather as Weather, sky);
+    paintSky = () => { if (world) world.autoSky = s.ambience.time === 'auto'; world?.setAmbience((s.ambience.time === 'auto' ? m.realTimeOfDay() : s.ambience.time) as TimeOfDay, s.ambience.weather as Weather, sky); };
     paintSky();
     world.start();
   } catch (e) {

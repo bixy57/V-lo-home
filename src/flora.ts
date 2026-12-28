@@ -2,6 +2,7 @@
 // volume (normales vers l'extérieur), balancement au vent, meules, clôtures et vaches.
 import * as THREE from 'three';
 import { lamplit, sky } from './look';
+import { drawn, paintedFoliage } from './drawn';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Tirage déterministe : mêmes arbres à chaque visite. */
@@ -68,6 +69,14 @@ function atlas(): HTMLCanvasElement {
   return d;
 }
 /** Vraies feuilles : planche rendue d'après des modèles d'arbres Poly Haven (CC0). Le dessin ne sert que si elle n'arrive pas. */
+let painted: THREE.Texture | undefined;
+/** Passe la matière des feuillages d'un style à l'autre. */
+export function restyleFlora(m: THREE.Material) {
+  const f = m as THREE.MeshLambertMaterial;
+  f.userData.photo ??= f.map;
+  if (drawn.on && !painted) { painted = new THREE.CanvasTexture(paintedFoliage()); painted.colorSpace = THREE.SRGBColorSpace; painted.anisotropy = 4; }
+  f.map = drawn.on ? painted! : (f.userData.photo as THREE.Texture);
+}
 function foliage(small: boolean) {
   const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const img = new Image(); img.onload = () => { t.image = img; t.needsUpdate = true; }; img.onerror = () => { t.image = atlas(); t.needsUpdate = true; };
@@ -166,7 +175,7 @@ export function floraMaterial(small = false) {
         transformed.z += cos(uWind * 1.1 + ph) * sway;
       #endif`);
     Object.assign(s.uniforms, sky);
-    s.fragmentShader = `uniform vec3 uSun; uniform vec3 uSunC;\n${s.fragmentShader}`.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 1.7;').replace('#include <normal_fragment_begin>', ONE_SIDED)
+    s.fragmentShader = `uniform vec3 uSun; uniform vec3 uSunC;\n${s.fragmentShader}`.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 1.7;\n#ifdef DRAWN \n diffuseColor.rgb *= 1.25;\n#endif').replace('#include <normal_fragment_begin>', ONE_SIDED)
       // au loin la feuille garde sa surface, et son bord reste net
       .replace('#include <alphatest_fragment>', `
         { vec2 q = vMapUv * vec2(textureSize(map, 0)); float lod = max(0.0, 0.5 * log2(max(dot(dFdx(q), dFdx(q)), dot(dFdy(q), dFdy(q)))));

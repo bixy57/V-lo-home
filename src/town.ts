@@ -2,6 +2,7 @@
 // autour du cycliste, par carrés de 200 m construits petit à petit (jamais plus de quelques millisecondes par image).
 import { rect } from './rect';
 import { enrich, lamplit } from './look';
+import { drawn, leafTint } from './drawn';
 import { KNOWN } from './landmarks';
 import { weatherize } from './sky';
 import * as THREE from 'three';
@@ -781,7 +782,7 @@ export class Town {
 
   private *build(c: Cell): Generator<void> {
     const G = new THREE.Group(), g = this.g, M = this.mats;
-    const walls = new Buf(), roof = new Buf(), pave = new Buf(), slab = new Buf(), asph = new Buf(), over = new Buf(), mark = new Buf(), prop = new Buf(), glow = new Buf(), pool = new Buf(), water = new Buf();
+    const trim = new Buf(), walls = new Buf(), roof = new Buf(), pave = new Buf(), slab = new Buf(), asph = new Buf(), over = new Buf(), mark = new Buf(), prop = new Buf(), glow = new Buf(), pool = new Buf(), water = new Buf();
     const labels: Label[] = [];
     const at = (s: { x: number; y: number; z: number; dirX: number; dirZ: number }, o: number, up: number): V3 => [s.x - s.dirZ * o, s.y + up, s.z + s.dirX * o];
     let trees: Tree[] = [], bushes: { x: number; z: number; s: number; y?: number }[] = [], cars: { x: number; z: number; a: number; o: number }[] = [];
@@ -936,7 +937,7 @@ export class Town {
     // -- bâtiments --
     k = 0;
     for (const b of c.b) {
-      this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace, pave, cars);
+      this.trim = trim; this.house(b, walls, roof, prop, glow, labels, bushes, trees, alsace, pave, cars);
       roof.anchor(b.cx, b.cz, b.area < 450 ? Math.sqrt(b.area) * 0.2 : 0);
       // voiture devant la maison
       if (!b.gar && !(b.home && g.home?.look) && b.area > 60 && b.area < 400 && (b.st ?? 0) < 2 && b.min > 9.5 && b.min < 45 && rnd(b.seed + 40) < 0.4) {
@@ -1077,7 +1078,7 @@ export class Town {
     for (const e of [add(walls, M.walls), add(roof, M.roof)]) if (e) e.castShadow = true;
     yield;
     add(pave, M.pave); add(slab, M.slab); add(asph, M.asph); add(over, M.over); add(mark, M.mark); yield;
-    add(water, M.water); const pr = add(prop, M.prop); if (pr) pr.castShadow = true; add(glow, M.glow);
+    add(water, M.water); const pr = add(prop, M.prop); if (pr) pr.castShadow = true; add(trim, M.prop); add(glow, M.glow);
     const pm = add(pool, M.pool, 2); if (pm) { pm.userData.night = true; pm.visible = this.night; pm.receiveShadow = false; }
     if (bulbs.length) { const h = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(bulbs.flat(), 3)), M.halo); h.userData.night = true; h.visible = this.night; G.add(h); }
     this.plates(labels, G);
@@ -1095,9 +1096,9 @@ export class Town {
       trees = trees.filter((e) => { const a = gy(e.x, e.z) + y0; if (a > 1400 && e.k !== 2) { e.k = 2; e.s = Math.min(e.s, 0.8); } return a < line && !(a > line - 500 && g.bare?.(e.x, e.z)); });
     }
     trees.sort((a, b) => a.o - b.o);
-    M.tree.forEach((geo, i) => { const m = inst(geo, M.flora, trees.filter((e) => e.k === i), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: gy(e.x, e.z) - 0.12, h: e.h ?? 0.92 + rnd(e.z) * 0.25, c: i === 2 ? col.setHSL(0.26 + rnd(e.x + 3) * 0.08, 0.16, 0.56 + rnd(e.z + 1) * 0.2) : col.setHSL(0.2 + rnd(e.x + 3) * 0.12, 0.4, 0.56 + rnd(e.z + 1) * 0.22) })); if (m) { m.userData.full = m.count; m.count = Math.ceil(m.count * this.detail); } });
+    M.tree.forEach((geo, i) => { const m = inst(geo, M.flora, trees.filter((e) => e.k === i), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: gy(e.x, e.z) - 0.12, h: e.h ?? 0.92 + rnd(e.z) * 0.25, c: drawn.on ? leafTint(col, rnd(e.x + 3), rnd(e.z + 1), i === 2) : i === 2 ? col.setHSL(0.26 + rnd(e.x + 3) * 0.08, 0.16, 0.56 + rnd(e.z + 1) * 0.2) : col.setHSL(0.2 + rnd(e.x + 3) * 0.12, 0.4, 0.56 + rnd(e.z + 1) * 0.22) })); if (m) { m.userData.full = m.count; m.count = Math.ceil(m.count * this.detail); } });
     yield;
-    inst(M.bush, M.flora, bushes.slice(0, g.rich ? 1400 : 260), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: e.y ?? gy(e.x, e.z) - 0.05, c: col.setHSL(0.2 + rnd(e.x) * 0.12, 0.38, 0.5 + rnd(e.z) * 0.2) }));
+    inst(M.bush, M.flora, bushes.slice(0, g.rich ? 1400 : 260), (e) => ({ s: e.s, a: rnd(e.x) * 6.28, y: e.y ?? gy(e.x, e.z) - 0.05, c: drawn.on ? leafTint(col, rnd(e.x), rnd(e.z) * 0.88, false) : col.setHSL(0.2 + rnd(e.x) * 0.12, 0.38, 0.5 + rnd(e.z) * 0.2) }));
     const paint = ['#e8e9ea', '#2d3136', '#8b9299', '#a3262b', '#2f5d8c', '#c8ccd0', '#56606a', '#d9d2c0'];
     inst(M.car, M.prop, cars.sort((a, b) => a.o - b.o).slice(0, 26), (e) => ({ s: 1, a: e.a, y: gy(e.x, e.z) + 0.1, c: col.set(paint[Math.floor(rnd(e.x + e.z) * paint.length)]) }));
 
@@ -1166,6 +1167,8 @@ export class Town {
     labels.push({ text: (name || 'STATION-SERVICE').toUpperCase(), bg: '#c8232c', fg: '#fff', at: [x + tx * 3.88, y + 4.76, z + tz * 3.88], ux: tz, uz: -tx, w: 5, h: 0.62 });
   }
 
+  /** relief des façades sur téléphone (style dessiné), rassemblé quartier par quartier */
+  private trim = new Buf();
   private house(b: Bld, walls: Buf, roof: Buf, prop: Buf, glow: Buf, labels: Label[], bushes: { x: number; z: number; s: number }[], trees: Tree[], alsace: boolean, pave: Buf, cars: { x: number; z: number; a: number; o: number }[]) {
     const g = this.g, p = b.pts, n = p.length / 2, s = b.seed, town = this.urban[b.n.i] === 1, high = g.alt(b.n.i) > 520;
     let lo = 1e9, hi = -1e9;
@@ -1243,31 +1246,42 @@ export class Town {
       face(ROW.blank, base, y0, '#a79f93', 0.8);
       for (let f = 0; f < floors; f++) face(f === 0 ? (i === fe && shop ? ROW.shop : i !== fe && row[0] === ROW.houseG && b.min < 9 && r(i) < 0.4 ? ROW.blank : row[0]) : row[1], y0 + f * fh, y0 + (f + 1) * fh, f === 0 && shop && i === fe ? '#ffffff' : wall, f ? 1 : 0.96);
       // volets, appuis, balcons et bandeaux en relief sur les façades que l'on longe
-      if (g.rich && b.min < 34 && bays >= 1 && l > 2.4 && nn[0] * (g.at(b.n.d).x - b.cx) + nn[2] * (g.at(b.n.d).z - b.cz) > -2) {
+      if ((g.rich || drawn.on) && b.min < (g.rich ? 34 : 15) && bays >= 1 && l > 2.4 && nn[0] * (g.at(b.n.d).x - b.cx) + nn[2] * (g.at(b.n.d).z - b.cz) > -2) {
+        const rel = g.rich ? prop : this.trim; // téléphone : relief sans ombre portée, deux fois moins de calcul
         const dx = (bx - ax) / l, dz = (bz - az) / l, bw = l / bays, k0 = Math.round(u0 * BAYS), W = bw / BAY;
         const put = (B: Buf, t: number, y: number, out: number, hu: number, h: number, hv: number) => B.box(ax + dx * t + nn[0] * out, y, az + dz * t + nn[2] * out, hu, h, hv, dx, dz);
-        for (let f = 0; f < floors; f++) {
+        for (let f = 0; f < (g.rich ? floors : Math.min(4, floors)); f++) { // téléphone : le haut des immeubles sort de l'image
           const rowN = f ? row[1] : row[0], y1 = y0 + f * fh, V = fh / 3;
           if ((f === 0 && i === fe && shop) || (f === 0 && i !== fe && row[0] === ROW.houseG && b.min < 9 && r(i) < 0.4)) continue;
           const spec = RELIEF[rowN]; if (!spec) continue;
           for (let q = 0; q < bays; q++) {
             const a = (k0 + q) % BAYS, t = (q + 0.5) * bw; if (a % 4 === spec.door) continue;
             const [w, lo1, h] = spec.win(a);
-            if (spec.shut) for (const sd of [-1, 1]) prop.color(spec.shut[a % spec.shut.length], 0.94 + rnd(s + q) * 0.12), put(prop, t + sd * w * 0.77 * W, y1 + lo1 * V, 0.03, w * 0.245 * W, h * V, 0.028);
+            if (spec.shut) for (const sd of [-1, 1]) rel.color(spec.shut[a % spec.shut.length], 0.94 + rnd(s + q) * 0.12), put(rel, t + sd * w * 0.77 * W, y1 + lo1 * V, 0.03, w * 0.245 * W, h * V, 0.028);
             if (spec.rail && a % 2) {
               const e = w * W * 0.5 + 0.35, yb = y1 + 0.02;
-              prop.color(wall, 0.9); put(prop, t, yb - 0.16, 0.42, e, 0.18, 0.42);
-              prop.color('#2c3136'); put(prop, t, yb + 1, 0.8, e, 0.045, 0.025); put(prop, t, yb + 0.1, 0.8, e, 0.03, 0.015);
-              for (const sd of [-1, 1]) { put(prop, t + sd * e, yb + 1, 0.41, 0.02, 0.045, 0.41); put(prop, t + sd * e, yb, 0.8, 0.02, 1.02, 0.02); }
-              for (let c = 1, m = Math.round(e * 2 / 0.16); c < m; c++) put(prop, t - e + (2 * e * c) / m, yb + 0.1, 0.8, 0.008, 0.92, 0.008);
-            } else if (lo1 > 0.4) { prop.color('#cfc7b8'); put(prop, t, y1 + (lo1 - 0.08) * V, 0.06, (w / 2 + 0.12) * W, 0.07, 0.09); }
+              rel.color(wall, 0.9); put(rel, t, yb - 0.16, 0.42, e, 0.18, 0.42);
+              rel.color('#2c3136'); put(rel, t, yb + 1, 0.8, e, 0.045, 0.025); put(rel, t, yb + 0.1, 0.8, e, 0.03, 0.015);
+              for (const sd of [-1, 1]) { put(rel, t + sd * e, yb + 1, 0.41, 0.02, 0.045, 0.41); put(rel, t + sd * e, yb, 0.8, 0.02, 1.02, 0.02); }
+              for (let c = 1, m = Math.round(e * 2 / (g.rich ? 0.16 : 0.7)); c < m; c++) put(rel, t - e + (2 * e * c) / m, yb + 0.1, 0.8, 0.008, 0.92, 0.008);
+            } else if (lo1 > 0.4) { rel.color('#cfc7b8'); put(rel, t, y1 + (lo1 - 0.08) * V, 0.06, (w / 2 + 0.12) * W, 0.07, 0.09);
+              if (drawn.on && rnd(s + q * 3 + f * 5) < (g.rich ? 0.5 : 0.35)) { // jardinière de géraniums
+                const e = (w / 2) * W, fy = y1 + lo1 * V, tone = ['#e2323c', '#f0557f', '#ff7a2e', '#f4c531'][Math.floor(rnd(s + f) * 4)];
+                rel.color('#8a4f2f'); put(rel, t, fy, 0.17, e, 0.16, 0.1); rel.color('#3f8a2c'); put(rel, t, fy + 0.15, 0.18, e * 0.97, 0.12, 0.13);
+                for (let c = g.rich ? -2 : -1; c < (g.rich ? 3 : 2); c++) { rel.color(tone, 0.85 + rnd(q + c) * 0.3); put(rel, t + c * e * 0.38, fy + 0.22 + rnd(q * 5 + c) * 0.05, 0.2, e * 0.14, 0.11, 0.09); }
+              } }
           }
-          if (spec.band && f) { prop.color(wall, 0.96); put(prop, l / 2, y1 - 0.09, 0.04, l / 2 + 0.04, 0.17, 0.07); }
+          if (spec.band && f) { rel.color(wall, 0.96); put(rel, l / 2, y1 - 0.09, 0.04, l / 2 + 0.04, 0.17, 0.07); }
         }
         if (k !== 'd') { // corniche ou gouttière sous le toit, descente d'eau au coin
-          if (row[1] === ROW.stoneU || row[1] === ROW.flatU) { prop.color(wall, 0.98); put(prop, l / 2, top - 0.3, 0.1, l / 2 + 0.12, 0.3, 0.16); }
-          prop.color('#7d8488'); put(prop, 0.18, y0 - 0.2, 0.07, 0.045, top - y0, 0.045);
+          if (row[1] === ROW.stoneU || row[1] === ROW.flatU) { rel.color(wall, 0.98); put(rel, l / 2, top - 0.3, 0.1, l / 2 + 0.12, 0.3, 0.16); }
+          rel.color('#7d8488'); put(rel, 0.18, y0 - 0.2, 0.07, 0.045, top - y0, 0.045);
         }
+      }
+      if (drawn.on && shop && i === fe && b.min < 30 && l > 2.5) { // store rayé au-dessus de la vitrine
+        const dx = (bx - ax) / l, dz = (bz - az) / l, m = Math.max(4, Math.round((l - 0.6) / 0.45)), e = (l - 0.6) / m, hue = ['#d8323a', '#1f8a5b', '#2767c4', '#e08a1e'][Math.floor(r(11) * 4)], ya = y0 + fh * 0.93, yb = ya - 0.62;
+        const at = (t: number, o: number, y: number): V3 => [ax + dx * t + nn[0] * o, y, az + dz * t + nn[2] * o], N: V3 = [nn[0] * 0.45, 0.89, nn[2] * 0.45];
+        for (let q = 0; q < m; q++) { const t = 0.3 + q * e; prop.color(q % 2 ? '#fff6e4' : hue).quad(at(t, 0.06, ya), at(t + e, 0.06, ya), at(t + e, 1.25, yb), at(t, 1.25, yb), N); prop.quad(at(t, 1.25, yb), at(t + e, 1.25, yb), at(t + e, 1.25, yb - 0.2), at(t, 1.25, yb - 0.2), nn); }
       }
       if (i === fe) this.frontage(b, k, shop, ax, az, bx, bz, l, nn, y0, prop, labels);
     }
