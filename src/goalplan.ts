@@ -2,6 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
+import { endurance, testFtp, type Choix } from './planfacile';
 import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, FORMAT_MIN, fmtPace100, Since, sinceOf, restartWeeks } from './goalfit';
 
 export interface Format {
@@ -138,7 +139,7 @@ function fill(name: string, id: string, totalMin: number, core: Step[]): Workout
   const cool = [s('Retour au calme', 5, 60, 40)];
   const used = [...warm, ...core, ...cool].reduce((t, x) => t + x.durationS, 0) / 60;
   const rest = Math.max(0, totalMin - used);
-  const pad = rest >= 3 ? [s('Endurance', rest / 2, 68)] : [];
+  const pad = rest >= 3 ? endurance(rest / 2) : [];
   // l'endurance encadre le travail spécifique
   return { id, name, steps: [...warm, ...pad, ...core, ...pad, ...cool] };
 }
@@ -153,13 +154,14 @@ function fit(n: number, len: number, rec: number, min: number) {
   return { n, len };
 }
 
-type Kind = 'endurance' | 'longue' | 'tempo' | 'sweetspot' | 'seuil' | 'vo2' | 'force' | 'sprints' | 'allure' | 'simulation' | 'activation' | 'recup';
+type Kind = 'endurance' | 'longue' | 'tempo' | 'sweetspot' | 'seuil' | 'vo2' | 'force' | 'sprints' | 'allure' | 'simulation' | 'activation' | 'recup' | 'test';
 
 function build(kind: Kind, id: string, min: number, racePct: number, level: number): Workout {
   // level : 0 → 1 selon l'avancée dans la phase, pour faire progresser les blocs
   const k = Math.min(1, Math.max(0, level));
   const race = Math.round(racePct);
   switch (kind) {
+    case 'test': return testFtp(id);
     case 'recup': {
       const m = Math.min(45, min);
       return { id, name: `Récupération ${m} min`, steps: [s('Tranquille', 5, 40, 50), s('Récup active', Math.max(10, m - 10), 52), s('Fin', 5, 50, 40)] };
@@ -260,7 +262,7 @@ const SWIM_DAYS = [0, 3, 4];
 const DAY = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 export const dayName = (d?: number) => (d === undefined ? '' : DAY[d]);
 
-export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race'; note?: string };
+export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race'; note?: string; /** test FTP placé dans le plan */ test?: boolean };
 export interface GoalWeek {
   phase: string;
   hours: number;
@@ -279,8 +281,11 @@ export interface GoalPlan {
   id: string;
   name: string;
   description: string;
-  input: GoalInput;
-  feasibility: Feasibility;
+  /** plan en quatre questions ; absent = plan sur épreuve, dont la date ne bouge pas */
+  simple?: Choix;
+  /** plan simple : raceDate est le jour de la dernière séance, le reste est vide */
+  input: Pick<GoalInput, 'raceDate'> & Partial<GoalInput>;
+  feasibility?: Feasibility;
   weeks: GoalWeek[];
 }
 
@@ -313,7 +318,7 @@ function weekKinds(phase: string, short: boolean): Kind[] {
     case 'Spécifique 1': return ['longue', 'seuil', short ? 'vo2' : 'allure', 'endurance', 'sprints', 'endurance'];
     case 'Spécifique 2': return ['longue', 'allure', short ? 'vo2' : 'seuil', 'endurance', 'sweetspot', 'endurance'];
     case 'Pré-compétition': return ['simulation', short ? 'vo2' : 'allure', 'endurance', 'sprints', 'endurance', 'recup'];
-    case 'Récupération': return ['endurance', 'sprints', 'recup', 'endurance', 'recup', 'recup'];
+    case 'Récupération': return ['endurance', 'recup', 'test', 'endurance', 'recup', 'recup'];
     case 'Affûtage': return ['allure', 'endurance', 'sprints', 'recup', 'endurance', 'recup'];
     default: return ['activation', 'recup', 'recup', 'recup', 'recup', 'recup']; // semaine de course
   }

@@ -5,7 +5,7 @@ import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitn
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
-import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession } from './workout';
+import { WORKOUTS, Workout, stepAt, totalDuration, PLANS, workoutById, loadPlanProgress, savePlanProgress, nextSession, type PlanProgress } from './workout';
 import { Block, CustomWorkout, loadCustom, saveCustom, makeCustom, stepsToBlocks, importWorkoutFile, toZwo } from './wkfile';
 import { Bot, makeBots, botWatts, Prime, makePrimes, GapClock, makeGroups, assignLanes, RaceRider, packEffort, stayWithMe, FINALE_M, Legs, tire, crackedSpeed, CHASE } from './race';
 import { saveRide, listRides, deleteRide, Sample, Ride } from './storage';
@@ -46,7 +46,8 @@ import { rideNp, rideTss, pmc, formLabel, dayKey } from './fitness';
 import { bestCurve, newRecords, zoneTimes, ftpFromCurve, weeklyVolume, ZONES, RECORD_S, durLabel } from './analysis';
 import { coachOn, setCoachOn, say, beep, spokenDur, unlockAudio } from './coach';
 import { drawPmc, drawCurve, drawBars, drawRide } from './charts';
-import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession } from './goalplan';
+import { FORMATS, GoalInput, assess, generatePlan, loadGoalPlan, saveGoalPlan, VERDICT_LABEL, dayName, GoalSession, type GoalPlan } from './goalplan';
+import { BUTS, planFacile, pourquoi, expliquePhase, noter, adapte, douce, dateDe, semaineDe, prochaine, absence, decale, type But, type Ressenti } from './planfacile';
 import { Level, Since, startCtl, restartWeeks, sinceOf, levelFromRides, fmtMin, aimVolume, volumeForChance, TRI_VOLUME, FORMAT_MIN, parsePace100, steadySpeed } from './goalfit';
 
 type Mode = 'free' | 'erg' | 'slope' | 'workout' | 'route' | 'plan' | 'ftp';
@@ -250,6 +251,7 @@ function showPage(p: Page) {
   film.sync();
   music.sync();
   if (p === 'home') renderToday();
+  if (p === 'plan') renderPlan();
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
   if (p === 'route') { renderRouteCard(); void loadRecents(); }
@@ -652,7 +654,11 @@ $('ft-stop').onclick = () => {
   if (ftpTest?.type === 'ramp' || confirm('Arrêter le test maintenant ?')) finishFtpTest();
 };
 $('ft-apply').onclick = () => {
-  if (ftpTest?.result) { setFtp(ftpTest.result); profileSummary(); }
+  if (ftpTest?.result) {
+    setFtp(ftpTest.result); profileSummary();
+    const prog = loadPlanProgress(); // la nouvelle FTP remplace les corrections faites au ressenti
+    if (prog?.adj) { savePlanProgress({ ...prog, adj: 0 }); renderPlan(); }
+  }
   $<HTMLButtonElement>('ft-apply').classList.add('hidden');
   $('ft-result-text').innerHTML += '<br>✓ FTP mise à jour : zones, séances et plans en tiennent compte.';
 };
@@ -1088,7 +1094,7 @@ function fillWorkoutSelect(keep = select.value || workout.id) {
   if (select.querySelector(`option[value="${CSS.escape(keep)}"]`)) select.value = keep;
 }
 fillWorkoutSelect(WORKOUTS[0].id);
-select.onchange = () => { workout = findWorkout(select.value) ?? WORKOUTS[0]; drawWorkout(); render(); };
+select.onchange = () => { planSessionKey = null; workout = findWorkout(select.value) ?? WORKOUTS[0]; drawWorkout(); render(); };
 
 const ftpInput = $<HTMLInputElement>('ftp');
 ftpInput.value = String(ftp);
@@ -1395,6 +1401,8 @@ async function stopRide(quiet = false) {
     if (!quiet) $('summary-sheet').classList.remove('hidden');
     renderProgress();
   }
+  $('sum-feel').innerHTML = '';
+  if (planSessionKey && !quiet && mode === 'workout' && elapsed >= 60) askFeel(planSessionKey, Math.min(100, Math.round((elapsed / totalDuration(workout)) * 100)), workout.id.endsWith('~douce'));
   if (planDone && planSessionKey) {
     const prog = loadPlanProgress();
     if (prog && !prog.done.includes(planSessionKey)) { prog.done.push(planSessionKey); savePlanProgress(prog); }
@@ -1747,7 +1755,7 @@ function wkStats(w: Workout) {
   const kj = w.steps.reduce((a, st) => a + (st.durationS * ftp * (st.from + st.to)) / 200 / 1000, 0);
   return { t, tss: Math.round(tss), kj: Math.round(kj) };
 }
-function isFtpTest(w: Workout) { return w.id === 'ftp-ramp'; }
+function isFtpTest(w: Workout) { return w.id === 'ftp-ramp' || !!(w as GoalSession).test; }
 function wkInfo() {
   const el = document.getElementById('wk-info');
   if (!el) return;
@@ -2788,18 +2796,15 @@ function planFor(id: string) {
   return p ? { ...p, meta: p.weeks.map((_, i): WeekMeta => ({ title: `Semaine ${i + 1}` })) } : null;
 }
 const icuWorkouts = new Map<string, Workout>();
-const findWorkout = (id: string): Workout | undefined => workoutById(id) ?? loadCustom().find((w) => w.id === id) ?? icuWorkouts.get(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).find((x) => x.id === id);
+/** Une séance par son numéro ; « ~douce » en donne la version facile. Celles du plan tiennent compte du ressenti. */
+function findWorkout(id: string): Workout | undefined {
+  if (id.endsWith('~douce')) { const w = findWorkout(id.slice(0, -6)); return w && douce(w); }
+  return workoutById(id) ?? loadCustom().find((w) => w.id === id) ?? icuWorkouts.get(id) ?? loadGoalPlan()?.weeks.flatMap((w) => w.sessions).filter((x) => x.id === id).map((x) => adapte(x, loadPlanProgress()?.adj))[0];
+}
 
 const planSelect = $<HTMLSelectElement>('plan-select');
 function fillPlanSelect() {
   planSelect.innerHTML = '';
-  const g = loadGoalPlan();
-  if (g) {
-    const o = document.createElement('option');
-    o.value = 'goal';
-    o.textContent = g.name;
-    planSelect.append(o);
-  }
   for (const p of PLANS) {
     const o = document.createElement('option');
     o.value = p.id;
@@ -2808,8 +2813,6 @@ function fillPlanSelect() {
   }
 }
 fillPlanSelect();
-planSelect.value = loadPlanProgress()?.planId ?? (loadGoalPlan() ? 'goal' : PLANS[0].id);
-if (!planSelect.value) planSelect.value = PLANS[0].id;
 
 // Formulaire de plan sur objectif
 const gFormat = $<HTMLSelectElement>('g-format');
@@ -3047,34 +3050,29 @@ $('g-icu').onclick = async () => {
 $('g-create').onclick = () => {
   const inp = goalInput();
   if (!inp.raceDate) { alert('Choisis la date de l’épreuve.'); return; }
-  if (loadGoalPlan() && !confirm('Remplacer ton plan sur objectif actuel ?')) return;
+  if (loadPlanProgress() && !confirm('Remplacer ton plan en cours ?')) return;
   const plan = generatePlan(inp);
   saveGoalPlan(plan);
   savePlanProgress({ planId: 'goal', startedAt: new Date().toISOString(), done: [] });
-  fillPlanSelect();
-  planSelect.value = 'goal';
   ($('goal-form') as HTMLDetailsElement).open = false;
   renderPlan();
+  window.scrollTo(0, 0);
 };
 applyFormatDefaults();
 planSelect.onchange = () => renderPlan();
 
 $('plan-start').onclick = () => {
-  const cur = loadPlanProgress();
-  if (cur && cur.planId === planSelect.value) {
-    if (!confirm('Arrêter ce plan ? Ta progression sera effacée.')) return;
-    savePlanProgress(null);
-  } else {
-    if (cur && !confirm('Remplacer ton plan en cours ?')) return;
-    savePlanProgress({ planId: planSelect.value, startedAt: new Date().toISOString(), done: [] });
-  }
+  if (loadPlanProgress() && !confirm('Remplacer ton plan en cours ?')) return;
+  savePlanProgress({ planId: planSelect.value, startedAt: new Date().toISOString(), done: [] });
   renderPlan();
+  window.scrollTo(0, 0);
 };
 
 function startPlanSession(key: string, workoutId: string) {
   if (withGroup()) return;
-  const w = findWorkout(workoutId);
-  if (!w) return;
+  const found = findWorkout(workoutId);
+  if (!found) return;
+  const w = key ? adapte(found, workoutById(workoutId) ? loadPlanProgress()?.adj : 0) : found; // celles du plan sur mesure le sont déjà
   workout = w;
   if (!select.querySelector(`option[value="${w.id}"]`)) {
     select.querySelectorAll('option.plan-opt').forEach((o) => o.remove());
@@ -3091,72 +3089,181 @@ function startPlanSession(key: string, workoutId: string) {
   drawWorkout();
 }
 
+/** Plan simple laissé de côté : il a attendu, on le recale sur la semaine en cours sans rien demander. */
+function recalePlan() {
+  const g = loadGoalPlan(), prog = loadPlanProgress();
+  if (!g || prog?.planId !== 'goal') return;
+  const d = decale(g, prog);
+  if (!d) return;
+  d.prog.mot = `Ton plan t’a attendu ${d.semaines} semaine${d.semaines > 1 ? 's' : ''}. ${d.semaines > 1 ? 'On repart un peu en arrière et un peu moins fort.' : 'On reprend où tu en étais.'}`;
+  saveGoalPlan(d.plan); savePlanProgress(d.prog);
+}
+
+const jourMois = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+const hardest = (w: Workout) => Math.max(0, ...w.steps.filter((x) => x.durationS >= 10).map((x) => Math.max(x.from, x.to)));
+const canSoften = (w: Workout) => !(w as GoalSession).sport && !isFtpTest(w) && (hardest(w) > 76 || totalDuration(w) > 2700);
+
 function renderPlan() {
-  const plan = planFor(planSelect.value) ?? planFor(PLANS[0].id)!;
+  recalePlan();
   const prog = loadPlanProgress();
-  const active = prog?.planId === plan.id ? prog : null;
-  $('plan-desc').textContent = plan.description;
-  $('plan-start').textContent = active ? 'Arrêter ce plan' : 'Commencer ce plan';
-  const next = $('plan-next');
-  next.innerHTML = '';
-  if (active) {
-    const n = nextSession(plan, active);
-    const total = plan.weeks.flat().length;
-    if (n) {
-      const w = findWorkout(n.workoutId)!;
-      const gs = w as GoalSession;
-      next.textContent = `Prochaine séance (sem. ${n.week + 1}${gs.day !== undefined ? `, ${dayName(gs.day)}` : ''}) : ${w.name} · ${active.done.length}/${total} faites`;
-      if (!gs.sport) {
-        const go = document.createElement('button');
-        go.textContent = 'Go';
-        go.onclick = () => startPlanSession(`${n.week}-${n.index}`, n.workoutId);
-        next.append(go);
-      }
-    } else next.textContent = `Plan terminé, bravo ! (${total} séances)`;
-  }
+  const plan = planFor(prog?.planId ?? '');
+  $('pf-now').classList.toggle('hidden', !plan);
+  $('pf-new-t').textContent = plan ? 'Changer de plan' : 'Créer mon plan';
+  $('pf-stop').classList.toggle('hidden', !plan);
+  $<HTMLDetailsElement>('pf-new').open = !plan;
+  $('plan-icu').classList.toggle('hidden', !plan);
+  $('plan-icu-hint').classList.toggle('hidden', !plan);
+  const lib = PLANS.find((x) => x.id === planSelect.value) ?? PLANS[0];
+  $('plan-desc').textContent = lib.description;
   const weeks = $('plan-weeks');
   weeks.innerHTML = '';
+  if (!prog || !plan) return;
+  const g = plan.id === 'goal' ? loadGoalPlan() : null;
+  const n = g ? prochaine(g, prog.done) : nextSession(plan, prog);
+  const total = plan.weeks.flat().length, wNow = g ? semaineDe(g) : n?.week ?? -1;
+  $('pf-name').textContent = plan.name;
+  $('pf-bar').style.width = `${(prog.done.length / total) * 100}%`;
+  $('pf-count').textContent = `${prog.done.length} séance${prog.done.length > 1 ? 's' : ''} faite${prog.done.length > 1 ? 's' : ''} sur ${total}${g ? ` · ${g.simple ? 'fin' : 'épreuve'} le ${jourMois(g.input.raceDate)}` : ''}`;
+  // épreuve à date fixe : le plan ne peut pas attendre, on propose de le refaire
+  const vide = g && !g.simple && wNow >= 0 ? absence(g, prog.done).semaines : 0;
+  $('pf-redo').classList.toggle('hidden', !vide);
+  const mot = vide ? `${vide > 1 ? `${vide} semaines` : 'Une semaine'} sans séance faite. Tu peux continuer comme prévu, ou refaire le plan à partir d’aujourd’hui.` : prog.mot ?? (prog.adj ? `Efforts ${prog.adj < 0 ? 'baissés' : 'augmentés'} de ${Math.abs(prog.adj)} % d’après ton ressenti.` : '');
+  $('pf-mot').textContent = mot;
+  $('pf-mot').classList.toggle('hidden', !mot);
+  $('plan-next').textContent = n ? '' : 'Plan terminé, bravo ! Tu peux en créer un autre juste en dessous.';
+  if (!n) $<HTMLDetailsElement>('pf-new').open = true;
   plan.weeks.forEach((ids, wi) => {
-    const div = document.createElement('div');
-    div.className = 'plan-week';
-    const h = document.createElement('h3');
-    h.textContent = plan.id === 'goal' ? `Semaine ${wi + 1} · ${plan.meta[wi].title}` : plan.meta[wi].title;
-    const ul = document.createElement('ul');
-    ids.forEach((id, i) => {
-      const w = findWorkout(id)!;
-      const key = `${wi}-${i}`;
-      const li = document.createElement('li');
-      const isDone = !!active?.done.includes(key);
-      const gs = w as GoalSession;
-      li.className = [isDone ? 'done' : '', gs.sport ?? ''].join(' ').trim();
-      const name = document.createElement('span');
-      if (gs.day !== undefined) { const d = document.createElement('em'); d.className = 'day'; d.textContent = dayName(gs.day); name.append(d); }
-      name.append(`${w.name} · ${fmtTime(totalDuration(w))}`);
-      if (gs.note) { const nt = document.createElement('small'); nt.className = 'note'; nt.textContent = gs.note; name.append(nt); }
-      li.append(name);
-      if (active) {
-        const mark = document.createElement('button');
-        mark.className = 'ghost';
-        mark.textContent = isDone ? 'Annuler' : 'Fait';
-        mark.title = isDone ? 'Marquer à faire' : 'Marquer comme faite';
-        mark.onclick = () => {
-          active.done = isDone ? active.done.filter((k) => k !== key) : [...active.done, key];
-          savePlanProgress(active);
-          renderPlan();
-        };
-        li.append(mark);
-        if (!gs.sport) {
-          const go = document.createElement('button');
-          go.textContent = 'Faire';
-          go.onclick = () => startPlanSession(key, id);
-          li.append(go);
-        }
-      }
-      ul.append(li);
-    });
-    div.append(h, ul);
-    weeks.append(div);
+    const box = document.createElement('details');
+    box.className = 'plan-week';
+    box.open = wi === wNow || (wNow < 0 && wi === n?.week);
+    const phase = g?.weeks[wi].phase ?? '', faits = ids.filter((_, i) => prog.done.includes(`${wi}-${i}`)).length;
+    const when = wi === wNow ? 'Cette semaine' : g ? `Semaine du ${jourMois(g.weeks[wi].startDate)}` : `Semaine ${wi + 1}`;
+    box.innerHTML = `<summary><b>${when}</b><small>${esc(phase)}${phase ? ' · ' : ''}${faits}/${ids.length} faites</small></summary>${phase ? `<p class="hint">${expliquePhase(phase)} ${g!.simple ? '' : esc(plan.meta[wi].title.split(' · ').slice(1, -1).join(' · '))}</p>` : ''}`;
+    const order = ids.map((id, i) => ({ id, i, w: findWorkout(id)! })).sort((a, b) => (g ? ((a.w as GoalSession).day ?? 9) - ((b.w as GoalSession).day ?? 9) : 0));
+    for (const { id, i, w: base } of order) box.append(planRow(g, prog, wi, i, g ? base : adapte(base, prog.adj), id, n?.week === wi && n.index === i));
+    // les dessins ont besoin de la largeur réelle
+    box.addEventListener('toggle', () => drawPlanRows(box));
+    weeks.append(box);
   });
+  requestAnimationFrame(() => weeks.querySelectorAll<HTMLElement>('.plan-week[open]').forEach(drawPlanRows));
+}
+const rowWorkout = new WeakMap<HTMLCanvasElement, Workout>();
+function drawPlanRows(box: HTMLElement) {
+  box.querySelectorAll('canvas').forEach((c) => { const w = rowWorkout.get(c); if (w) drawWorkoutOn(c, w, false); });
+}
+/** Une séance du plan : une ligne ; on l'ouvre pour savoir à quoi elle sert, la rouler, l'alléger ou la déplacer. */
+function planRow(g: GoalPlan | null, prog: PlanProgress, wi: number, i: number, w: Workout, id: string, isNext: boolean) {
+  const key = `${wi}-${i}`, done = prog.done.includes(key), gs = w as GoalSession;
+  const missed = !done && !!g && dateDe(g, wi, i) < dayKey(new Date());
+  const row = document.createElement('details');
+  row.className = `plan-row ${gs.sport ?? ''} ${done ? 'done' : missed ? 'missed' : ''} ${isNext ? 'next' : ''}`;
+  row.open = isNext;
+  const day = g ? dayName(gs.day) : `${i + 1}`;
+  const test = isFtpTest(w), mins = test ? 'environ 20 min' : fmtMin(totalDuration(w) / 60);
+  row.innerHTML = `<summary><em class="day">${day}</em><span><b>${esc(w.name)}</b><small>${gs.sport || test ? '' : effortHtml(workoutEffort(hardest(w), totalDuration(w) / 60))}${mins}${done ? ' · faite' : missed ? ' · passée' : ''}</small></span></summary>
+    ${gs.sport ? '' : '<canvas></canvas>'}<p>${esc(gs.note ?? pourquoi(w))}</p>${missed ? '<p class="hint">Pas grave : inutile de la rattraper, passe à la suivante.</p>' : ''}<div class="plan-acts"></div>`;
+  const c = row.querySelector('canvas'), acts = row.querySelector('.plan-acts')!;
+  if (c) { rowWorkout.set(c, w); row.addEventListener('toggle', () => drawWorkoutOn(c, w, false)); }
+  const btn = (label: string, cls: string, go: () => void) => { const b = document.createElement('button'); b.className = cls; b.textContent = label; b.onclick = go; acts.append(b); return b; };
+  if (!gs.sport) btn(done ? 'La refaire' : 'Rouler', isNext ? 'main' : 'secondary', () => startPlanSession(key, id));
+  if (!done && canSoften(w)) btn('Version douce', 'ghost', () => startPlanSession(key, `${id}~douce`));
+  btn(done ? 'Pas faite' : 'Déjà faite', 'ghost', () => {
+    savePlanProgress({ ...prog, done: done ? prog.done.filter((k) => k !== key) : [...prog.done, key] });
+    renderPlan();
+  });
+  if (g && !done && gs.sport !== 'race') {
+    const move = document.createElement('div');
+    move.className = 'chips wrap plan-days hidden';
+    ['L', 'M', 'M', 'J', 'V', 'S', 'D'].forEach((d, k) => {
+      const b = document.createElement('button');
+      b.className = `chip-f${k === gs.day ? ' on' : ''}`;
+      b.textContent = d;
+      b.setAttribute('aria-label', dayName(k));
+      b.onclick = () => { g.weeks[wi].sessions[i].day = k; saveGoalPlan(g); renderPlan(); };
+      move.append(b);
+    });
+    btn('Changer de jour', 'ghost', () => move.classList.toggle('hidden'));
+    row.append(move);
+  }
+  return row;
+}
+
+// ---- Créer un plan en quatre questions ----
+const pf: { but: But; jours: number[]; minutes: number; semaines: number } = { but: 'forme', jours: [1, 3, 5], minutes: 45, semaines: 8 };
+function renderPf() {
+  const chips = (id: string, list: [string, string | number, string?][], on: (v: string | number) => boolean, pick: (v: string | number) => void) => {
+    const el = $(id);
+    el.innerHTML = '';
+    for (const [label, v, aria] of list) {
+      const b = document.createElement('button');
+      b.className = `chip-f${on(v) ? ' on' : ''}`;
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(on(v)));
+      if (aria) b.setAttribute('aria-label', aria);
+      b.onclick = () => { pick(v); renderPf(); };
+      el.append(b);
+    }
+  };
+  chips('pf-but', (Object.keys(BUTS) as But[]).map((k) => [BUTS[k].label, k]), (v) => v === pf.but, (v) => { pf.but = v as But; });
+  chips('pf-jours', ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => [d, i, dayName(i)]), (v) => pf.jours.includes(v as number), (v) => {
+    const d = v as number;
+    if (!pf.jours.includes(d)) pf.jours = [...pf.jours, d];
+    else if (pf.jours.length > 2) pf.jours = pf.jours.filter((x) => x !== d);
+    else toast('Il faut au moins deux jours par semaine pour progresser.');
+  });
+  chips('pf-min', [['30 min', 30], ['45 min', 45], ['1 h', 60], ['1 h 30', 90]], (v) => v === pf.minutes, (v) => { pf.minutes = v as number; });
+  chips('pf-sem', [['4 semaines', 4], ['8 semaines', 8], ['12 semaines', 12]], (v) => v === pf.semaines, (v) => { pf.semaines = v as number; });
+  $('pf-aide').textContent = BUTS[pf.but].aide;
+  const repos = pf.jours.length > 6 ? ' Garde au moins un jour de repos.' : '';
+  $('pf-resume').textContent = `${pf.jours.length} séances par semaine, jamais plus de ${fmtMin(pf.minutes)}. Une semaine sur quatre est plus légère.${repos}`;
+}
+renderPf();
+$('pf-go').onclick = () => {
+  if (loadPlanProgress() && !confirm('Remplacer ton plan en cours ?')) return;
+  saveGoalPlan(planFacile(pf, new Date(), !!localStorage.getItem('ftpTodo')));
+  savePlanProgress({ planId: 'goal', startedAt: new Date().toISOString(), done: [] });
+  renderPlan();
+  window.scrollTo(0, 0);
+};
+$('pf-stop').onclick = () => {
+  if (!confirm('Arrêter ce plan ? Ta progression sera effacée.')) return;
+  savePlanProgress(null);
+  renderPlan();
+};
+$('pf-redo').onclick = () => {
+  const g = loadGoalPlan();
+  if (!g || g.simple || !confirm('Refaire le plan à partir d’aujourd’hui ? Les séances déjà faites restent dans ton historique.')) return;
+  const inp = g.input as GoalInput;
+  saveGoalPlan(generatePlan({ ...inp, ftp, level: inp.level && { ...inp.level, ftp } }));
+  savePlanProgress({ planId: 'goal', startedAt: new Date().toISOString(), done: [] });
+  renderPlan();
+};
+
+// ---- Après une séance du plan : « C'était comment ? » ----
+/** `pct` : part de la séance roulée. En dessous de 80 %, on demande si elle compte. */
+function askFeel(key: string, pct: number, soft: boolean) {
+  const box = $('sum-feel');
+  const say = (t: string) => { box.innerHTML = `<p class="sum-line">${t}</p>`; };
+  const ask = (q: string, list: [string, () => void][]) => {
+    box.innerHTML = `<h3>${q}</h3><div class="feel"></div>`;
+    for (const [label, go] of list) { const b = document.createElement('button'); b.className = 'secondary'; b.textContent = label; b.onclick = () => { go(); renderPlan(); }; box.lastElementChild!.append(b); }
+  };
+  const feel = () => {
+    if (soft) { say('Séance douce comptée. Bien vu de t’écouter.'); return; }
+    const rate = (r: Ressenti) => () => {
+      const prog = loadPlanProgress();
+      if (!prog) return;
+      const adj = noter(prog.adj ?? 0, r);
+      savePlanProgress({ ...prog, adj, mot: undefined });
+      say(r === 'bien' ? 'Parfait, on continue comme ça.' : adj === (prog.adj ?? 0) || adj <= -8 ? 'C’est noté. Refais le test FTP dès que tu es reposé : tes watts sont sans doute mal réglés.' : r === 'dur' ? 'C’est noté : les prochains efforts seront un peu moins forts.' : 'C’est noté : les prochains efforts seront un peu plus forts.');
+    };
+    ask('C’était comment ?', [['Trop facile', rate('facile')], ['Bien', rate('bien')], ['Trop dur', rate('dur')]]);
+  };
+  if (pct >= 80) { feel(); return; }
+  ask(`Tu as fait ${pct} % de la séance. Elle compte quand même ?`, [
+    ['Oui', () => { const prog = loadPlanProgress(); if (prog && !prog.done.includes(key)) savePlanProgress({ ...prog, done: [...prog.done, key] }); planSessionKey = null; feel(); }],
+    ['Non, je la referai', () => say('Elle reste à faire dans ton plan.')],
+  ]);
 }
 renderPlan();
 
@@ -3640,6 +3747,7 @@ renderHome();
 const todayIdx = () => (new Date().getDay() + 6) % 7; // 0 = lundi
 interface TodayPick { w: Workout; key?: string; kicker: string; done?: boolean; rest?: boolean; why?: string }
 function pickToday(tsb: number, ctl: number): TodayPick {
+  recalePlan();
   const prog = loadPlanProgress();
   const plan = prog ? planFor(prog.planId) : null;
   if (prog && plan) {
@@ -3648,24 +3756,25 @@ function pickToday(tsb: number, ctl: number): TodayPick {
       const today = dayKey(new Date());
       const wi = g.weeks.findIndex((w) => { const d = (new Date(today).getTime() - new Date(w.startDate).getTime()) / 864e5; return d >= 0 && d < 7; });
       if (wi >= 0) {
-        const week = g.weeks[wi];
+        const week = { ...g.weeks[wi], sessions: g.weeks[wi].sessions.map((x) => adapte(x, prog.adj)) };
         const list = week.sessions.map((x, i) => ({ x, i })).filter(({ x }) => x.day === todayIdx());
         const pick = list.find(({ x, i }) => !x.sport && !prog.done.includes(`${wi}-${i}`)) ?? list.find(({ i }) => !prog.done.includes(`${wi}-${i}`)) ?? list[0];
-        const kicker = `Séance du jour · sem. ${wi + 1} · ${week.phase}`;
-        if (pick) return { w: pick.x, key: `${wi}-${pick.i}`, kicker, done: prog.done.includes(`${wi}-${pick.i}`), why: list.length > 1 ? `Aussi aujourd’hui : ${list.filter((y) => y !== pick).map((y) => y.x.name).join(', ')}` : undefined };
-        const n = nextSession(plan, prog);
-        if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
+        const kicker = `Séance du jour · sem. ${wi + 1}${g.simple ? '' : ` · ${week.phase}`}`;
+        if (pick) return { w: pick.x, key: `${wi}-${pick.i}`, kicker, done: prog.done.includes(`${wi}-${pick.i}`), why: [tsb < -25 && canSoften(pick.x) ? 'Tu es très fatigué : prends plutôt la version douce.' : '', pick.x.note ? '' : pourquoi(pick.x), list.length > 1 ? `Aussi aujourd’hui : ${list.filter((y) => y !== pick).map((y) => y.x.name).join(', ')}.` : ''].filter(Boolean).join(' ') };
+        const n = prochaine(g, prog.done);
+        if (n) return { w: findWorkout(plan.weeks[n.week][n.index])!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
       }
     }
-    const n = nextSession(plan, prog);
-    if (n) return { w: findWorkout(n.workoutId)!, key: `${n.week}-${n.index}`, kicker: `Prochaine séance · sem. ${n.week + 1}`, why: plan.name };
+    const n = g ? prochaine(g, prog.done) : null, m = g ? null : nextSession(plan, prog);
+    if (n) return { w: findWorkout(plan.weeks[n.week][n.index])!, key: `${n.week}-${n.index}`, kicker: `Ton plan commence le ${jourMois(n.date)}`, rest: true, why: plan.name };
+    if (m) { const w = adapte(findWorkout(m.workoutId)!, prog.adj); return { w, key: `${m.week}-${m.index}`, kicker: `Prochaine séance · sem. ${m.week + 1}`, why: pourquoi(w) }; }
   }
   if (localStorage.getItem('ftpTodo') && !prog) return { w: workoutById('ftp-ramp') ?? WORKOUTS[0], kicker: 'Première étape : ta FTP', why: 'Ta FTP est une estimation : fais le test pour caler les zones et le mode ERG.' };
   // pas de plan : une séance qui colle à la forme du jour
   if (ctl >= 5 && tsb < -25) return { w: workoutById('recup30')!, kicker: 'Suggestion du jour', why: 'Tu es très fatigué : récupération facile.' };
   if (ctl >= 5 && tsb < -10) return { w: workoutById('endurance60')!, kicker: 'Suggestion du jour', why: 'Fatigue présente : endurance tranquille.' };
   if (ctl >= 5 && tsb > 5) return { w: workoutById(ctl > 40 ? 'seuil2x15' : 'sweetspot3x10')!, kicker: 'Suggestion du jour', why: 'Tu es frais : bon jour pour une séance de qualité.' };
-  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : choisis-en un dans Séances, « Mon plan ».' };
+  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : crée le tien en quatre questions dans Séances, « Mon plan ».' };
 }
 
 let todayPick: TodayPick | null = null;
@@ -3714,6 +3823,7 @@ async function renderToday() {
     if (!gs.sport) requestAnimationFrame(() => { if (c.clientWidth) drawWorkoutOn(c, t.w, false); });
   }
   $('h-today-go').textContent = gs.sport ? (t.done ? 'Pas faite' : 'Marquer comme faite') : t.rest ? 'La faire quand même' : t.done ? 'La refaire' : 'C’est parti';
+  $('h-today-soft').classList.toggle('hidden', !t.key || !!t.done || !canSoften(t.w));
   // objectif
   const g = loadGoalPlan();
   const prog = loadPlanProgress();
@@ -3721,8 +3831,9 @@ async function renderToday() {
   if (g) {
     const days = Math.ceil((new Date(g.input.raceDate + 'T12:00:00').getTime() - Date.now()) / 864e5);
     $('h-goal-days').textContent = String(Math.max(0, days));
+    $('h-goal-kicker').textContent = g.simple ? 'Mon plan' : 'Objectif';
     $('h-goal-name').textContent = `${g.name} · ${new Date(g.input.raceDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}`;
-    const ch = g.feasibility.outlook?.chance;
+    const ch = g.feasibility?.outlook?.chance;
     $<HTMLElement>('h-goal-bar').style.width = `${ch ?? Math.round(((prog?.done.length ?? 0) / Math.max(1, g.weeks.flatMap((w) => w.sessions).length)) * 100)}%`;
     $('h-goal-chance').textContent = ch !== undefined ? `${ch} % de chances (au calcul du plan)` : `${prog?.done.length ?? 0} séances faites`;
   }
@@ -3848,6 +3959,7 @@ function toggleToday(open = $('h-today-body').classList.contains('hidden')) {
 }
 $('h-today-head').onclick = () => toggleToday();
 $('h-today-alt').onclick = () => showPage('workouts');
+$('h-today-soft').onclick = () => { if (todayPick?.key) startPlanSession(todayPick.key, `${todayPick.w.id}~douce`); };
 $('h-last').onclick = () => showPage('history');
 $('h-goal').onclick = () => showPage('plan');
 $('h-today-go').onclick = () => {
@@ -3996,7 +4108,7 @@ document.addEventListener('visibilitychange', async () => {
 // ===================== Plan → calendrier Intervals.icu =====================
 function planEvents(weeksAhead = 4): IcuNewEvent[] {
   const prog = loadPlanProgress();
-  const plan = planFor(planSelect.value);
+  const plan = planFor(prog?.planId ?? '');
   if (!plan) return [];
   const out: IcuNewEvent[] = [];
   const today = dayKey(new Date());

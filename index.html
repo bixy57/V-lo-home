@@ -103,13 +103,14 @@
           <div class="ht-stats"><div><b id="ht-dur">--</b><i>durée</i></div><div><b id="ht-zone">--</b><i>intensité</i></div><div><b id="ht-tss">--</b><i>TSS</i></div><div><b id="ht-kj">--</b><i>kJ</i></div></div>
           <p id="h-today-sub" class="ht-why"></p>
           <button id="h-today-go" class="secondary wide ht-go">C'est parti</button>
+          <button id="h-today-soft" class="linkbtn center hidden">Fatigué ? Faire la version douce</button>
           <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
         </div>
       </section>
       <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
       <div class="h-grid">
         <section id="h-goal" class="h-card h-goal hidden">
-          <small>Objectif</small>
+          <small id="h-goal-kicker">Objectif</small>
           <div class="h-count"><b id="h-goal-days">--</b><i>jours</i></div>
           <span id="h-goal-name" class="h-goal-name"></span>
           <div class="h-bar"><span id="h-goal-bar"></span></div>
@@ -472,16 +473,32 @@
     <!-- ============ PLAN ============ -->
     <main id="page-plan" class="page hidden">
       <div class="switch"><button data-page="workouts">Séances</button><button data-page="plan" class="on">Mon plan</button></div>
-      <div class="panel">
-        <label class="col">Plan <select id="plan-select"></select></label>
-        <p id="plan-desc" class="hint"></p>
-        <button id="plan-start" class="secondary">Commencer ce plan</button>
-        <div id="plan-next" class="plan-next"></div>
-        <button id="plan-icu" class="ghost plan-icu">Envoyer les 4 prochaines semaines sur Intervals.icu</button>
-        <p class="hint">Les séances arrivent dans ton calendrier Intervals.icu ; si la synchro Garmin est activée dans Intervals.icu (Réglages › Garmin › envoyer les séances prévues), elles passent ensuite sur ta montre.</p>
-      </div>
+      <section id="pf-now" class="panel hidden">
+        <h3 id="pf-name"></h3>
+        <div class="h-bar"><span id="pf-bar"></span></div>
+        <p id="pf-count" class="hint"></p>
+        <p id="pf-mot" class="pf-mot hidden"></p>
+        <button id="pf-redo" class="secondary wide hidden">Refaire le plan à partir d’aujourd’hui</button>
+        <p id="plan-next" class="plan-next"></p>
+      </section>
+      <div id="plan-weeks"></div>
+      <details id="pf-new" class="panel goal-form" open>
+        <summary><svg class="i"><use href="#i-calendar"/></svg> <span id="pf-new-t">Créer mon plan</span></summary>
+        <h4>Qu’est-ce que tu veux ?</h4>
+        <div id="pf-but" class="chips wrap"></div>
+        <p id="pf-aide" class="hint"></p>
+        <h4>Quels jours peux-tu rouler ?</h4>
+        <div id="pf-jours" class="chips wrap plan-days"></div>
+        <h4>Combien de temps à chaque fois ?</h4>
+        <div id="pf-min" class="chips wrap"></div>
+        <h4>Pendant combien de temps ?</h4>
+        <div id="pf-sem" class="chips wrap"></div>
+        <p id="pf-resume" class="hint"></p>
+        <button id="pf-go" class="big">Créer mon plan</button>
+      </details>
       <details id="goal-form" class="panel goal-form">
-        <summary><svg class="i"><use href="#i-target"/></svg> Créer un plan sur objectif</summary>
+        <summary><svg class="i"><use href="#i-target"/></svg> Préparer une épreuve à date fixe</summary>
+        <p class="hint">Triathlon ou cyclosportive. Plus de questions, pour calculer tes chances de réussir.</p>
         <label class="col">Épreuve <select id="g-format"></select></label>
         <label>Date <input id="g-date" type="date" /></label>
         <label>Distance <input id="g-km" type="number" min="5" max="400" step="1" /> km</label>
@@ -520,7 +537,15 @@
         <div id="g-verdict" class="verdict"></div>
         <button id="g-create" class="big">Générer le plan</button>
       </details>
-      <div id="plan-weeks"></div>
+      <details class="panel goal-form">
+        <summary><svg class="i"><use href="#i-gear"/></svg> Autres plans et réglages</summary>
+        <label class="col">Plan tout fait <select id="plan-select"></select></label>
+        <p id="plan-desc" class="hint"></p>
+        <button id="plan-start" class="secondary wide">Commencer ce plan tout fait</button>
+        <button id="plan-icu" class="ghost plan-icu">Envoyer les 4 prochaines semaines sur Intervals.icu</button>
+        <p id="plan-icu-hint" class="hint">Les séances arrivent dans ton calendrier Intervals.icu ; si la synchro Garmin est activée dans Intervals.icu (Réglages › Garmin › envoyer les séances prévues), elles passent ensuite sur ta montre.</p>
+        <button id="pf-stop" class="ghost wide">Arrêter mon plan</button>
+      </details>
     </main>
 
     <!-- ============ PROGRÈS ============ -->
@@ -883,6 +908,7 @@
       <div class="sheet-body">
         <h2 class="sheet-title">Bravo !</h2>
         <div id="sum-body"></div>
+        <div id="sum-feel"></div>
         <div id="sum-report"></div>
         <button id="sum-strava" class="big ghost hidden">Envoyer sur Strava</button>
         <button id="sum-fit" class="big ghost hidden">Exporter en .fit (Garmin)</button>
