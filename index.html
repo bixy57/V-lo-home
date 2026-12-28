@@ -107,7 +107,8 @@
           <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
         </div>
       </section>
-      <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
+      <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button>
+        <button id="h-histoire" class="h-row"><svg class="i lead"><use href="#i-play"/></svg><span><b>Mode histoire</b><small id="h-histoire-sub"></small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
       <div class="h-grid">
         <section id="h-goal" class="h-card h-goal hidden">
           <small id="h-goal-kicker">Objectif</small>
@@ -901,6 +902,18 @@
           Tout reste sur ce téléphone.</p>
         <button id="open-settings" class="ghost wide"><svg class="i"><use href="#i-gear"/></svg> Réglages : physique, vent, vue, thème</button>
         <button id="close-profile" class="big">Enregistrer</button>
+      </div>
+    </div>
+
+    <div id="histoire" class="histoire hidden" role="dialog" aria-modal="true" aria-label="Mode histoire">
+      <div id="hi-img" class="hi-img"></div>
+      <div class="hi-haut"><div id="hi-pas" class="hi-pas"></div><button id="hi-passer" class="ghost">Passer</button></div>
+      <div class="hi-bas">
+        <h2 id="hi-titre" class="hi-titre"></h2>
+        <p id="hi-texte" aria-live="polite"></p>
+        <ul id="hi-liste" class="hi-liste"></ul>
+        <button id="hi-go" class="big"></button>
+        <button id="hi-plus-tard" class="linkbtn center">Plus tard</button>
       </div>
     </div>
 
