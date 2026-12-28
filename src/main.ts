@@ -1,4 +1,5 @@
 import './profils'; // en premier : dit à qui sont les réglages lus ensuite
+import './chrome'; // ensuite : passe dans Chrome si besoin, avant que l'adresse soit lue
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, BikeData, CalibrationEvent } from './ftms';
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
