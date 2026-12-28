@@ -17,10 +17,13 @@ test('chapitre 1 : la cinématique, la route, puis le maillot', async ({ telepho
   await p.locator('#ride-back').click();
   await p.locator('#h-histoire').click();
   await expect(p.locator('#hi-texte')).toContainText('Une pinte');
-  await avance.click(); await avance.click();
+  await avance.click(); await avance.click(); await avance.click();
   await expect(p.locator('#hi-texte')).toHaveText('Go Alix ! Avant tes 40 ans !');
   // toutes les images existent
-  expect(await p.evaluate(async () => (await Promise.all(['bar', 'pinte', 'go', 'escalier', 'garage'].map((n) => fetch(`./histoire/${n}.webp`)))).every((r) => r.ok && r.headers.get('content-type') === 'image/webp'))).toBe(true);
+  expect(await p.evaluate(async () => (await Promise.all(['bar', 'cadre', 'pinte', 'go', 'escalier', 'garage'].map((n) => fetch(`./histoire/${n}.webp`)))).every((r) => r.ok && r.headers.get('content-type') === 'image/webp'))).toBe(true);
+  // la montée des marches est un film qui avance vraiment
+  await avance.click();
+  await expect.poll(() => p.locator('#hi-img video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3);
   await p.locator('#hi-passer').click();
   await expect(p.locator('#hi-titre')).toHaveText('D’Iron Bar à Ironman');
   await avance.click();

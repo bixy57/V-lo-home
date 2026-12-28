@@ -4,11 +4,13 @@ import { $, esc } from './ui';
 import { loadProgress, saveProgress } from './progress';
 import type { Step, Workout } from './workout';
 
-type Image = 'bar' | 'pinte' | 'go' | 'escalier' | 'garage';
+type Image = 'bar' | 'cadre' | 'pinte' | 'go' | 'escalier' | 'garage';
 interface Plan {
   img: Image;
   /** partie de l'image visible sur un téléphone tenu droit, de 0 (gauche) à 100 (droite) : début et fin du mouvement */
   vue: [number, number];
+  /** la montée des marches filmée ; l'image reste le secours si le film ne peut pas passer */
+  film?: boolean;
   /** qui parle ; sans personne, c'est le narrateur */
   qui?: 'heros' | 'elle';
   texte: string;
@@ -49,15 +51,16 @@ export const CHAPITRES: Chapitre[] = [{
   id: 'histoire-1', numero: 1, nom: 'Le réveil de Cuvry', resume: '20 minutes : quatre rounds, puis l’escalier.',
   parcours: 't-cuvry-15',
   avant: [
-    { img: 'bar', vue: [0, 100], texte: 'Un soir, au QG. Une pinte, la famille, et une vieille photo au mur.' },
-    { img: 'pinte', vue: [70, 55], qui: 'heros', texte: 'Nice… Quelle course c’était. Tu sais quoi ? J’aimerais faire Hambourg.' },
+    { img: 'bar', vue: [0, 100], texte: 'Un soir, au QG. Une pinte, la famille, et deux photos de Nice au mur.' },
+    { img: 'cadre', vue: [49, 51], qui: 'heros', texte: 'Nice… Quelle course c’était.' },
+    { img: 'pinte', vue: [70, 55], qui: 'heros', texte: 'Tu sais quoi ? J’aimerais faire Hambourg.' },
     { img: 'go', vue: [30, 48], qui: 'elle', texte: 'Go {nom} ! Avant tes 40 ans !' },
-    { img: 'escalier', vue: [15, 45], texte: 'Alors il a posé la pinte. Et le lendemain, il s’est levé avant le soleil.' },
+    { img: 'escalier', vue: [15, 45], film: true, texte: 'Alors il a posé la pinte. Et le lendemain, il s’est levé avant le soleil.' },
     { img: 'garage', vue: [35, 62], texte: 'Au mur du garage, la saison 2027.', liste: ['Gand, le marathon', 'Basse-Ham, triathlon L', 'Gérardmer, triathlon M'] },
     { img: 'escalier', vue: [30, 40], titre: TITRE, texte: 'Chapitre 1. Le réveil de Cuvry.' },
   ],
   apres: [
-    { img: 'escalier', vue: [45, 20], qui: 'heros', texte: 'Quatre rounds, et l’escalier jusqu’en haut. Je suis encore debout !' },
+    { img: 'escalier', vue: [45, 20], film: true, qui: 'heros', texte: 'Quatre rounds, et l’escalier jusqu’en haut. Je suis encore debout !' },
     { img: 'garage', vue: [30, 60], titre: 'Chapitre 1 réussi', texte: 'Tu gagnes le maillot « Boxeur de Cuvry ». Il t’attend dans ton profil. Gand se rapproche…' },
   ],
   recit: UN.map((x) => x[1]),
@@ -76,9 +79,16 @@ export function gagner(c: Chapitre): boolean {
 }
 
 const DUREE = 6500;
+/** Le film est préparé dès la première scène, pour partir sans attente. Il ne passe pas chez qui a demandé moins d'animations. */
+function preparerFilm(): HTMLVideoElement | undefined {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+  const v = Object.assign(document.createElement('video'), { muted: true, playsInline: true, preload: 'auto' });
+  v.append(...['webm', 'mp4'].map((x) => Object.assign(document.createElement('source'), { src: `./histoire/montee.${x}`, type: `video/${x}` })));
+  return v;
+}
 export function setupHistoire(nom: () => string) {
   const box = $('histoire');
-  let plans: Plan[] = [], i = 0, timer = 0, fin: (() => void) | undefined, bouton = '';
+  let plans: Plan[] = [], i = 0, timer = 0, fin: (() => void) | undefined, bouton = '', film: HTMLVideoElement | undefined;
 
   function montrer() {
     const p = plans[i], dernier = i === plans.length - 1, prenom = nom().trim();
@@ -87,6 +97,14 @@ export function setupHistoire(nom: () => string) {
     clearTimeout(timer);
     // une image déjà à l'écran n'est pas rechargée : le mouvement repart, sans éclair noir
     $('hi-img').innerHTML = `<img src="./histoire/${p.img}.webp" alt="" style="--de:${p.vue[0]}%;--a:${p.vue[1]}%">`;
+    if (p.film && film) {
+      const v = film, secours = $('hi-img').firstElementChild!;
+      v.currentTime = 0;
+      secours.replaceWith(v);
+      const image = () => { if (v.isConnected) v.replaceWith(secours); };
+      v.lastElementChild!.addEventListener('error', image, { once: true });
+      v.play().catch(() => { if (v.paused) image(); }); // lecture refusée (économie d'énergie) : l'image fixe
+    }
     $('hi-titre').textContent = p.titre ?? '';
     $('hi-titre').classList.toggle('hidden', !p.titre);
     $('hi-liste').innerHTML = (p.liste ?? []).map((x) => `<li>${esc(x)}</li>`).join('');
@@ -98,7 +116,7 @@ export function setupHistoire(nom: () => string) {
     $('hi-passer').classList.toggle('hidden', dernier);
     if (!dernier) timer = window.setTimeout(suite, DUREE);
   }
-  function fermer() { clearTimeout(timer); box.classList.add('hidden'); $('hi-img').innerHTML = ''; }
+  function fermer() { clearTimeout(timer); box.classList.add('hidden'); film?.pause(); film = undefined; $('hi-img').innerHTML = ''; }
   function suite() {
     if (i < plans.length - 1) { i++; montrer(); return; }
     fermer();
@@ -115,6 +133,7 @@ export function setupHistoire(nom: () => string) {
     jouer(p: Plan[], texteBouton: string, apres?: () => void) {
       plans = p; i = 0; bouton = texteBouton; fin = apres;
       for (const n of new Set(p.map((x) => x.img))) new Image().src = `./histoire/${n}.webp`;
+      film = p.some((x) => x.film) ? preparerFilm() : undefined;
       box.classList.remove('hidden');
       montrer();
       $('hi-go').focus({ preventScroll: true });
