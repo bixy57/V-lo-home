@@ -22,7 +22,7 @@ test('chapitre 1 : la cinématique, la route, puis le maillot', async ({ telepho
   // toutes les images existent
   expect(await p.evaluate(async () => (await Promise.all(['bar', 'pinte', 'go', 'escalier', 'garage'].map((n) => fetch(`./histoire/${n}.webp`)))).every((r) => r.ok && r.headers.get('content-type') === 'image/webp'))).toBe(true);
   await p.locator('#hi-passer').click();
-  await expect(p.locator('#hi-titre')).toHaveText('D’Iron Bar à Homme de fer');
+  await expect(p.locator('#hi-titre')).toHaveText('D’Iron Bar à Ironman');
   await avance.click();
   await surLaRoute(p);
   await expect(p.locator('#histoire')).toBeHidden();

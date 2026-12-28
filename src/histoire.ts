@@ -1,4 +1,4 @@
-// Mode histoire « D'Iron Bar à Homme de fer » : des scènes en images, puis un chapitre à rouler, puis la récompense.
+// Mode histoire « D'Iron Bar à Ironman » : des scènes en images, puis un chapitre à rouler, puis la récompense.
 // Le héros porte le prénom enregistré sur l'appareil : aucun nom n'est écrit ici, le site est public.
 import { $, esc } from './ui';
 import { loadProgress, saveProgress } from './progress';
@@ -28,7 +28,7 @@ export interface Chapitre {
 }
 
 const s = (label: string, min: number, from: number, to = from): Step => ({ label, durationS: Math.round(min * 60), from, to });
-const TITRE = 'D’Iron Bar à Homme de fer';
+const TITRE = 'D’Iron Bar à Ironman';
 
 const UN: [Step, string][] = [
   [s('Il fait encore nuit', 4, 45, 65), 'Cuvry dort encore. Tourne les jambes, tout doucement.'],
