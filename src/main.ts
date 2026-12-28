@@ -32,6 +32,7 @@ import { setupFaces } from './faces';
 import { setupQuiRoule } from './quiroule';
 import { filmOn, setupFilm } from './film';
 import { setupMusic } from './music';
+import { CHAPITRES, gagner, reussi, setupHistoire, type Chapitre } from './histoire';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -245,6 +246,7 @@ let backPage: Page = 'home'; // page où revenir en quittant l'écran de roulage
 function showPage(p: Page) {
   if (p === 'ride' && currentPage !== 'ride') backPage = currentPage;
   currentPage = p;
+  if (p !== 'ride' && !startedAt) chapitre = null; // chapitre quitté avant d'être parti
   document.querySelectorAll<HTMLElement>('.page').forEach((el) => el.classList.toggle('hidden', el.id !== `page-${p}`));
   document.body.classList.toggle('riding', p === 'ride');
   scenery.setVisible(p === 'ride');
@@ -564,9 +566,12 @@ setTimeout(renderSim, 0);
 
 // ---- Séance suivie : la mienne, ou celle du groupe pendant qu'on roule ensemble ----
 let groupWk: { w: Workout; startAt: number; shift: number } | null = null;
+/** Chapitre du mode histoire : une séance guidée sur un vrai parcours. */
+let chapitre: { c: Chapitre; w: Workout; pas: number } | null = null;
 /** Séance en cours et secondes écoulées ; celle du groupe avance avec l'heure de départ commune, pas avec mon chrono. */
 function currentWk(): { w: Workout; t: number } | null {
   if (mode === 'workout') return { w: workout, t: elapsed };
+  if (mode === 'route' && chapitre) return { w: chapitre.w, t: elapsed };
   if (mode !== 'route' || !groupWk) return null;
   const real = (clock() - groupWk.startAt) / 1000;
   if (Math.abs(real - elapsed - groupWk.shift) > 1.5) groupWk.shift = Math.round(real - elapsed);
@@ -577,7 +582,7 @@ const currentStep = () => { const k = currentWk(); return k && stepAt(k.w, k.t);
 // ---- Résistance ----
 function currentErgTarget(): number | undefined {
   if (mode === 'erg') return ergTarget;
-  if (mode === 'workout' || groupWk) {
+  if (mode === 'workout' || groupWk || (mode === 'route' && chapitre)) {
     const at = currentStep();
     if (at || mode === 'workout') return at ? Math.round((at.pct / 100) * ftp) : undefined;
   }
@@ -1174,7 +1179,7 @@ function resetRide() {
   running = false;
   endKeep();
   wakeLock?.release();
-  groupWk = null; endRaceMode(); scenery.setFriends(false);
+  groupWk = null; chapitre = null; endRaceMode(); scenery.setFriends(false);
   startedAt = ''; samples = []; elapsed = 0; distance = 0; routeD = 0; joinD = 0; virtSpeed = 0; energyKj = 0;
   resetStats(); powerUps.reset(); resetBots(); draftS = 0; puUsed = 0;
   if (route) scenery.update(0); else scenery.freeRide(0);
@@ -1356,7 +1361,7 @@ async function stopRide(quiet = false) {
     const powers = samples.map((s) => s.power ?? 0);
     lastRide = {
       startedAt,
-      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : race ? race.name : mode === 'route' && route ? route.name : sport ? 'Course sur tapis' : 'Sortie libre',
+      name: mode === 'ftp' && ftpTest ? `Test FTP — ${TESTS[ftpTest.type].name}${ftpTest.result ? ` : ${ftpTest.result} W` : ''}` : mode === 'workout' ? workout.name : groupWk ? `${groupWk.w.name}, à plusieurs` : chapitre && mode === 'route' ? chapitre.w.name : race ? race.name : mode === 'route' && route ? route.name : sport ? 'Course sur tapis' : 'Sortie libre',
       durationS: elapsed,
       distanceM: Math.round(distance),
       avgPower: Math.round(powers.reduce((a, b) => a + b, 0) / powers.length),
@@ -1410,7 +1415,8 @@ async function stopRide(quiet = false) {
     renderPlan();
   }
   startedAt = '';
-  groupWk = null; endRaceMode(); scenery.setFriends(false);
+  const chapFait = !quiet && mode === 'route' && !!chapitre && elapsed >= totalDuration(chapitre.w) * 0.9 ? chapitre.c : null;
+  groupWk = null; chapitre = null; endRaceMode(); scenery.setFriends(false);
   group.endRide();
   startLabel();
   $<HTMLButtonElement>('btn-stop').disabled = true;
@@ -1425,6 +1431,7 @@ async function stopRide(quiet = false) {
     }
   }
   renderHistory();
+  if (chapFait) finChapitre(chapFait);
 }
 
 let lastCda = 0.32;
@@ -1693,7 +1700,7 @@ function render() {
       $('wk-target').textContent = String(Math.round((at.pct / 100) * ftp));
       $('wk-remaining').textContent = fmtTime(at.remainingS);
     } else { $('wk-target').textContent = '--'; $('wk-remaining').textContent = '--'; }
-    if (groupWk && mode === 'route') drawWorkoutOn($<HTMLCanvasElement>('wk-chart'), wk.w, true, wk.t);
+    if ((groupWk || chapitre) && mode === 'route') drawWorkoutOn($<HTMLCanvasElement>('wk-chart'), wk.w, true, wk.t);
     else drawWorkout();
   }
 }
@@ -3981,6 +3988,43 @@ $('h-today-go').onclick = () => {
   showPage('ride');
   drawWorkout();
 };
+// ---- Mode histoire ----
+const histoire = setupHistoire(() => localStorage.getItem('mpName') ?? '');
+function renderHistoire() {
+  const c = CHAPITRES[0];
+  $('h-histoire-sub').textContent = reussi(c) ? `Chapitre ${c.numero} réussi. La suite arrive.` : `Chapitre ${c.numero} : ${c.nom}`;
+}
+renderHistoire();
+async function lancerChapitre(c: Chapitre) {
+  const r = LIBRARY.find((x) => x.id === c.parcours)!;
+  if (!(await openLib(r))) return;
+  selectMode('route');
+  showPage('ride');
+  chapitre = { c, w: adapte(c.seance, loadPlanProgress()?.adj), pas: -1 };
+  applyResistance();
+  render();
+  ready.go();
+}
+$('h-histoire').onclick = () => {
+  if (startedAt) { toast('Termine d’abord ta sortie en cours.'); return; }
+  if (withGroup()) return;
+  const c = CHAPITRES[0];
+  histoire.jouer(c.avant, `Commencer (${Math.round(totalDuration(c.seance) / 60)} min)`, () => void lancerChapitre(c));
+};
+/** Le récit avance avec la séance, et le chapitre se termine tout seul à la fin. */
+every(1000, () => {
+  if (!chapitre || !running || mode !== 'route') return;
+  const at = stepAt(chapitre.w, elapsed);
+  if (!at) { void stopRide(); return; }
+  if (at.index === chapitre.pas) return;
+  chapitre.pas = at.index;
+  toast(esc(chapitre.c.recit[at.index]));
+});
+function finChapitre(c: Chapitre) {
+  gagner(c);
+  renderProgress(); renderHistoire();
+  histoire.jouer(c.apres, 'Voir ma sortie');
+}
 document.querySelector<HTMLButtonElement>('.h-quick [data-q="race"]')!.onclick = () => openRace();
 
 // ===================== Compteurs compacts, hauteur d'écran, paysage =====================

@@ -1,0 +1,124 @@
+// Mode histoire « D'Iron Bar à Homme de fer » : des scènes en images, puis un chapitre à rouler, puis la récompense.
+// Le héros porte le prénom enregistré sur l'appareil : aucun nom n'est écrit ici, le site est public.
+import { $, esc } from './ui';
+import { loadProgress, saveProgress } from './progress';
+import type { Step, Workout } from './workout';
+
+type Image = 'bar' | 'pinte' | 'go' | 'escalier' | 'garage';
+interface Plan {
+  img: Image;
+  /** partie de l'image visible sur un téléphone tenu droit, de 0 (gauche) à 100 (droite) : début et fin du mouvement */
+  vue: [number, number];
+  /** qui parle ; sans personne, c'est le narrateur */
+  qui?: 'heros' | 'elle';
+  texte: string;
+  titre?: string;
+  liste?: string[];
+}
+export interface Chapitre {
+  id: string; numero: number; nom: string; resume: string;
+  /** parcours livré avec l'appli */
+  parcours: string;
+  avant: Plan[]; apres: Plan[];
+  /** une phrase du récit au début de chaque bloc, dans le même ordre que `seance.steps` */
+  recit: string[];
+  seance: Workout;
+  /** badge gagné : il débloque la tenue du même nom */
+  badge: string; gain: string;
+}
+
+const s = (label: string, min: number, from: number, to = from): Step => ({ label, durationS: Math.round(min * 60), from, to });
+const TITRE = 'D’Iron Bar à Homme de fer';
+
+const UN: [Step, string][] = [
+  [s('Il fait encore nuit', 4, 45, 65), 'Cuvry dort encore. Tourne les jambes, tout doucement.'],
+  [s('Sortie du village', 3, 70), 'Les dernières maisons. La pinte d’hier est loin, trouve ton rythme.'],
+  [s('Premier round', 0.75, 100), 'Premier round ! Tape dans les pédales.'],
+  [s('Dans le coin', 1.25, 58), 'Dans le coin. Souffle, bois une gorgée. De l’eau, cette fois.'],
+  [s('Deuxième round', 0.75, 100), 'Deuxième round ! Garde les épaules souples.'],
+  [s('Dans le coin', 1.25, 58), 'Souffle. Tu tiens debout, c’est déjà beaucoup.'],
+  [s('Troisième round', 0.75, 100), 'Troisième round ! Pense à Gand.'],
+  [s('Dans le coin', 1.25, 58), 'Souffle. Encore un, et tu passes à l’escalier.'],
+  [s('Dernier round', 0.75, 100), 'Dernier round ! Ne baisse pas la garde.'],
+  [s('Au pied de l’escalier', 2.25, 60), 'Au loin, la cathédrale. Tu vois les marches ? Prépare-toi.'],
+  [s('L’escalier !', 1.5, 108), 'L’escalier ! Jusqu’en haut, sans t’arrêter !'],
+  [s('Les bras en l’air', 2.5, 55, 40), 'Tu y es. Lève les bras, puis redescends tranquillement.'],
+];
+
+export const CHAPITRES: Chapitre[] = [{
+  id: 'histoire-1', numero: 1, nom: 'Le réveil de Cuvry', resume: '20 minutes : quatre rounds, puis l’escalier.',
+  parcours: 't-cuvry-15',
+  avant: [
+    { img: 'bar', vue: [0, 100], texte: 'Un soir, au QG. Une pinte, la famille, et une vieille photo au mur.' },
+    { img: 'pinte', vue: [70, 55], qui: 'heros', texte: 'Nice… Quelle course c’était. Tu sais quoi ? J’aimerais faire Hambourg.' },
+    { img: 'go', vue: [30, 48], qui: 'elle', texte: 'Go {nom} ! Avant tes 40 ans !' },
+    { img: 'escalier', vue: [15, 45], texte: 'Alors il a posé la pinte. Et le lendemain, il s’est levé avant le soleil.' },
+    { img: 'garage', vue: [35, 62], texte: 'Au mur du garage, la saison 2027.', liste: ['Gand, le marathon', 'Basse-Ham, triathlon L', 'Gérardmer, triathlon M'] },
+    { img: 'escalier', vue: [30, 40], titre: TITRE, texte: 'Chapitre 1. Le réveil de Cuvry.' },
+  ],
+  apres: [
+    { img: 'escalier', vue: [45, 20], qui: 'heros', texte: 'Quatre rounds, et l’escalier jusqu’en haut. Je suis encore debout !' },
+    { img: 'garage', vue: [30, 60], titre: 'Chapitre 1 réussi', texte: 'Tu gagnes le maillot « Boxeur de Cuvry ». Il t’attend dans ton profil. Gand se rapproche…' },
+  ],
+  recit: UN.map((x) => x[1]),
+  seance: { id: 'histoire-1', name: 'Chapitre 1 · Le réveil de Cuvry', steps: UN.map((x) => x[0]) },
+  badge: 'boxeur', gain: 'Boxeur de Cuvry',
+}];
+
+export const reussi = (c: Chapitre) => loadProgress().badges.includes(c.badge);
+/** Le chapitre est gagné quand on en a roulé au moins 90 %. Rend vrai la première fois. */
+export function gagner(c: Chapitre): boolean {
+  const p = loadProgress();
+  if (p.badges.includes(c.badge)) return false;
+  p.badges.push(c.badge);
+  saveProgress(p);
+  return true;
+}
+
+const DUREE = 6500;
+export function setupHistoire(nom: () => string) {
+  const box = $('histoire');
+  let plans: Plan[] = [], i = 0, timer = 0, fin: (() => void) | undefined, bouton = '';
+
+  function montrer() {
+    const p = plans[i], dernier = i === plans.length - 1, prenom = nom().trim();
+    const texte = p.texte.replace('{nom}', prenom || 'champion');
+    const qui = p.qui === 'heros' ? prenom || 'Toi' : '';
+    clearTimeout(timer);
+    // une image déjà à l'écran n'est pas rechargée : le mouvement repart, sans éclair noir
+    $('hi-img').innerHTML = `<img src="./histoire/${p.img}.webp" alt="" style="--de:${p.vue[0]}%;--a:${p.vue[1]}%">`;
+    $('hi-titre').textContent = p.titre ?? '';
+    $('hi-titre').classList.toggle('hidden', !p.titre);
+    $('hi-liste').innerHTML = (p.liste ?? []).map((x) => `<li>${esc(x)}</li>`).join('');
+    $('hi-texte').className = p.qui ? `bulle ${p.qui}` : 'recit';
+    $('hi-texte').innerHTML = `${qui ? `<small>${esc(qui)}</small>` : ''}${esc(texte)}`;
+    $('hi-pas').innerHTML = plans.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('');
+    $('hi-go').textContent = dernier ? bouton : 'Suite';
+    $('hi-plus-tard').classList.toggle('hidden', !dernier || !fin);
+    $('hi-passer').classList.toggle('hidden', dernier);
+    if (!dernier) timer = window.setTimeout(suite, DUREE);
+  }
+  function fermer() { clearTimeout(timer); box.classList.add('hidden'); $('hi-img').innerHTML = ''; }
+  function suite() {
+    if (i < plans.length - 1) { i++; montrer(); return; }
+    fermer();
+    fin?.();
+  }
+  $('hi-go').onclick = (e) => { e.stopPropagation(); suite(); };
+  $('hi-passer').onclick = (e) => { e.stopPropagation(); i = plans.length - 1; montrer(); };
+  $('hi-plus-tard').onclick = (e) => { e.stopPropagation(); fermer(); };
+  box.onclick = () => { if (i < plans.length - 1) suite(); }; // un toucher n'importe où avance, sauf sur la dernière image
+  box.onkeydown = (e) => { if (e.key === 'Escape') fermer(); };
+
+  /** Joue des scènes. `apres` : appelé par le bouton de la dernière image ; sans lui, il ferme seulement. */
+  return {
+    jouer(p: Plan[], texteBouton: string, apres?: () => void) {
+      plans = p; i = 0; bouton = texteBouton; fin = apres;
+      for (const n of new Set(p.map((x) => x.img))) new Image().src = `./histoire/${n}.webp`;
+      box.classList.remove('hidden');
+      montrer();
+      $('hi-go').focus({ preventScroll: true });
+    },
+    fermer,
+  };
+}

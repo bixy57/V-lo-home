@@ -23,14 +23,15 @@ export function setupCharacter(h: { changed(): void }) {
     const p = loadProgress(), lv = levelOf(p.xp).level;
     faceRow('me-face', myFace(), (img) => { setMyFace(img); h.changed(); render(); });
     lookCards($('me-looks'), lookWorn(p)?.id, (id) => change(LOOKS.find((l) => l.id === id)!.wear));
-    const row = <K extends keyof Outfit>(id: string, items: { id: string; name: string; level: number }[], key: K, color: (id: string) => string) => {
+    const row = <K extends keyof Outfit>(id: string, items: { id: string; name: string; level: number; badge?: string }[], key: K, color: (id: string) => string) => {
       const el = $(id), sel = items.find((x) => x.id === p[key]) ?? items[0];
       el.innerHTML = '';
       for (const it of items) {
         const b = document.createElement('button');
         b.className = `kit${it === sel ? ' sel' : ''}`;
-        b.disabled = it.level > lv;
-        b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${it.level > lv ? `Niveau ${it.level}` : it.name}`;
+        const ferme = it.badge ? !p.badges.includes(it.badge) : it.level > lv;
+        b.disabled = ferme;
+        b.innerHTML = `<i class="sw" style="background:${color(it.id)}"></i>${ferme ? (it.badge ? 'Mode histoire' : `Niveau ${it.level}`) : it.name}`;
         b.onclick = () => change({ [key]: it.id });
         el.append(b);
       }

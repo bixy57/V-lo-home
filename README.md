@@ -108,6 +108,9 @@ Inspirés de la logique de TriCoach : formats triathlon S / M / 70.3 / Ironman (
 - Menu « … » > Météo pour choisir un temps à la main
 - Données : [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), gratuit pour un usage non commercial, sans clé ; positions arrondies à environ 1 km
 
+## Mode histoire
+« D'Iron Bar à Homme de fer » (`src/histoire.ts`, images dans `public/histoire`) : une cinématique, un chapitre de 20 minutes en % de la FTP sur la boucle de Cuvry, une scène de fin et un maillot à gagner. Le héros porte le prénom enregistré sur l'appareil : aucun nom dans le code.
+
 ## Lièvre
 - Sur un parcours, « Suivre un lièvre » place devant toi un coureur en jaune qui tient une allure fixe en W/kg, réglable pendant la sortie
 - Il peut t'attendre quand tu décroches
