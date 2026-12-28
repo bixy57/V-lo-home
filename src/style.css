@@ -637,6 +637,16 @@ body.on-belt .seg .tab:is([data-mode=slope], [data-mode=erg], [data-mode=ftp]), 
 .hi-img { position: absolute; inset: 0 0 auto; height: 76%; }
 .hi-img img { width: 100%; height: 100%; object-fit: cover; object-position: var(--a) 50%; animation: hi-vue 6.5s ease-in-out both; }
 .hi-img::after { content: ''; position: absolute; inset: auto 0 -1px; height: 34%; background: linear-gradient(transparent, #0d0f16); }
+/* choix du chapitre et jauge du boss */
+.hc-liste { display: grid; gap: 8px; margin-bottom: 12px; } .hc-liste .h-row:disabled { opacity: .55; }
+.hc-liste .h-row { display: flex; gap: 12px; align-items: center; text-align: left; } .hc-liste .h-row > .hc-num { flex: 0 0 2.2rem; text-align: center; font: 700 1.6rem/1 var(--num); }
+.boss-bar { width: 190px; padding: 8px 10px; pointer-events: none; margin-top: -46px; }
+.boss-bar b { display: block; font: 700 1.15rem/1.1 var(--num); } .boss-bar small { display: block; font-size: .85rem; line-height: 1.2; margin-top: 4px; }
+.boss-vie { height: 12px; border-radius: 6px; background: rgba(0,0,0,.28); overflow: hidden; margin-top: 5px; } .boss-vie i { display: block; height: 100%; background: #e5342f; transition: width .8s linear; }
+.boss-bar.attaque { outline: 3px solid #e5342f; }
+body.lean .boss-bar { width: auto; margin-top: 0; padding: 7px 12px; }
+@media (min-aspect-ratio: 1/1) { .boss-bar { margin-top: 0; width: min(28vw, 340px); position: fixed; right: 1.2vw; top: 64px; } }
+#hi-texte.bulle.boss::before { left: 40%; }
 /* le film est carré : le coureur reste vers le milieu, au-dessus du texte */
 .hi-img video { width: 100%; height: 100%; object-fit: cover; object-position: 15% 38%; display: block; }
 @keyframes hi-vue { from { object-position: var(--de) 50%; opacity: .2; } 8% { opacity: 1; } to { object-position: var(--a) 50%; } }
