@@ -283,6 +283,8 @@ export interface GoalPlan {
   description: string;
   /** plan en quatre questions ; absent = plan sur épreuve, dont la date ne bouge pas */
   simple?: Choix;
+  /** recopié du calendrier Intervals.icu, refait à chaque lecture (icuplan.ts) */
+  icu?: boolean;
   /** plan simple : raceDate est le jour de la dernière séance, le reste est vide */
   input: Pick<GoalInput, 'raceDate'> & Partial<GoalInput>;
   feasibility?: Feasibility;

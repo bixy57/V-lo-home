@@ -1,4 +1,5 @@
 // Journal de diagnostic et synchro Intervals.icu.
+import { blocs, estVelo, type IcuEvent } from './icuplan';
 
 // ---------------- Journal de diagnostic ----------------
 export const diagLog: { t: number; msg: string }[] = [];
@@ -39,24 +40,19 @@ export async function icuFitness(s: IcuSettings): Promise<{ ctl: number; atl: nu
   return w && typeof w.ctl === 'number' ? { ctl: Math.round(w.ctl), atl: Math.round(w.atl ?? 0) } : undefined;
 }
 
-interface IcuDocStep { duration?: number; reps?: number; steps?: IcuDocStep[]; text?: string; ramp?: boolean;
-  power?: { value?: number; start?: number; end?: number; units?: string } }
+/** Séances et courses du calendrier entre deux jours compris (AAAA-MM-JJ), cibles aussi données en watts. */
+export const icuCalendrier = (s: IcuSettings, de: string, a: string) =>
+  icu<IcuEvent[]>(s, `/events?oldest=${de}&newest=${a}&category=WORKOUT,RACE_A,RACE_B,RACE_C&resolve=true`);
+/** Séances prévues qu'Intervals.icu a reliées à une activité : elles sont faites, même dehors. */
+export const icuFaites = async (s: IcuSettings, de: string, a: string) =>
+  (await icu<{ paired_event_id?: number }[]>(s, `/activities?oldest=${de}&newest=${a}T23:59:59&fields=id,paired_event_id`)).flatMap((x) => (x.paired_event_id ? [x.paired_event_id] : []));
 
-/** Séances prévues dans le calendrier (aujourd'hui + 13 jours), converties en blocs % FTP. */
+/** Séances vélo prévues (aujourd'hui + 13 jours), converties en blocs % FTP. */
 export async function icuPlanned(s: IcuSettings, ftp: number): Promise<IcuPlanned[]> {
-  const day = (k: number) => new Date(Date.now() + k * 864e5).toISOString().slice(0, 10);
-  const ev = await icu<{ id: number; start_date_local: string; name?: string; category?: string; type?: string; moving_time?: number; icu_training_load?: number; workout_doc?: { steps?: IcuDocStep[] } }[]>(
-    s, `/events?oldest=${day(0)}&newest=${day(13)}&category=WORKOUT`);
-  const pct = (p: IcuDocStep['power'], key: 'value' | 'start' | 'end') => {
-    const v = p?.[key] ?? p?.value ?? 0;
-    return p?.units === 'w' || p?.units === 'W' ? Math.round((v / ftp) * 100) : v;
-  };
-  const flat = (steps: IcuDocStep[] = []): IcuStep[] => steps.flatMap((st) => st.reps && st.steps
-    ? Array.from({ length: st.reps }, () => flat(st.steps)).flat()
-    : st.duration ? [{ label: st.text || (st.ramp ? 'Rampe' : 'Bloc'), durationS: st.duration, from: pct(st.power, st.ramp ? 'start' : 'value'), to: pct(st.power, st.ramp ? 'end' : 'value') }] : []);
-  return ev.filter((e) => !e.type || /Ride/.test(e.type)).map((e) => {
-    const steps = flat(e.workout_doc?.steps).filter((x) => x.from > 0);
-    return { id: e.id, date: e.start_date_local.slice(0, 10), name: e.name ?? 'Séance', durationS: e.moving_time ?? steps.reduce((a, b) => a + b.durationS, 0), load: e.icu_training_load, steps };
+  const day = (k: number) => new Date(Date.now() + k * 864e5).toLocaleDateString('sv-SE');
+  return (await icuCalendrier(s, day(0), day(13))).filter((e) => e.category === 'WORKOUT' && estVelo(e)).map((e) => {
+    const { steps } = blocs(e, ftp);
+    return { id: e.id, date: e.start_date_local.slice(0, 10), name: e.name ?? 'Séance', durationS: e.moving_time ?? steps.reduce((x, b) => x + b.durationS, 0), load: e.icu_training_load, steps };
   });
 }
 

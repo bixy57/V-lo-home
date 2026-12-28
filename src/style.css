@@ -630,3 +630,4 @@ body.on-belt .seg .tab:is([data-mode=slope], [data-mode=erg], [data-mode=ftp]), 
 .qui-row { display: flex; gap: 8px; } .qui-row .h-row { flex: 1; } .qui-row [data-del] { flex: none; }
 .qui-row img, .qui-row i { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--card); display: grid; place-items: center; }
 #qui-sheet { z-index: 75; } #qui-plus { margin-top: 12px; } #qui-nom { width: 11em; text-align: left; }
+#pi-go { margin-top: 12px; }

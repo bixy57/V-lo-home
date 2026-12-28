@@ -1,7 +1,8 @@
 import './profils'; // en premier : dit à qui sont les réglages lus ensuite
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, BikeData, CalibrationEvent } from './ftms';
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
-import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, IcuNewEvent } from './devices';
+import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, icuCalendrier, icuFaites, IcuNewEvent } from './devices';
+import { planIcu, lundiDe, plusJours } from './icuplan';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
@@ -251,7 +252,7 @@ function showPage(p: Page) {
   film.sync();
   music.sync();
   if (p === 'home') renderToday();
-  if (p === 'plan') renderPlan();
+  if (p === 'plan') { renderPlan(); void lireIcu(); }
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
   if (p === 'route') { renderRouteCard(); void loadRecents(); }
@@ -2781,6 +2782,10 @@ setInterval(() => {
 }, 1500);
 
 // ---- Plans d'entraînement ----
+const icuCfg = loadIcu();
+/** Le plan en cours est-il recopié du calendrier Intervals.icu ? */
+const suitIcu = () => loadPlanProgress()?.planId === 'goal' && !!loadGoalPlan()?.icu;
+let icuLu = 0, icuPanne = '', icuEnCours: Promise<void> | null = null;
 interface WeekMeta { title: string }
 function planFor(id: string) {
   if (id === 'goal') {
@@ -3111,8 +3116,10 @@ function renderPlan() {
   $('pf-new-t').textContent = plan ? 'Changer de plan' : 'Créer mon plan';
   $('pf-stop').classList.toggle('hidden', !plan);
   $<HTMLDetailsElement>('pf-new').open = !plan;
-  $('plan-icu').classList.toggle('hidden', !plan);
-  $('plan-icu-hint').classList.toggle('hidden', !plan);
+  const suivi = suitIcu();
+  $('plan-icu').classList.toggle('hidden', !plan || suivi); // ces séances en viennent : les renvoyer les doublerait
+  $('plan-icu-hint').classList.toggle('hidden', !plan || suivi);
+  renderPi();
   const lib = PLANS.find((x) => x.id === planSelect.value) ?? PLANS[0];
   $('plan-desc').textContent = lib.description;
   const weeks = $('plan-weeks');
@@ -3122,16 +3129,16 @@ function renderPlan() {
   const n = g ? prochaine(g, prog.done) : nextSession(plan, prog);
   const total = plan.weeks.flat().length, wNow = g ? semaineDe(g) : n?.week ?? -1;
   $('pf-name').textContent = plan.name;
-  $('pf-bar').style.width = `${(prog.done.length / total) * 100}%`;
-  $('pf-count').textContent = `${prog.done.length} séance${prog.done.length > 1 ? 's' : ''} faite${prog.done.length > 1 ? 's' : ''} sur ${total}${g ? ` · ${g.simple ? 'fin' : 'épreuve'} le ${jourMois(g.input.raceDate)}` : ''}`;
+  $('pf-bar').style.width = `${(prog.done.length / Math.max(1, total)) * 100}%`;
+  $('pf-count').textContent = `${prog.done.length} séance${prog.done.length > 1 ? 's' : ''} faite${prog.done.length > 1 ? 's' : ''} sur ${total}${g && !g.icu ? ` · ${g.simple ? 'fin' : 'épreuve'} le ${jourMois(g.input.raceDate)}` : ''}`;
   // épreuve à date fixe : le plan ne peut pas attendre, on propose de le refaire
-  const vide = g && !g.simple && wNow >= 0 ? absence(g, prog.done).semaines : 0;
+  const vide = g && !g.simple && !g.icu && wNow >= 0 ? absence(g, prog.done).semaines : 0;
   $('pf-redo').classList.toggle('hidden', !vide);
   const mot = vide ? `${vide > 1 ? `${vide} semaines` : 'Une semaine'} sans séance faite. Tu peux continuer comme prévu, ou refaire le plan à partir d’aujourd’hui.` : prog.mot ?? (prog.adj ? `Efforts ${prog.adj < 0 ? 'baissés' : 'augmentés'} de ${Math.abs(prog.adj)} % d’après ton ressenti.` : '');
   $('pf-mot').textContent = mot;
   $('pf-mot').classList.toggle('hidden', !mot);
-  $('plan-next').textContent = n ? '' : 'Plan terminé, bravo ! Tu peux en créer un autre juste en dessous.';
-  if (!n) $<HTMLDetailsElement>('pf-new').open = true;
+  $('plan-next').textContent = n ? '' : g?.icu ? 'Rien d’autre de prévu pour l’instant. Saisis ta semaine sur Intervals.icu, elle arrivera ici.' : 'Plan terminé, bravo ! Tu peux en créer un autre juste en dessous.';
+  if (!n && !g?.icu) $<HTMLDetailsElement>('pf-new').open = true;
   plan.weeks.forEach((ids, wi) => {
     const box = document.createElement('details');
     box.className = 'plan-week';
@@ -3171,7 +3178,7 @@ function planRow(g: GoalPlan | null, prog: PlanProgress, wi: number, i: number, 
     savePlanProgress({ ...prog, done: done ? prog.done.filter((k) => k !== key) : [...prog.done, key] });
     renderPlan();
   });
-  if (g && !done && gs.sport !== 'race') {
+  if (g && !g.icu && !done && gs.sport !== 'race') { // sur Intervals.icu, c'est là-bas qu'on déplace
     const move = document.createElement('div');
     move.className = 'chips wrap plan-days hidden';
     ['L', 'M', 'M', 'J', 'V', 'S', 'D'].forEach((d, k) => {
@@ -3227,6 +3234,7 @@ $('pf-go').onclick = () => {
 };
 $('pf-stop').onclick = () => {
   if (!confirm('Arrêter ce plan ? Ta progression sera effacée.')) return;
+  if (loadGoalPlan()?.icu) localStorage.setItem('icuPlan', '0'); // sinon il reviendrait à la prochaine lecture
   savePlanProgress(null);
   renderPlan();
 };
@@ -3249,6 +3257,7 @@ function askFeel(key: string, pct: number, soft: boolean) {
     for (const [label, go] of list) { const b = document.createElement('button'); b.className = 'secondary'; b.textContent = label; b.onclick = () => { go(); renderPlan(); }; box.lastElementChild!.append(b); }
   };
   const feel = () => {
+    if (suitIcu()) { say('Séance comptée.'); return; } // ses séances à lui : on ne touche pas à ses watts
     if (soft) { say('Séance douce comptée. Bien vu de t’écouter.'); return; }
     const rate = (r: Ressenti) => () => {
       const prog = loadPlanProgress();
@@ -3354,13 +3363,12 @@ function renderStrava() {
 }
 
 // ---- Intervals.icu ----
-const icuCfg = loadIcu();
 const icuId = $<HTMLInputElement>('icu-id'), icuKey = $<HTMLInputElement>('icu-key'), icuAuto = $<HTMLInputElement>('icu-auto');
 icuId.value = icuCfg.athleteId; icuKey.value = icuCfg.apiKey; icuAuto.checked = localStorage.getItem('icuAuto') === '1';
 const icuMsg = (t: string) => { $('icu-msg').textContent = t; };
 function renderIcuTile() { $('tile-icu').textContent = icuCfg.apiKey ? `Configuré · ${icuCfg.athleteId || 'athlète'}` : 'Configurer'; }
 renderIcuTile();
-icuId.onchange = icuKey.onchange = () => { icuCfg.athleteId = icuId.value.trim(); icuCfg.apiKey = icuKey.value.trim(); saveIcu(icuCfg); renderIcuTile(); };
+icuId.onchange = icuKey.onchange = () => { icuCfg.athleteId = icuId.value.trim(); icuCfg.apiKey = icuKey.value.trim(); saveIcu(icuCfg); renderIcuTile(); renderPi(); void lireIcu(true); };
 icuAuto.onchange = () => localStorage.setItem('icuAuto', icuAuto.checked ? '1' : '0');
 $('btn-icu').onclick = () => { const d = $<HTMLDetailsElement>('icu-panel'); d.open = !d.open; if (d.open) d.scrollIntoView({ behavior: 'smooth' }); };
 $('icu-ftp').onclick = async () => {
@@ -3759,7 +3767,7 @@ function pickToday(tsb: number, ctl: number): TodayPick {
         const week = { ...g.weeks[wi], sessions: g.weeks[wi].sessions.map((x) => adapte(x, prog.adj)) };
         const list = week.sessions.map((x, i) => ({ x, i })).filter(({ x }) => x.day === todayIdx());
         const pick = list.find(({ x, i }) => !x.sport && !prog.done.includes(`${wi}-${i}`)) ?? list.find(({ i }) => !prog.done.includes(`${wi}-${i}`)) ?? list[0];
-        const kicker = `Séance du jour · sem. ${wi + 1}${g.simple ? '' : ` · ${week.phase}`}`;
+        const kicker = g.icu ? 'Séance du jour · Intervals.icu' : `Séance du jour · sem. ${wi + 1}${g.simple ? '' : ` · ${week.phase}`}`;
         if (pick) return { w: pick.x, key: `${wi}-${pick.i}`, kicker, done: prog.done.includes(`${wi}-${pick.i}`), why: [tsb < -25 && canSoften(pick.x) ? 'Tu es très fatigué : prends plutôt la version douce.' : '', pick.x.note ? '' : pourquoi(pick.x), list.length > 1 ? `Aussi aujourd’hui : ${list.filter((y) => y !== pick).map((y) => y.x.name).join(', ')}.` : ''].filter(Boolean).join(' ') };
         const n = prochaine(g, prog.done);
         if (n) return { w: findWorkout(plan.weeks[n.week][n.index])!, key: `${n.week}-${n.index}`, kicker: 'Jour de repos', rest: true, why: `Prochaine séance : ${dayName((g.weeks[n.week].sessions[n.index] as GoalSession).day)}. Tu peux l’avancer si tu te sens bien.` };
@@ -3774,7 +3782,7 @@ function pickToday(tsb: number, ctl: number): TodayPick {
   if (ctl >= 5 && tsb < -25) return { w: workoutById('recup30')!, kicker: 'Suggestion du jour', why: 'Tu es très fatigué : récupération facile.' };
   if (ctl >= 5 && tsb < -10) return { w: workoutById('endurance60')!, kicker: 'Suggestion du jour', why: 'Fatigue présente : endurance tranquille.' };
   if (ctl >= 5 && tsb > 5) return { w: workoutById(ctl > 40 ? 'seuil2x15' : 'sweetspot3x10')!, kicker: 'Suggestion du jour', why: 'Tu es frais : bon jour pour une séance de qualité.' };
-  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: 'Pas de plan en cours : crée le tien en quatre questions dans Séances, « Mon plan ».' };
+  return { w: workoutById(ctl < 5 ? 'endurance45' : 'tempo3x12')!, kicker: 'Suggestion du jour', why: suitIcu() ? 'Plus rien de prévu sur Intervals.icu.' : 'Pas de plan en cours : crée le tien en quatre questions dans Séances, « Mon plan ».' };
 }
 
 let todayPick: TodayPick | null = null;
@@ -3827,7 +3835,7 @@ async function renderToday() {
   // objectif
   const g = loadGoalPlan();
   const prog = loadPlanProgress();
-  $('h-goal').classList.toggle('hidden', !g || prog?.planId !== 'goal');
+  $('h-goal').classList.toggle('hidden', !g || !!g.icu || prog?.planId !== 'goal');
   if (g) {
     const days = Math.ceil((new Date(g.input.raceDate + 'T12:00:00').getTime() - Date.now()) / 864e5);
     $('h-goal-days').textContent = String(Math.max(0, days));
@@ -4104,6 +4112,58 @@ $('btn-start').addEventListener('click', unlockAudio);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && (running || currentPage === 'ride')) wakeLock = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
 });
+
+// ===================== Calendrier Intervals.icu → plan =====================
+function renderPi() {
+  const suivi = suitIcu();
+  $('pi-txt').textContent = !icuCfg.apiKey ? 'Tu prépares tes semaines sur Intervals.icu ? Relie ton compte une seule fois, et tes séances arriveront ici toutes seules.'
+    : !suivi ? 'Tes séances d’Intervals.icu peuvent remplir ton plan toutes seules.'
+      : icuPanne ? `Intervals.icu ne répond pas (${icuPanne}). Voici les dernières séances reçues.`
+        : `Tes séances viennent d’Intervals.icu.${icuLu ? ` Lu à ${new Date(icuLu).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.` : ''}`;
+  $('pi-go').textContent = !icuCfg.apiKey ? 'Relier Intervals.icu' : suivi ? 'Mettre à jour' : 'Suivre mon calendrier Intervals.icu';
+}
+/**
+ * Recopie le calendrier dans le plan : à l'ouverture, au retour dans l'appli et sur la page du plan, tous les quarts d'heure au plus.
+ * Un autre plan en cours n'est jamais remplacé sans le demander (`prendre`).
+ */
+function lireIcu(force = false, prendre = false): Promise<void> {
+  if (icuEnCours) return icuEnCours;
+  const libre = () => prendre || suitIcu() || (!loadPlanProgress() && localStorage.getItem('icuPlan') !== '0');
+  if (!icuCfg.apiKey || !libre() || (!force && Date.now() - icuLu < 15 * 60000)) return Promise.resolve();
+  return (icuEnCours = (async () => {
+    try {
+      const lundi = lundiDe(new Date()), vieux = plusJours(lundi, -28);
+      const premiere = suitIcu() ? loadGoalPlan()!.weeks[0].startDate : lundi, debut = premiere < vieux ? vieux : premiere;
+      const [evs, faites] = await Promise.all([icuCalendrier(icuCfg, debut, plusJours(lundi, 27)), icuFaites(icuCfg, debut, dayKey(new Date())).catch(() => [])]);
+      icuLu = Date.now(); icuPanne = '';
+      if (!libre()) return; // un autre plan a été créé pendant la lecture
+      const suivi = suitIcu(), plan = suivi ? loadGoalPlan()! : null, avant = plan && { plan, prog: loadPlanProgress()! };
+      const r = planIcu(evs, ftp, debut, faites, avant);
+      if (!r.total && !suivi) { if (prendre) toast('Aucune séance prévue sur Intervals.icu pour les quatre semaines à venir.'); return; }
+      // la séance en train d'être roulée garde sa place, même si le calendrier a bougé
+      if (planSessionKey && plan) {
+        const [w, i] = planSessionKey.split('-').map(Number), id = plan.weeks[w]?.sessions[i]?.id;
+        planSessionKey = r.plan.weeks.flatMap((x, wi) => x.sessions.map((y, k) => (y.id === id ? `${wi}-${k}` : ''))).find(Boolean) ?? null;
+      }
+      saveGoalPlan(r.plan); savePlanProgress(r.prog);
+      if (!suivi) { localStorage.removeItem('icuPlan'); toast(`${r.total} séance${r.total > 1 ? 's' : ''} reçue${r.total > 1 ? 's' : ''} d’Intervals.icu`); }
+      diag(`Calendrier Intervals.icu : ${r.total} séances`);
+      if (currentPage === 'home') void renderToday();
+    } catch (e) {
+      icuPanne = (e as Error).message === 'Failed to fetch' ? 'pas de réseau' : (e as Error).message;
+      if (prendre) toast(`Intervals.icu : ${icuPanne}`, true);
+      diag(`✗ Intervals.icu plan : ${icuPanne}`);
+    } finally { icuEnCours = null; renderPlan(); }
+  })());
+}
+$('pi-go').onclick = () => {
+  if (!icuCfg.apiKey) { $('devices').classList.remove('hidden'); $<HTMLDetailsElement>('icu-panel').open = true; $('icu-panel').scrollIntoView(); return; }
+  if (suitIcu()) { void lireIcu(true); return; }
+  if (loadPlanProgress() && !confirm('Remplacer ton plan en cours par ton calendrier Intervals.icu ?')) return;
+  void lireIcu(true, true);
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void lireIcu(); });
+void lireIcu();
 
 // ===================== Plan → calendrier Intervals.icu =====================
 function planEvents(weeksAhead = 4): IcuNewEvent[] {
