@@ -487,11 +487,19 @@ html[data-theme='light'] .search { background: #fff; }
 .verdict table.vol { width: 100%; border-collapse: collapse; font-size: .92rem; } .vol th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 4px; } .vol td { padding: 5px 4px; border-top: 1px solid var(--line); }
 .verdict .warn, .warn-t { margin-top: 10px; padding: 9px 11px; border-radius: 6px; border-left: 5px solid var(--warn); background: var(--card); color: var(--text); }
 .chance { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; } .chance-n { font: 700 2.6rem/1 var(--num); } .chance-bar { flex: 1; background: var(--card); } .chance-bar i { display: block; height: 100%; }
-.plan-next { margin: 14px 0 6px; font-weight: 600; } .plan-next:empty { display: none; } .plan-next button { margin-left: 10px; background: var(--sign); color: var(--on-sign); }
+.plan-next { margin: 10px 0 0; font-weight: 600; } .plan-next:empty { display: none; }
 .plan-icu { width: 100%; margin-top: 10px; }
-.plan-week { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; } .plan-week h3 { font: 600 1.2rem/1.15 var(--num); margin-bottom: 8px; } .plan-week ul { list-style: none; padding: 0; margin: 0; }
-.plan-week li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); } .plan-week li span { flex: 1; } .plan-week li.done span { color: var(--muted); text-decoration: line-through; } .plan-week li button { padding: 4px 12px; min-height: 40px; }
-.plan-week .day { display: inline-block; width: 38px; font-style: normal; font-weight: 600; color: var(--muted); } .plan-week li.run span { color: var(--ok); } .plan-week li.swim span { color: var(--accent2); } .plan-week li.race span { color: var(--accent); font-weight: 600; } .plan-week .note { display: block; }
+.goal-form h4 { font-weight: 600; margin: 18px 0 8px; } .goal-form h4.g-sub { margin-top: 14px; }
+.panel .chips.wrap { margin: 0; padding: 0; } .plan-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; } .plan-days .chip-f { padding: 6px 0; min-height: 44px; }
+.pf-mot { border-left: 3px solid var(--accent2); padding: 4px 0 4px 12px; margin: 10px 0; }
+.plan-week { background: var(--card); border-radius: 14px; padding: 4px 16px; margin-bottom: 10px; } .plan-week > .hint { margin: 0 0 10px; }
+.plan-week summary { list-style: none; cursor: pointer; } .plan-week summary::-webkit-details-marker { display: none; }
+.plan-week > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 12px 0; } .plan-week > summary b { font: 600 1.2rem/1.15 var(--num); white-space: nowrap; } .plan-week > summary small { text-align: right; }
+.plan-row { border-top: 1px solid var(--line); } .plan-row > summary { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 0; } .plan-row > summary > span { flex: 1; min-width: 0; } .plan-row b { display: block; line-height: 1.25; } .plan-row .effort { font-size: .82rem; }
+.plan-row .day { width: 38px; font-style: normal; font-weight: 600; color: var(--muted); } .plan-row.next .day { color: var(--accent); } .plan-row.done summary, .plan-row.missed summary { opacity: .6; } .plan-row.done b { text-decoration: line-through; }
+.plan-row.run b { color: var(--ok); } .plan-row.swim b { color: var(--accent2); } .plan-row.race b { color: var(--accent); }
+.plan-row canvas { width: 100%; height: 56px; display: block; margin-bottom: 8px; } .plan-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .plan-acts button { flex: 1 1 auto; } .plan-acts .main { flex-basis: 100%; background: var(--sign); color: var(--on-sign); } .plan-row .plan-days { margin-bottom: 14px; } .plan-row .plan-days.hidden { display: none; }
+#sum-feel:not(:empty) { margin: 14px 0; } #sum-feel h3 { font: 600 1.35rem/1.15 var(--num); margin-bottom: 10px; } .feel { display: flex; gap: 8px; } .feel button { flex: 1; padding: 8px 6px; }
 
 /* ---- Progrès, bilans, profil ---- */
 .hi-chart { width: 100%; height: 150px; display: block; margin-top: 10px; } .hi-chart.small { height: 110px; }

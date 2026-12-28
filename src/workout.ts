@@ -118,6 +118,10 @@ export interface PlanProgress {
   planId: string;
   startedAt: string;
   done: string[]; // clés "semaine-index"
+  /** correction des efforts d'après le ressenti, en % */
+  adj?: number;
+  /** message affiché en haut du plan (décalage après une absence) */
+  mot?: string;
 }
 
 export function loadPlanProgress(): PlanProgress | null {
