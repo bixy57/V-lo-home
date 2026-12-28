@@ -85,11 +85,13 @@
 
     <!-- ============ ACCUEIL ============ -->
     <main id="page-home" class="page">
+      <video id="film" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>
       <div class="hero">
         <div id="hero-bg" class="hero-bg"></div>
         <img id="hero-me" class="hero-me" alt="" hidden />
         <div id="hero-sign" class="road-sign hidden"></div>
         <h2 id="h-hello" class="title">Bonjour</h2>
+        <button id="h-son" class="round" aria-label="Musique de l'accueil" aria-pressed="false"><svg class="i"><use href="#i-mute"/></svg></button>
       </div>
       <button id="h-group" class="h-group hidden"></button>
       <button id="h-ready" class="arrow main"><svg class="i"><use href="#i-bike"/></svg><span><b id="h-ready-t">Rouler seul</b><small id="h-ready-sub">Je te guide jusqu’au départ</small></span></button>
@@ -575,6 +577,10 @@
           <option value="auto">Auto (suit le téléphone)</option>
           <option value="dark">Sombre</option>
           <option value="light">Clair</option>
+        </select></label>
+        <label class="col">Fond de l'accueil <select id="film-sel">
+          <option value="1">Film du monde 3D</option>
+          <option value="0">Image fixe</option>
         </select></label>
       </details>
 
