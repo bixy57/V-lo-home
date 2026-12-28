@@ -60,8 +60,8 @@ function paint(c: Hue) {
 async function load(url: string, signal: AbortSignal): Promise<ImageData | undefined> {
   const r = await fetch(url, { signal }); if (!r.ok) return;
   const im = await createImageBitmap(await r.blob()), k = Math.min(1, 1600 / im.width), w = Math.round(im.width * k), h = Math.round(im.height * k);
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(im, 0, 0, w, h); im.close();
+  const c = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D; g.drawImage(im, 0, 0, w, h); im.close();
   return g.getImageData(0, 0, w, h);
 }
 

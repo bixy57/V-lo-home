@@ -32,18 +32,87 @@ export const sky = {
   uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunC: { value: new THREE.Color() },
 };
 
+// ---------- Éclairage de nuit ----------
+
+/** Nombre de lampadaires qui éclairent vraiment le décor : les plus proches du cycliste. */
+export const LAMPS = 4;
+export const night = {
+  /** 0 le jour : tout le calcul est alors sauté */
+  uNight: { value: 0 },
+  /** position de l'ampoule, et force (0 à 1) */
+  uLamp: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) },
+  uBeam: { value: new THREE.Vector3() }, uBeamD: { value: new THREE.Vector3(0, 0, 1) },
+};
+const NIGHT_DECL = `uniform float uNight; uniform vec4 uLamp[${LAMPS}]; uniform vec3 uBeam; uniform vec3 uBeamD;
+  vec3 nightLight(vec3 P, vec3 N, float wrap) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < ${LAMPS}; i++) {
+      vec3 L = uLamp[i].xyz - P; float d2 = dot(L, L);
+      if (d2 > 900.0 || uLamp[i].w <= 0.0) continue;
+      float d = sqrt(d2), edge = 1.0 - d2 / 900.0; L /= d;
+      // un lampadaire éclaire vers le bas ; les façades n'en reçoivent que le bord
+      sum += vec3(1.0, 0.66, 0.34) * uLamp[i].w * 26.0 * max(0.0, (dot(N, L) + wrap) / (1.0 + wrap)) * smoothstep(-0.25, 0.75, L.y) * edge * edge / (d2 + 6.0);
+    }
+    vec3 B = P - uBeam; float z = dot(B, uBeamD);
+    if (z > 0.3 && z < 45.0) { // phare du vélo : un cône doux, coupé en haut pour ne pas éblouir
+      vec3 r = B - uBeamD * z; float side = length(r.xz) / z, up = r.y / z;
+      float cone = (1.0 - smoothstep(0.10, 0.62, side)) * (1.0 - smoothstep(0.02, 0.16, up));
+      sum += vec3(1.0, 0.95, 0.84) * cone * 9.0 / (6.0 + z * z * 0.16) * (1.0 - smoothstep(25.0, 45.0, z)) * (0.35 + 0.65 * max(0.0, dot(N, -normalize(B))));
+    }
+    return sum * uNight;
+  }\n`;
+
+/** Reçoit les lampadaires et le phare. `rim` : liseré de ciel sur les contours, qui détache le cycliste du décor. `cheap` : lumière calculée par sommet (feuillages, dessinés en couches). */
+export function lamplit<T extends THREE.Material>(m: T, rim = 0, wrap = 0.3, cheap = false): T {
+  const before = m.onBeforeCompile, was = `${m.customProgramCacheKey()}`;
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r);
+    Object.assign(s.uniforms, night, { uLow: sky.uLow, uSun: sky.uSun, uSunC: sky.uSunC });
+    s.vertexShader = `varying vec3 vNp; ${cheap ? `varying vec3 vNl; ${NIGHT_DECL}` : ''}\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 q = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        q = instanceMatrix * q;
+      #endif
+      vNp = (modelMatrix * q).xyz; ${cheap ? `vNl = uNight > 0.0 ? nightLight(vNp, normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz), ${wrap.toFixed(2)}) : vec3(0.0);` : ''} }`);
+    s.fragmentShader = `varying vec3 vNp; ${rim ? 'uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC;' : ''} ${cheap ? 'varying vec3 vNl;' : NIGHT_DECL}\n${s.fragmentShader}`.replace('#include <opaque_fragment>', cheap ? `outgoingLight += diffuseColor.rgb * vNl;
+      #include <opaque_fragment>` : `
+      ${rim ? '' : 'if (uNight > 0.0)'} { vec3 wN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+        ${rim ? `float fr = pow(1.0 - clamp(dot(wN, normalize(cameraPosition - vNp)), 0.0, 1.0), 3.0);
+        outgoingLight += (uLow * (0.35 + 0.65 * max(0.0, wN.y)) + uSunC * 1.6 * max(0.0, dot(wN, uSun)) * smoothstep(0.02, 0.2, dot(reflectedLight.directDiffuse, vec3(1.0)) / (dot(diffuseColor.rgb, vec3(1.0)) + 0.001))) * fr * ${rim.toFixed(2)};` : ''}
+        if (uNight > 0.0) outgoingLight += diffuseColor.rgb * nightLight(vNp, wN, ${wrap.toFixed(2)}); }
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => `nuit${rim}/${wrap}${cheap}|${was}`;
+  return m;
+}
+
+// ---------- Étalonnage sans passe d'image (téléphone) ----------
+
+/**
+ * L'image du téléphone est dessinée directement : l'étalonnage se fait donc dans chaque matière, au moment où la lumière
+ * devient une couleur. Même courbe qu'au palier 4 (Post), pour le prix de quelques opérations par point.
+ */
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+  vec3 CustomToneMapping( vec3 color ) {
+    vec3 c = sqrt(ACESFilmicToneMapping(color)); // racine et carré : presque la courbe 2,2, bien moins cher
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(l), c, 1.12); c = mix(c, c * c * (3.0 - 2.0 * c), 0.34);
+    c += mix(vec3(-0.008, 0.0, 0.016), vec3(0.018, 0.007, -0.012), smoothstep(0.12, 0.75, l));
+    c = clamp(c, 0.0, 1.0); return c * c;
+  }`);
+
 /**
  * Ajoute à une matière le grain et le relief d'une vraie surface. `glass` : le canal alpha de l'image dit où sont les vitres,
  * qui renvoient alors le ciel et le soleil.
  */
-export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; flat?: boolean; rock?: boolean; k?: number } = {}) {
+export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; flat?: boolean; rock?: boolean; worn?: [across: string, metres: string]; k?: number } = {}) {
   const before = m.onBeforeCompile, was = before.toString();
   const hook = (s: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => {
     before.call(m, s, r);
-    s.uniforms.uGrain = grainOf(kind); if (o.rock) s.uniforms.uRock = grainOf('rock'); Object.assign(s.uniforms, sky);
+    s.uniforms.uGrain = grainOf(kind); if (o.rock) s.uniforms.uRock = grainOf('rock'); Object.assign(s.uniforms, sky, night);
     s.vertexShader = `varying vec3 vGp; varying vec3 vGn;\n${s.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
       vGp = (modelMatrix * vec4(transformed, 1.0)).xyz; vGn = mat3(modelMatrix) * objectNormal;`);
-    s.fragmentShader = `uniform sampler2D uGrain; ${o.rock ? 'uniform sampler2D uRock;' : ''} uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC; varying vec3 vGp; varying vec3 vGn; vec3 gT; vec3 gB; vec3 gTex; float gGlass = 0.0; float gFade = 0.0;\n${s.fragmentShader}`
+    s.fragmentShader = `uniform sampler2D uGrain; ${o.rock ? 'uniform sampler2D uRock;' : ''} uniform vec3 uTop; uniform vec3 uLow; uniform vec3 uSun; uniform vec3 uSunC; varying vec3 vGp; varying vec3 vGn; vec3 gT; vec3 gB; vec3 gTex; float gGlass = 0.0; float gFade = 0.0; float gWorn = 0.0;\n${NIGHT_DECL}${s.fragmentShader}`
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 N = normalize(vGn);
@@ -52,6 +121,7 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
           gTex = texture2D(uGrain, g).rgb;
           ${o.rock ? 'float bare = 1.0 - smoothstep(0.08, 0.28, (diffuseColor.g - diffuseColor.b) / (diffuseColor.g + 0.02)); if (bare > 0.0) gTex = mix(gTex, texture2D(uRock, g * 0.9).rgb, bare);' : ''}
           gFade = 1.0 - smoothstep(18.0, 95.0, distance(cameraPosition, vGp));
+          ${kind === 'road' ? '{ float close = 1.0 - smoothstep(4.0, 16.0, distance(cameraPosition, vGp)); if (close > 0.0) gTex = mix(gTex, texture2D(uGrain, g * 3.3 + 0.17).rgb, close * 0.5); }' : ''}
           float wide = texture2D(uGrain, g * 0.173 + 0.31).r;
           ${o.glass ? `gGlass = 1.0 - smoothstep(0.35, 0.65, sampledDiffuseColor.a);
           // la vitre est en retrait du mur : vu de biais, on voit le tableau de la fenêtre
@@ -67,6 +137,19 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
           diffuseColor.a = 1.0;` : ''}
           float amp = ${((o.k ?? 1) * LIGHT[kind]).toFixed(2)} * (1.0 - gGlass);
           diffuseColor.rgb *= (1.0 + (gTex.r - 0.5) * 1.5 * amp * gFade) * (1.0 + (wide - 0.5) * 0.9 * amp);
+          ${o.worn ? `{ // chaussée qui a vécu : plaques refaites, joints de goudron, passage des roues plus lisse et plus clair
+            float x = ${o.worn[0]}, v = (${o.worn[1]}) / 23.0;
+            vec2 w = vec2(wide, 1.0 - wide) - 0.5;
+            float id = floor(v + w.x * 0.02), h = fract(sin(id * 91.7) * 4375.5), hx = fract(sin(id * 37.1) * 951.1);
+            float px = x - (hx * 1.1 - 0.55), f = fract(v + w.x * 0.02);
+            float in1 = step(0.62, h) * smoothstep(0.0, 0.004, f) * smoothstep(0.55, 0.546, f) * smoothstep(0.42, 0.41, abs(px));
+            float seam = step(0.62, h) * smoothstep(0.55, 0.546, f) * smoothstep(0.013, 0.005, abs(abs(px) - 0.42));
+            float dry = 1.0 - smoothstep(0.5, 0.62, max(diffuseColor.r, diffuseColor.b)); // la peinture reste blanche
+            gWorn = smoothstep(0.24, 0.0, abs(abs(x) - 0.48));
+            float edge = smoothstep(0.78, 1.0, abs(x));
+            vec3 k = vec3(0.86 + 0.20 * gWorn) * mix(vec3(1.0), vec3(0.74, 0.75, 0.79), in1) * (1.0 - 0.32 * seam) * mix(vec3(1.0), vec3(0.80, 0.76, 0.70), edge * (0.6 + w.y)) * (1.0 + w.x * 1.1);
+            diffuseColor.rgb *= mix(vec3(1.0), k, dry);
+          }` : ''}
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
@@ -85,10 +168,16 @@ export function enrich(m: THREE.Material, kind: Grain, o: { glass?: boolean; fla
           vec3 env = mix(uLow, uTop, smoothstep(0.05, 0.75, Rf.y)); env = mix(env * vec3(0.30, 0.31, 0.30), env, smoothstep(line - 0.02, line + 0.05, Rf.y));
           outgoingLight = mix(outgoingLight * 0.75, env, fr * gGlass) + uSunC * pow(max(dot(Rf, uSun), 0.0), 700.0) * 14.0 * gGlass;
         }` : ''}
+        ${kind === 'road' || kind === 'pave' ? `{ // à contre-jour et en rasant, le bitume brille
+          vec3 V = normalize(cameraPosition - vGp), H = normalize(V + uSun); vec3 wN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+          float gz = 1.0 - max(dot(V, normalize(vGn)), 0.0); gz *= gz; gz *= gz;
+          outgoingLight += uLow * gz * 0.10 + uSunC * pow(max(dot(wN, H), 0.0), 38.0) * (0.10 + 0.16 * gWorn) * (0.25 + gz) * smoothstep(0.02, 0.2, dot(reflectedLight.directDiffuse, vec3(1.0)) / (dot(diffuseColor.rgb, vec3(1.0)) + 0.001)); // rien dans l'ombre
+        }` : ''}
+        if (uNight > 0.0) outgoingLight += diffuseColor.rgb * (1.0 - 0.7 * gGlass) * nightLight(vGp, normalize((vec4(normal, 0.0) * viewMatrix).xyz), 0.1);
         #include <opaque_fragment>`);
   };
   // chaque effet suivant se sert de ce texte pour distinguer les programmes
-  hook.toString = () => `gr${kind}${o.glass ? 1 : 0}${o.flat ? 1 : 0}${o.rock ? 1 : 0}${o.k ?? 1}|${was}`;
+  hook.toString = () => `gr${kind}${o.glass ? 1 : 0}${o.flat ? 1 : 0}${o.rock ? 1 : 0}${o.worn ? 1 : 0}${o.k ?? 1}|${was}`;
   m.onBeforeCompile = hook; m.customProgramCacheKey = () => hook.toString();
   return m;
 }

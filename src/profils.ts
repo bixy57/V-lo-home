@@ -5,7 +5,7 @@
 
 const LISTE = 'profils', ACTIF = 'profilActif', PREMIER = '';
 /** Réglages de l'appareil, communs à tous. Tout ce qui n'est pas ici est personnel : un oubli ne mélange donc personne. */
-const COMMUN = new Set([LISTE, ACTIF, 'routes-v2', 'gfx', 'gfxAuto', 'gkey', 'mlyToken', 'theme', 'film', 'musique', 'view', 'basemap', 'decor', 'ambience', 'camMode', 'meteo', 'meteoLieu',
+const COMMUN = new Set([LISTE, ACTIF, 'routes-v2', 'gfx', 'gfxAuto', 'gfxAuto2', 'gkey', 'mlyToken', 'theme', 'film', 'musique', 'view', 'basemap', 'decor', 'ambience', 'camMode', 'meteo', 'meteoLieu',
   'keepAlive', 'callOut', 'avAsked', 'tvCode', 'tvEco', 'tvScreen', 'mpDev', 'gear', 'virtualGears', 'trainerMode', 'climbDelay', 'powerOffset', 'lastCalib',
   'homeStart', 'homeLink', 'homeKm', 'homeDir', 'homeLook']);
 const commun = (k: string) => COMMUN.has(k) || /^route-(cache2?|climb|km|shape):/.test(k);

@@ -7,7 +7,7 @@ import { drawQr } from './group';
 import { newVersion } from './update';
 import { drawElevation, esc } from './ui';
 import type { World3D, TimeOfDay, Weather } from './world3d';
-import { RealStream } from './real';
+import { RealStream } from './stream';
 import type { LiveSky } from './weather';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

@@ -8,7 +8,7 @@ export type Weather = 'clear' | 'cloudy' | 'rain' | 'fog' | 'snow';
 interface Light { top: string; mid: string; bottom: string; cloud: string; sun: [number, number, number]; sunColor: string; sunI: number; hemiColor: string; hemi: number; fog: number; exposure: number; ridge: number }
 const LIGHTS: Record<TimeOfDay | 'dusk', Light> = {
   morning: { top: '#6f9fd0', mid: '#c9d6dc', bottom: '#f6e2cb', cloud: '#ffe6d2', sun: [40, 14, 30], sunColor: '#ffdcb4', sunI: 2.4, hemiColor: '#ffeedd', hemi: 1.6, fog: 1.3, exposure: 1.1, ridge: 0.72 },
-  day: { top: '#3d7fc4', mid: '#8fbfe6', bottom: '#dfeaf0', cloud: '#ffffff', sun: [-30, 45, 20], sunColor: '#fff1d6', sunI: 2.6, hemiColor: '#e2f1ff', hemi: 1.45, fog: 1, exposure: 1.15, ridge: 1 },
+  day: { top: '#2f70ba', mid: '#7fb4e2', bottom: '#dde9ee', cloud: '#ffffff', sun: [-40, 32, 24], sunColor: '#ffe9c6', sunI: 2.9, hemiColor: '#d6e8ff', hemi: 1.2, fog: 1.25, exposure: 1.15, ridge: 1 },
   evening: { top: '#4f74ab', mid: '#c4b1b8', bottom: '#f3cfa8', cloud: '#ffdcc0', sun: [-45, 11, -35], sunColor: '#ffc08a', sunI: 2.4, hemiColor: '#ffe9d8', hemi: 1.4, fog: 1.1, exposure: 1.12, ridge: 0.72 },
   // soleil juste sous l'horizon : plus de lumière directe, une bande chaude au ras du sol
   dusk: { top: '#22386a', mid: '#69749a', bottom: '#d69a7c', cloud: '#8f8296', sun: [-45, 11, -35], sunColor: '#ffb184', sunI: 0, hemiColor: '#b4c0e6', hemi: 0.95, fog: 1.2, exposure: 1.05, ridge: 0.4 },
