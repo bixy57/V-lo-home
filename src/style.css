@@ -100,7 +100,8 @@ label.check br + * { color: var(--muted); }
 .warnbox { background: var(--card2); border-left: 5px solid var(--warn); border-radius: 6px; padding: 10px 12px; font-size: .95rem; margin: 10px 0; }
 
 /* ---- Accueil ---- */
-.hero { position: relative; height: clamp(300px, 47dvh, 436px); margin: -70px -14px 12px; padding: 80px 14px 0; display: flex; flex-direction: column; align-items: flex-start; }
+body { --hero: clamp(300px, 47dvh, 436px); }
+.hero { position: relative; height: var(--hero); margin: -70px -14px 12px; padding: 80px 14px 0; display: flex; flex-direction: column; align-items: flex-start; }
 .hero-bg, .hero-me { position: absolute; inset: 0; width: 100%; height: 100%; }
 .hero-bg { background: var(--card) center / auto 100%; }
 .hero-me { object-fit: contain; animation: fade .4s; } @keyframes fade { from { opacity: 0; } }
@@ -108,8 +109,8 @@ label.check br + * { color: var(--muted); }
 .hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent), transparent 27%, transparent 66%, var(--bg)); }
 .hero > .title, .hero > .road-sign { position: relative; z-index: 1; } .hero > .title { margin: auto 0 0; text-shadow: 0 1px 12px var(--bg); overflow-wrap: anywhere; }
 .topbar { position: relative; z-index: 2; }
-/* film en fond : en haut de l'écran, remonté pour que les cyclistes restent au-dessus du bonjour, puis il se fond dans la page. Sur ordinateur il remplit tout. */
-#film { position: fixed; z-index: -1; left: 0; top: -14vw; width: 100%; height: max(60dvh, 133vw); object-fit: cover; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); opacity: 0; pointer-events: none; }
+/* film en fond : en haut de l'écran, calé sur le bas de l'affiche pour que les cyclistes restent au-dessus des boutons, puis il se fond dans la page. Sur ordinateur il remplit tout. */
+#film { position: fixed; z-index: -1; left: 0; --h: max(60dvh, 133vw); top: calc(var(--hero) - .887 * var(--h)); width: 100%; height: var(--h); object-fit: cover; -webkit-mask-image: linear-gradient(#000 76%, transparent); mask-image: linear-gradient(#000 76%, transparent); opacity: 0; pointer-events: none; }
 .hero > .title { padding-right: 56px; } #h-son { position: absolute; z-index: 1; right: 14px; bottom: 0; background: var(--card); }
 body.film { background: none; } body.film #film { opacity: 1; transition: opacity .8s; }
 body.film .hero-bg, body.film .hero-me, body.film .hero > .road-sign { visibility: hidden; }
@@ -534,7 +535,7 @@ html[data-theme='light'] .search { background: #fff; }
   #page-home > .hero, #page-home > .h-group, #page-home > .h-grid { grid-column: 1 / -1; }
   .hero { margin: -80px -28px 16px; padding: 92px 28px 0; } .hero-bg { background-size: cover; }
   .hero > .title { font-size: 2.6rem; }
-  #film { left: 212px; width: calc(100% - 212px); top: 0; height: max(62dvh, 40vw); object-position: 50% 0; } body.film .hero::after { left: 212px; } #h-son { right: 28px; }
+  #film { left: 212px; width: calc(100% - 212px); --h: max(62dvh, 40vw); top: calc(var(--hero) - .94 * var(--h)); object-position: 50% 0; -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent); } body.film .hero::after { left: 212px; } #h-son { right: 28px; }
   .h-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 16px; } .h-grid > * { margin: 0; }
   .lib-list { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 12px; }
   .wk-cards { grid-template-columns: repeat(4, 1fr); }

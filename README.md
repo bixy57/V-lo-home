@@ -19,7 +19,7 @@ Appli web perso pour rouler sur home trainer connecté (testée pour un Van Ryse
 
 ### Accueil et parcours
 
-L'accueil montre mon cycliste sur la dernière route roulée (décors dans `public/lieux`, vus par la même caméra que `src/hero.ts`), puis « Rouler seul » et « Rouler ensemble ». Par-dessus, un film muet (animation calculée avec Blender) tourne en boucle derrière les boutons (`src/film.ts`, fichiers dans `public/film`) : il se charge après l'accueil, s'arrête dès qu'on roule et se coupe dans Réglages. La musique originale (`src/music.ts`) part au premier toucher et se coupe avec le bouton de l'accueil. La page Parcours cherche par mot ou par distance, garde les derniers parcours en tête et range le reste par région. La règle « facile, moyen, dur » est dans `src/places.ts`.
+L'accueil montre mon cycliste sur la dernière route roulée (décors dans `public/lieux`, vus par la même caméra que `src/hero.ts`), puis « Rouler seul » et « Rouler ensemble ». Par-dessus, un film muet (sept lieux dessinés et calculés avec Blender) tourne en boucle derrière les boutons (`src/film.ts`, fichiers dans `public/film`) : il se charge après l'accueil, s'arrête dès qu'on roule et se coupe dans Réglages. La musique originale (`src/music.ts`) part au premier toucher et se coupe avec le bouton de l'accueil. La page Parcours cherche par mot ou par distance, garde les derniers parcours en tête et range le reste par région. La règle « facile, moyen, dur » est dans `src/places.ts`.
 
 ### Prêt à rouler
 Le gros bouton de l'accueil enchaîne tout (`src/ready.ts`) : choix du home trainer, micro et caméra, puis la sortie libre, qui part au
