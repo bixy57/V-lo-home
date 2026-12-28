@@ -48,7 +48,7 @@ export function levelOf(xp: number) {
 }
 
 // ---- Équipements ----
-export interface Jersey { id: string; name: string; level: number; base: string; stripe?: string; pattern?: Kit['pattern'] }
+export interface Jersey { id: string; name: string; level: number; /** gagné avec ce badge, pas avec les niveaux */ badge?: string; base: string; stripe?: string; pattern?: Kit['pattern'] }
 export const JERSEYS: Jersey[] = [
   { id: 'orange', name: 'Orange maison', level: 1, base: '#ff7a1a', stripe: 'rgba(255,255,255,.3)', pattern: 'band' },
   { id: 'lagon', name: 'Lagon', level: 1, base: '#1f6cb4', stripe: '#a9d6c6', pattern: 'duo' },
@@ -59,6 +59,8 @@ export const JERSEYS: Jersey[] = [
   { id: 'chardon', name: 'Chardon', level: 7, base: '#7b3fb8', stripe: '#f2c94c', pattern: 'chevron' },
   { id: 'gres', name: 'Grès rose', level: 10, base: '#c4574a', stripe: '#f6d7c3', pattern: 'stripes' },
   { id: 'nuit', name: 'Nuit étoilée', level: 13, base: '#141b2e', stripe: '#ffd34d', pattern: 'chevron' },
+  { id: 'boxeur', name: 'Boxeur de Cuvry', level: 1, badge: 'boxeur', base: '#9aa0a8', stripe: '#d3202c', pattern: 'band' },
+  { id: 'fusee', name: 'La Fusée', level: 1, badge: 'fusee', base: '#d3ee14', stripe: '#14171d', pattern: 'band' },
   { id: 'or', name: 'Or massif', level: 18, base: '#d4a72c', stripe: '#111111', pattern: 'halves' },
 ];
 export const BIKES: { id: string; name: string; level: number; color: string; fade?: Kit['fade']; bottles?: boolean }[] = [
@@ -134,6 +136,8 @@ export const BADGES: Badge[] = [
   { id: 'pr', icon: '🥇', name: 'Record perso', desc: 'Battre un de tes records de segment', test: (_, r) => r.segmentPRs >= 1 },
   { id: 'ftp', icon: '🧪', name: 'Labo', desc: 'Aller au bout d’un test FTP', test: (_, r) => r.ftpTest },
   { id: 'plan', icon: '📅', name: 'Assidu', desc: 'Valider une séance de plan', test: (_, r) => r.planSession },
+  { id: 'boxeur', icon: '🥊', name: 'Boxeur de Cuvry', desc: 'Réussir le chapitre 1 du mode histoire', test: () => false }, // donné par histoire.ts
+  { id: 'fusee', icon: '🚀', name: 'Plus vite que la Fusée', desc: 'Battre le boss du sprint, chapitre 2 du mode histoire', test: () => false },
   { id: 'week5', icon: '🔥', name: 'Semaine de feu', desc: '5 sorties en 7 jours', test: (p) => p.rideDates.filter((d) => Date.now() - Date.parse(d) < 7 * 86400000).length >= 5 },
 ];
 

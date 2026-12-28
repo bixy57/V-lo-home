@@ -36,6 +36,15 @@ export const deptNum = (r: LibraryRoute) => Number(/\((\d+)\)/.exec(r.dept ?? ''
 
 const ONE_WAY: LibraryRoute[] = [
   {
+    id: 'h-sarre',
+    name: 'De Völklingen à Saarlouis',
+    region: 'Sarre (Allemagne)',
+    terrain: 'vallonné',
+    lengthKm: 14,
+    description: 'La vallée de la Sarre, des hauts fourneaux de Völklingen à Saarlouis. C’est aussi la route du boss du sprint, dans le mode histoire.',
+    via: [[49.2506, 6.8506], [49.3128, 6.748]],
+  },
+  {
     id: 'nocti-run',
     name: 'Nocti’Run de Metz · 10 km',
     region: 'Moselle',
@@ -277,7 +286,7 @@ function virtualGpx(r: LibraryRoute) {
 }
 
 /** Tracés livrés avec l'appli. */
-const SHIPPED = new Set(['nocti-run', 'demo-michael', 'nancy-10km', 'nancy-places', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
+const SHIPPED = new Set(['nocti-run', 'h-sarre', 'demo-michael', 'nancy-10km', 'nancy-places', 't-cuvry-15', 't-cuvry-25', 't-cuvry-40', 't-cuvry-60', 'ballon-alsace', 'schlucht', 'route-des-cretes', 'donon', 'planche',
   'b-bitche', 'b-lacs-gerardmer', 'b-ballon', 'b-sainte-odile', 'b-vins', 'b-grand-ballon']);
 
 const CACHE = 'route-cache2:';

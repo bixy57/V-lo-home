@@ -629,5 +629,46 @@ body.on-belt .seg .tab:is([data-mode=slope], [data-mode=erg], [data-mode=ftp]), 
 /* ---- Qui roule ? ---- */
 .qui-row { display: flex; gap: 8px; } .qui-row .h-row { flex: 1; } .qui-row [data-del] { flex: none; }
 .qui-row img, .qui-row i { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--card); display: grid; place-items: center; }
+#qui-sheet { z-index: 75; } #chrome-sheet { z-index: 85; } #chr-adresse { user-select: all; overflow-wrap: anywhere; } #qui-plus { margin-top: 12px; } #qui-nom { width: 11em; text-align: left; }
+
+/* ---- Mode histoire : une image qui bouge doucement, une bulle, un bouton ---- */
+.h-quick { display: grid; gap: 8px; }
+.histoire { position: fixed; inset: 0; z-index: 80; overflow: hidden; background: #0d0f16; color: #f4f2ec; display: flex; flex-direction: column; justify-content: space-between; }
+.hi-img { position: absolute; inset: 0 0 auto; height: 76%; }
+.hi-img img { width: 100%; height: 100%; object-fit: cover; object-position: var(--a) 50%; animation: hi-vue 6.5s ease-in-out both; }
+.hi-img::after { content: ''; position: absolute; inset: auto 0 -1px; height: 34%; background: linear-gradient(transparent, #0d0f16); }
+/* choix du chapitre et jauge du boss */
+.hc-liste { display: grid; gap: 8px; margin-bottom: 12px; } .hc-liste .h-row:disabled { opacity: .55; }
+.hc-liste .h-row { display: flex; gap: 12px; align-items: center; text-align: left; } .hc-liste .h-row > .hc-num { flex: 0 0 2.2rem; text-align: center; font: 700 1.6rem/1 var(--num); }
+.boss-bar { width: 190px; padding: 8px 10px; pointer-events: none; margin-top: -46px; }
+.boss-bar b { display: block; font: 700 1.15rem/1.1 var(--num); } .boss-bar small { display: block; font-size: .85rem; line-height: 1.2; margin-top: 4px; }
+.boss-vie { height: 12px; border-radius: 6px; background: rgba(0,0,0,.28); overflow: hidden; margin-top: 5px; } .boss-vie i { display: block; height: 100%; background: #e5342f; transition: width .8s linear; }
+.boss-bar.attaque { outline: 3px solid #e5342f; }
+body.lean .boss-bar { width: auto; margin-top: 0; padding: 7px 12px; }
+@media (min-aspect-ratio: 1/1) { .boss-bar { margin-top: 0; width: min(28vw, 340px); position: fixed; right: 1.2vw; top: 64px; } }
+#hi-texte.bulle.boss::before { left: 40%; }
+/* le film est carré : le coureur reste vers le milieu, au-dessus du texte */
+.hi-img video { width: 100%; height: 100%; object-fit: cover; object-position: 15% 38%; display: block; }
+@keyframes hi-vue { from { object-position: var(--de) 50%; opacity: .2; } 8% { opacity: 1; } to { object-position: var(--a) 50%; } }
+.hi-haut, .hi-bas { position: relative; padding: 14px 16px; }
+.hi-haut { display: flex; align-items: center; gap: 14px; padding-top: calc(12px + env(safe-area-inset-top)); }
+.hi-pas { flex: 1; display: flex; gap: 5px; } .hi-pas i { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.35); } .hi-pas i.on { background: var(--sign); }
+.hi-haut button { background: rgba(13,15,22,.72); color: #f4f2ec; }
+.hi-bas { display: grid; gap: 14px; width: 100%; max-width: 760px; margin: 0 auto; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+.hi-titre { font: 700 clamp(2.7rem, 12vw, 4.6rem)/.95 var(--num); text-transform: uppercase; color: #ffc914; text-shadow: 0 3px 0 #7a1420, 0 4px 18px rgba(0,0,0,.6); text-wrap: balance; }
+#hi-texte { font-size: 1.25rem; line-height: 1.35; text-wrap: balance; }
+#hi-texte.recit { font-weight: 500; text-shadow: 0 1px 8px #0d0f16; }
+#hi-texte.bulle { position: relative; background: #fff; color: #15171b; border: 3px solid #15171b; border-radius: 20px; padding: 14px 18px; font: 700 1.6rem/1.15 var(--num); }
+#hi-texte.bulle small { display: block; color: #6a4a00; font-size: 1.05rem; }
+#hi-texte.bulle::before { content: ''; position: absolute; top: -17px; left: 62%; width: 26px; height: 18px; background: #fff; clip-path: polygon(0 100%, 100% 100%, 70% 0); }
+.hi-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .hi-liste:empty { display: none; }
+.hi-liste li { font: 700 1.5rem/1.1 var(--num); padding: 8px 14px; background: #1c2740; border-radius: 8px; }
+.hi-bas .big { background: #ffc914; color: #1a1503; } .hi-bas .linkbtn { color: #f4f2ec; }
+@media (min-aspect-ratio: 1/1) {
+  .hi-img { height: 100%; } .hi-img::after { height: 60%; }
+  .hi-bas { max-width: 900px; gap: 10px; } .hi-liste { display: none; } /* les affiches du décor se lisent déjà */
+  .hi-bas .big { justify-self: center; width: auto; min-width: 280px; }
+}
+@media (prefers-reduced-motion: reduce) { .hi-img img { animation: none; } }
 #qui-sheet { z-index: 75; } #qui-plus { margin-top: 12px; } #qui-nom { width: 11em; text-align: left; }
 #pi-go { margin-top: 12px; }

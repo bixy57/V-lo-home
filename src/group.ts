@@ -1,4 +1,5 @@
 // « Rouler ensemble » : créer ou rejoindre un groupe, salon d'attente, départ commun, arrivée.
+import { horsChrome, lienChrome } from './chrome';
 import qrcode from 'qrcode-generator';
 import { Multiplayer, GroupMsg } from './multiplayer';
 import { VeloEvent, createEvent, upcomingEvents, eventByCode, routeFromEvent, submitResult, eventResults, isOpenGroup, workoutOf, ownCodes, deleteEvent, circleKey, rememberCircle, rememberEvent, adoptCodes, HIDE_M } from './events';
@@ -694,8 +695,8 @@ export function setupGroup(h: GroupHost) {
    * (le Bluetooth et l'appel n'ont été essayés que là). Ailleurs, on dit quoi faire si le Bluetooth manque.
    */
   function rightBrowser(code: string, stay: boolean, pal: Pal | null) {
-    const ua = navigator.userAgent, android = /Android/.test(ua), ios = /iPhone|iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const other = android && !stay && (!/Chrome\//.test(ua) || /SamsungBrowser|EdgA|OPR|; wv\)/.test(ua));
+    const ua = navigator.userAgent, ios = /iPhone|iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const other = horsChrome && !stay;
     const none = !('bluetooth' in navigator);
     show('gst-bt', other || none);
     $('gst-bt').classList.toggle('warnbox', !other);
@@ -705,8 +706,7 @@ export function setupGroup(h: GroupHost) {
       : ios ? 'Sur iPhone et iPad, Safari et Chrome ne savent pas se connecter à un home trainer. Il faut l’appli gratuite Bluefy : installe-la, puis ouvre ce lien dedans. Sinon, continue ici sans home trainer.'
       : 'Ce navigateur ne sait pas se connecter à un home trainer : ouvre ce lien dans Chrome. Ici, tu peux rejoindre le groupe sans home trainer.';
     // sans Chrome sur le téléphone, on revient ici, et la question n'est plus posée
-    const here = `${location.host}${location.pathname}?event=${code}`, back = encodeURIComponent(`${location.protocol}//${here}&ici=1${pal ? palHash(pal) : ''}`);
-    $<HTMLAnchorElement>('gst-chrome').href = `intent://${here}${pal ? palHash(pal) : ''}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;S.browser_fallback_url=${back};end`;
+    $<HTMLAnchorElement>('gst-chrome').href = lienChrome(`?event=${code}`, `?event=${code}&ici=1`, pal ? palHash(pal) : '');
   }
 
   /** La tenue préparée par un proche : une fois par choix de sa part, pour ne pas défaire les miens. */

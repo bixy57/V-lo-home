@@ -107,7 +107,8 @@
           <button id="h-today-alt" class="linkbtn center">Choisir une autre séance</button>
         </div>
       </section>
-      <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
+      <div class="h-quick"><button data-q="race" class="h-row"><svg class="i lead"><use href="#i-flag"/></svg><span><b>Faire une course</b><small>Contre des coureurs virtuels</small></span><svg class="i"><use href="#i-arrow"/></svg></button>
+        <button id="h-histoire" class="h-row"><svg class="i lead"><use href="#i-play"/></svg><span><b>Mode histoire</b><small id="h-histoire-sub"></small></span><svg class="i"><use href="#i-arrow"/></svg></button></div>
       <div class="h-grid">
         <section id="h-goal" class="h-card h-goal hidden">
           <small id="h-goal-kicker">Objectif</small>
@@ -187,6 +188,7 @@
             <div id="hud-met" class="hud-wind hidden"></div>
             <div id="hud-wind" class="hud-wind hidden"><span id="hud-wind-arrow" class="wind-arrow">↑</span><span id="hud-wind-txt"></span></div>
           </div>
+          <div id="boss-bar" class="plate boss-bar hidden" role="status"><b id="boss-nom"></b><div class="boss-vie"><i id="boss-vie"></i></div><small id="boss-dit"></small></div>
           <div id="race-board" class="plate race-board hidden"><div id="race-pos" class="race-pos"></div><ol id="mp-list" class="race-list"></ol></div>
           <div id="gear-widget" class="plate gear-widget hidden">
             <small>Braquet</small>
@@ -763,6 +765,16 @@
       </div>
     </div>
 
+    <div id="chrome-sheet" class="sheet full hidden">
+      <div class="sheet-body guest">
+        <span class="kick">Vélo Maison</span>
+        <h2 class="title">On continue dans Chrome</h2>
+        <div class="gst-bt"><p>Touche le bouton : l’appli s’ouvre dans Chrome, où ton home trainer se connecte.</p><a id="chr-go" class="btn">Ouvrir dans Chrome</a></div>
+        <p class="hint">Rien ne se passe ? Ouvre Chrome et tape cette adresse :<br /><b id="chr-adresse"></b></p>
+        <button id="chr-ici" class="linkbtn center">Continuer ici</button>
+      </div>
+    </div>
+
     <div id="guest-sheet" class="sheet full hidden">
       <div class="sheet-body guest">
         <span id="gst-kind" class="kick"></span>
@@ -905,6 +917,26 @@
           Tout reste sur ce téléphone.</p>
         <button id="open-settings" class="ghost wide"><svg class="i"><use href="#i-gear"/></svg> Réglages : physique, vent, vue, thème</button>
         <button id="close-profile" class="big">Enregistrer</button>
+      </div>
+    </div>
+
+    <div id="chapitres-sheet" class="sheet hidden">
+      <div class="sheet-body">
+        <h2 class="sheet-title">D’Iron Bar à Ironman</h2>
+        <div id="hc-liste" class="hc-liste"></div>
+        <button id="hc-fermer" class="ghost wide">Fermer</button>
+      </div>
+    </div>
+
+    <div id="histoire" class="histoire hidden" role="dialog" aria-modal="true" aria-label="Mode histoire">
+      <div id="hi-img" class="hi-img"></div>
+      <div class="hi-haut"><div id="hi-pas" class="hi-pas"></div><button id="hi-passer" class="ghost">Passer</button></div>
+      <div class="hi-bas">
+        <h2 id="hi-titre" class="hi-titre"></h2>
+        <p id="hi-texte" aria-live="polite"></p>
+        <ul id="hi-liste" class="hi-liste"></ul>
+        <button id="hi-go" class="big"></button>
+        <button id="hi-plus-tard" class="linkbtn center">Plus tard</button>
       </div>
     </div>
 

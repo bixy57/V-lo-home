@@ -1,7 +1,7 @@
 // Calendrier Intervals.icu : la semaine saisie là-bas remplit le plan de l'appli toute seule.
 import type { BrowserContext, Page } from '@playwright/test';
 import { blocs, planIcu, type IcuEvent } from '../src/icuplan';
-import { expect, page as aller, test } from './outils/appli';
+import { expect, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
 
 const iso = (n = 0) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv-SE'); };
 const ev = (id: number, date: string, x: Partial<IcuEvent> = {}): IcuEvent => ({
@@ -97,4 +97,33 @@ test('un plan déjà en cours n’est pas remplacé sans demander', async ({ tel
   await expect(p.locator('#h-today-name')).toHaveText('Sweet spot du jour');
   await expect(p.locator('#h-today-kicker')).toHaveText('Séance du jour · Intervals.icu');
   await p.screenshot({ path: 'test-results/icu-accueil.png', fullPage: true });
+});
+
+test('la sortie d’un proche ne part jamais sur le compte d’un autre', async ({ telephone }) => {
+  const compte = { ...cleIcu, icuAuto: '1', icuPlan: '0' };
+  const roule = async (p: Page, avant = async () => {}) => {
+    const vus = await fauxIcu(p.context(), { evs: [] });
+    await avant();
+    await p.locator('#h-ready').click();
+    await p.locator('#go-free').click();
+    await p.locator('#rd-sim').click();
+    await surLaRoute(p);
+    await p.waitForTimeout(14_000);
+    await termine(p);
+    await expect.poll(async () => (await sorties(p, await p.evaluate(() => (localStorage.getItem('mpName') === 'Lou' ? '-abcd1234' : '')))).length).toBe(1);
+    await p.waitForTimeout(1_500);
+    return vus.filter((v) => v.url.pathname.endsWith('/activities') && !v.url.searchParams.has('oldest')).length;
+  };
+  const [moi, autreProfil, autrePrenom] = await Promise.all([
+    telephone({ nom: 'Alix', memoire: compte }),
+    telephone({ nom: 'Alix', memoire: { ...compte, profils: '["abcd1234"]', profilActif: 'abcd1234', 'p:abcd1234:mpName': 'Lou', 'p:abcd1234:onboarded': '1', 'p:abcd1234:avAsked': '1', 'p:abcd1234:profile': '{"weightKg":55,"ftp":140}' } }),
+    telephone({ nom: 'Alix', memoire: compte }),
+  ]);
+  const [a, b, c] = await Promise.all([
+    roule(moi), // la sienne part, sans question
+    roule(autreProfil, async () => { await autreProfil.locator('#qui-list button', { hasText: 'Lou' }).click(); }),
+    // une invitation a changé le prénom ; on répond non à la question
+    roule(autrePrenom, async () => { await autrePrenom.evaluate(() => { localStorage.setItem('mpName', 'Papi'); window.confirm = () => false; }); }),
+  ]);
+  expect([a, b, c]).toEqual([1, 0, 0]);
 });
