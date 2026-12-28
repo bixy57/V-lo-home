@@ -1,4 +1,5 @@
 // Mode histoire : les scènes, le chapitre roulé sur la route avec ses watts, la récompense.
+import { nouveauDuel, seconde, seuilApres } from '../src/boss';
 import { CHAPITRES } from '../src/histoire';
 import { totalDuration } from '../src/workout';
 import { expect, sorties, surLaRoute, test } from './outils/appli';
@@ -7,7 +8,8 @@ test('chaque chapitre a une phrase par bloc et des dosages raisonnables', () => 
   for (const c of CHAPITRES) {
     expect(c.recit.length).toBe(c.seance.steps.length);
     expect(totalDuration(c.seance)).toBe(20 * 60);
-    expect(Math.max(...c.seance.steps.map((x) => x.to))).toBeLessThanOrEqual(110);
+    expect(Math.max(...c.seance.steps.map((x) => x.to))).toBeLessThanOrEqual(c.boss ? 130 : 110);
+    if (c.boss) expect(c.boss.phases.length).toBe(c.seance.steps.length);
   }
 });
 
@@ -16,6 +18,7 @@ test('chapitre 1 : la cinématique, la route, puis le maillot', async ({ telepho
   await p.locator('#sim-start').click();
   await p.locator('#ride-back').click();
   await p.locator('#h-histoire').click();
+  await p.locator('[data-chapitre="histoire-1"]').click();
   await expect(p.locator('#hi-texte')).toContainText('Une pinte');
   await avance.click(); await avance.click(); await avance.click();
   await expect(p.locator('#hi-texte')).toHaveText('Go Alix ! Avant tes 40 ans !');
@@ -46,7 +49,10 @@ test('chapitre 1 : la cinématique, la route, puis le maillot', async ({ telepho
   expect((await sorties(p)).map((x) => x.name)).toEqual(['Chapitre 1 · Le réveil de Cuvry']);
   expect(await p.evaluate(() => JSON.parse(localStorage.getItem('progress')!).badges)).toContain('boxeur');
   await p.locator('#close-summary').click();
-  await expect(p.locator('#h-histoire-sub')).toContainText('réussi');
+  await expect(p.locator('#h-histoire-sub')).toContainText('Chapitre 2');
+  // la suite s'ouvre
+  await p.locator('#h-histoire').click();
+  await expect(p.locator('[data-chapitre="histoire-2"]')).toBeEnabled();
 });
 
 test('chapitre abandonné : pas de récompense, et la sortie suivante est normale', async ({ telephone }) => {
@@ -54,6 +60,7 @@ test('chapitre abandonné : pas de récompense, et la sortie suivante est normal
   await p.locator('#sim-start').click();
   await p.locator('#ride-back').click();
   await p.locator('#h-histoire').click();
+  await p.locator('[data-chapitre="histoire-1"]').click();
   await p.locator('#hi-passer').click();
   await p.locator('#hi-go').click();
   await expect(p.locator('#wk-step')).toContainText('Il fait encore nuit');
@@ -67,4 +74,48 @@ test('chapitre abandonné : pas de récompense, et la sortie suivante est normal
   await p.locator('.bottomnav button[data-page="route"]').click();
   await p.evaluate(() => document.querySelector<HTMLButtonElement>('.tab[data-mode="route"]')!.click());
   await expect(p.locator('#mode-workout')).toHaveClass(/hidden/);
+});
+
+/** Un combat entier : effort tenu pendant les attaques et le sprint. */
+function combat(effort: number, defaites = 0) {
+  const d = nouveauDuel(defaites), c = CHAPITRES.find((x) => x.boss)!;
+  c.seance.steps.forEach((s, i) => { for (let t = 0; t < s.durationS; t++) seconde(d, c.boss!.phases[i], /attaque|final/.test(c.boss!.phases[i]) ? effort : 0.55); });
+  return d;
+}
+test('boss : le combat se gagne à 120 % de la FTP, se perd sans appuyer, et la revanche est plus facile', () => {
+  expect(combat(1.2).vie).toBe(0);
+  expect(combat(1).vie).toBeGreaterThan(20);
+  expect(combat(0.6).vie).toBe(100);
+  expect(combat(1.08).vie).toBeGreaterThan(0);
+  expect(combat(1.08, 3).vie).toBe(0);
+  expect(seuilApres(50)).toBe(seuilApres(3));
+});
+
+const watts = (p: import('@playwright/test').Page, w: number, n: number) => p.evaluate(([a, b]) => { const v = (window as unknown as { __velo: { power(w: number): void; warp(n: number): void } }).__velo; v.power(a); v.warp(b); }, [w, n]);
+for (const gagne of [true, false]) test(`chapitre 2 : le boss du sprint, ${gagne ? 'battu' : 'vainqueur'}`, async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure', memoire: { progress: JSON.stringify({ badges: ['boxeur'] }) } });
+  await p.locator('#sim-start').click();
+  await p.locator('#ride-back').click();
+  await p.locator('#h-histoire').click();
+  await p.locator('[data-chapitre="histoire-2"]').click();
+  expect(await p.evaluate(async () => (await Promise.all(['duel', 'boss', 'battu'].map((n) => fetch(`./histoire/${n}.webp`)))).every((r) => r.headers.get('content-type') === 'image/webp'))).toBe(true);
+  await p.locator('#hi-passer').click();
+  await expect(p.locator('#hi-titre')).toHaveText('La Fusée de la Sarre');
+  await p.locator('#hi-go').click();
+  await surLaRoute(p);
+  await expect(p.locator('#boss-nom')).toHaveText('La Fusée de la Sarre');
+  await watts(p, 130, 365);
+  await expect(p.locator('#wk-step')).toContainText('Il attaque');
+  await expect(p.locator('#boss-dit')).toHaveText('Vise 240 W !');
+  const jauge = () => p.locator('#boss-vie').evaluate((e: HTMLElement) => parseInt(e.style.width));
+  await watts(p, gagne ? 260 : 110, 30);
+  if (gagne) expect(await jauge()).toBeLessThan(90); else expect(await jauge()).toBe(100);
+  await watts(p, gagne ? 260 : 110, 830);
+  await expect(p.locator('#boss-dit')).toHaveText(gagne ? 'Battu !' : 'Il a gagné cette fois');
+  await p.evaluate(() => (window as unknown as { __velo: { warp(n: number): void } }).__velo.warp(10));
+  await expect(p.locator('#hi-texte')).toContainText(gagne ? 'Tu m’as eu' : 'Trop tard, gamin', { timeout: 15_000 });
+  await p.locator('#hi-go').click();
+  await expect(p.locator('#hi-titre')).toHaveText(gagne ? 'Boss battu' : 'Revanche ?');
+  const badges = await p.evaluate(() => JSON.parse(localStorage.getItem('progress')!).badges);
+  if (gagne) expect(badges).toContain('fusee'); else expect(badges).not.toContain('fusee');
 });

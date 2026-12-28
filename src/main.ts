@@ -32,7 +32,8 @@ import { setupFaces } from './faces';
 import { setupQuiRoule } from './quiroule';
 import { filmOn, setupFilm } from './film';
 import { setupMusic } from './music';
-import { CHAPITRES, gagner, reussi, setupHistoire, type Chapitre } from './histoire';
+import { CHAPITRES, compterDefaite, defaites, gagner, ouvert, reussi, setupHistoire, type Chapitre } from './histoire';
+import { BOSS_ID, nouveauDuel, seconde, type Duel, type Phase } from './boss';
 import { detectSegments, routeKey, SegmentTracker, getPR } from './segments';
 import { submitEffort, fetchBoard } from './leaderboard';
 import { CHAINRINGS, CASSETTE, DEFAULT_GEAR, Gear, gearDevelopment, gearLabel, gearSpeed, roadForce, trainerGrade, draftFactor, PowerUps, POWERUPS } from './game';
@@ -567,7 +568,9 @@ setTimeout(renderSim, 0);
 // ---- Séance suivie : la mienne, ou celle du groupe pendant qu'on roule ensemble ----
 let groupWk: { w: Workout; startAt: number; shift: number } | null = null;
 /** Chapitre du mode histoire : une séance guidée sur un vrai parcours. */
-let chapitre: { c: Chapitre; w: Workout; pas: number } | null = null;
+let chapitre: { c: Chapitre; w: Workout; pas: number; duel?: Duel } | null = null;
+/** Ce que fait le boss en ce moment ; rien s'il n'y a pas de combat. */
+const phaseBoss = (): Phase | undefined => { const p = chapitre?.c.boss?.phases; return p && (p[stepAt(chapitre!.w, elapsed)?.index ?? p.length - 1]); };
 /** Séance en cours et secondes écoulées ; celle du groupe avance avec l'heure de départ commune, pas avec mon chrono. */
 function currentWk(): { w: Workout; t: number } | null {
   if (mode === 'workout') return { w: workout, t: elapsed };
@@ -582,6 +585,8 @@ const currentStep = () => { const k = currentWk(); return k && stepAt(k.w, k.t);
 // ---- Résistance ----
 function currentErgTarget(): number | undefined {
   if (mode === 'erg') return ergTarget;
+  // face au boss, pas de puissance imposée : c'est à moi d'appuyer, avec la pente et mes vitesses
+  if (mode === 'route' && chapitre?.duel && /attaque|final/.test(phaseBoss() ?? '')) return undefined;
   if (mode === 'workout' || groupWk || (mode === 'route' && chapitre)) {
     const at = currentStep();
     if (at || mode === 'workout') return at ? Math.round((at.pct / 100) * ftp) : undefined;
@@ -744,6 +749,7 @@ const gapClock = new GapClock();
 let lanes = new Map<string, number>();
 const primePts = new Map<string, number>();
 function resetBots() {
+  if (chapitre?.c.boss) { placerBoss(chapitre.c); return; }
   const myWkg = ftp / profile.weightKg;
   // en groupe, on roule entre vrais cyclistes : pas de partenaires virtuels
   bots = mp.racing ? [] : race ? makeBots(race.n, myWkg * race.level, 0, true) : makeBots(botCount(), myWkg, routeD, routeD < 5);
@@ -757,6 +763,42 @@ function resetBots() {
   primePts.clear();
   primes = route && !groupWk ? makePrimes(detectSegments(route)) : [];
   scenery.setMarkers(route ? [...primes.map((p) => ({ d: p.atM, kind: p.kind === 'climb' ? 'climb' as const : 'sprint' as const, label: p.name })), ...(route.lengthM > 300 ? [{ d: route.lengthM - 2, kind: 'finish' as const, label: 'Arrivée' }] : [])] : []);
+}
+/** Combat de boss : lui et moi, personne d'autre. Le panneau d'arrivée apparaît au dernier sprint. */
+function placerBoss(c: Chapitre) {
+  chapitre!.duel = nouveauDuel(defaites(c));
+  mateLegs.length = 0; gapClock.clear(); lanes = new Map(); primePts.clear(); primes = [];
+  bots = [{ id: BOSS_ID, first: c.gain, name: c.gain, lane: 0, wkg: ftp / profile.weightKg, role: 'sprinteur', d: routeD + 4, v: 0, phase: 0, wkgRel: 1, slot: 4, reserve: 0 }];
+  scenery.setMarkers([]);
+}
+/** Une seconde de combat, une fois ma propre position connue. */
+function tickBoss() {
+  const d = chapitre?.duel, b = bots.find((x) => x.id === BOSS_ID), phase = phaseBoss();
+  if (!d || !b || !route || !phase) return;
+  if (phase === 'final' && d.panneauM === undefined) {
+    d.panneauM = Math.min(route.lengthM - 2, routeD + Math.max(120, virtSpeed * 1.1 * (stepAt(chapitre!.w, elapsed)?.remainingS ?? 30)));
+    scenery.setMarkers([{ d: d.panneauM, kind: 'finish', label: chapitre!.c.boss!.panneau }]);
+  }
+  seconde(d, phase, belt() ? undefined : (live.powerW ?? 0) / Math.max(1, ftp));
+  if (!d.issue && d.panneauM !== undefined) {
+    if (d.vie <= 0) d.issue = 'gagne';
+    else if (phase === 'fini' || routeD >= d.panneauM) d.issue = 'perdu';
+    if (d.issue) toast(d.issue === 'gagne' ? 'Il craque ! Tu passes le panneau devant lui !' : 'Il te bat d’une roue, juste sur le panneau.');
+  }
+  const avant = b.d;
+  b.d = Math.max(0, Math.min(route.lengthM, routeD + d.ecart));
+  b.v = Math.max(0, b.d - avant);
+  b.watts = Math.round(ftp * (phase === 'attaque' || phase === 'final' ? 1.3 : 0.6));
+}
+function renderBoss() {
+  const d = mode === 'route' ? chapitre?.duel : undefined, phase = phaseBoss();
+  $('boss-bar').classList.toggle('hidden', !d);
+  if (!d) return;
+  $('boss-nom').textContent = chapitre!.c.boss!.nom;
+  $('boss-vie').style.width = `${Math.round(d.vie)}%`;
+  $('boss-bar').classList.toggle('attaque', !d.issue && (phase === 'attaque' || phase === 'final'));
+  $('boss-dit').textContent = d.issue === 'gagne' ? 'Battu !' : d.issue === 'perdu' ? 'Il a gagné cette fois' : phase === 'attaque' || phase === 'final'
+    ? belt() ? 'Tiens l’allure !' : `Vise ${Math.round(((d.seuil + 0.3) * ftp) / 5) * 5} W !` : phase === 'oubli' ? 'Il cherche ses affaires, souffle' : 'Il t’observe';
 }
 /** Le lièvre se place juste devant moi (jamais en groupe : on y roule entre vrais cyclistes). */
 function placeHare() {
@@ -1415,7 +1457,7 @@ async function stopRide(quiet = false) {
     renderPlan();
   }
   startedAt = '';
-  const chapFait = !quiet && mode === 'route' && !!chapitre && elapsed >= totalDuration(chapitre.w) * 0.9 ? chapitre.c : null;
+  const chapFait = !quiet && mode === 'route' && !!chapitre && elapsed >= totalDuration(chapitre.w) * 0.9 ? { c: chapitre.c, issue: chapitre.duel?.issue } : null;
   groupWk = null; chapitre = null; endRaceMode(); scenery.setFriends(false);
   group.endRide();
   startLabel();
@@ -1431,7 +1473,7 @@ async function stopRide(quiet = false) {
     }
   }
   renderHistory();
-  if (chapFait) finChapitre(chapFait);
+  if (chapFait) finChapitre(chapFait.c, chapFait.issue);
 }
 
 let lastCda = 0.32;
@@ -1513,6 +1555,7 @@ function simTick() {
     const jumped = Math.abs(routeD - botsAt) > 60; // j'ai changé d'endroit d'un coup (monument choisi)
     botsAt = routeD;
     for (const b of bots) {
+      if (b.id === BOSS_ID) continue; // sa place dépend de la mienne : voir tickBoss
       const g = positionAt(route, b.d).grade;
       const np = nextPrime(b.d);
       const ahead = [...bots.filter((x) => x !== b).map((x) => ({ d: x.d, v: x.v })), { d: routeD, v: virtSpeed }, ...mp.active().map((o) => ({ d: o.d, v: o.speed / 3.6 }))];
@@ -1561,6 +1604,7 @@ function simTick() {
     const pack = group.together ? mp.active().filter((o) => o.speed > 3) : [];
     const keep = pack.length && virtSpeed > 0.8 ? togetherFactor(pack.reduce((a, o) => a + o.d, 0) / pack.length - routeD) : 1;
     routeD = Math.min(route.lengthM, routeD + advanceVirtual(realGrade, cda, massKg * powerUps.massFactor) * keep);
+    tickBoss();
     powerUps.onDistance(routeD);
     passes.push({ id: mp.id, name: 'Toi', from: myFrom, to: routeD, me: true });
     checkPrimes(passes);
@@ -2491,7 +2535,7 @@ for (const box of document.querySelectorAll<HTMLElement>('.hare')) {
 renderHare();
 
 function renderRiders() {
-  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.watts ?? b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : kitFor(b.id) })) : [];
+  const botRiders = mode === 'route' && route ? bots.map((b) => ({ id: b.id, name: b.name, d: b.d, lane: b.lane, power: b.watts ?? b.wkg * profile.weightKg, speed: running ? b.v * (b.pace ?? 1) * 3.6 : 0, at: Date.now(), kit: b.id === HARE_ID ? HARE_KIT : b.id === BOSS_ID ? chapitre?.c.boss?.kit ?? HARE_KIT : kitFor(b.id) })) : [];
   const g = mode === 'route' && route && ghost && $<HTMLInputElement>('ghost-on').checked && (running || elapsed > 0)
     ? [{ id: 'ghost', name: `Fantôme ${ghost.date}`, d: ghost.d[Math.min(elapsed, ghost.d.length - 1)], lane: undefined, power: 0, speed: running ? ((ghost.d[Math.min(elapsed + 1, ghost.d.length - 1)] - ghost.d[Math.min(elapsed, ghost.d.length - 1)]) * 3.6) : 0, at: Date.now(), kit: { base: '#cfe8ff', stripe: '#ffffff', helmet: '#e8f4ff', frame: '#9fb6cc' } }]
     : [];
@@ -2503,7 +2547,8 @@ function renderRiders() {
   const ul = $('mp-list');
   ul.innerHTML = '';
   const board = $('race-board');
-  board.classList.toggle('hidden', mode !== 'route' || !others.length);
+  renderBoss();
+  board.classList.toggle('hidden', mode !== 'route' || !others.length || !!chapitre?.duel);
   document.body.classList.toggle('racing', mode === 'route' && others.length > 0);
   if (mode !== 'route' || !others.length) return;
   const me: RaceRider = { id: mp.id, name: 'Toi', d: routeD, speed: virtSpeed * 3.6, me: true, kit: scenery.overlay.kit };
@@ -3991,8 +4036,8 @@ $('h-today-go').onclick = () => {
 // ---- Mode histoire ----
 const histoire = setupHistoire(() => localStorage.getItem('mpName') ?? '');
 function renderHistoire() {
-  const c = CHAPITRES[0];
-  $('h-histoire-sub').textContent = reussi(c) ? `Chapitre ${c.numero} réussi. La suite arrive.` : `Chapitre ${c.numero} : ${c.nom}`;
+  const c = CHAPITRES.find((x) => !reussi(x));
+  $('h-histoire-sub').textContent = c ? `Chapitre ${c.numero} : ${c.nom}` : `${CHAPITRES.length} chapitres réussis. La suite arrive.`;
 }
 renderHistoire();
 async function lancerChapitre(c: Chapitre) {
@@ -4001,6 +4046,7 @@ async function lancerChapitre(c: Chapitre) {
   selectMode('route');
   showPage('ride');
   chapitre = { c, w: adapte(c.seance, loadPlanProgress()?.adj), pas: -1 };
+  resetBots();
   applyResistance();
   render();
   ready.go();
@@ -4008,9 +4054,9 @@ async function lancerChapitre(c: Chapitre) {
 $('h-histoire').onclick = () => {
   if (startedAt) { toast('Termine d’abord ta sortie en cours.'); return; }
   if (withGroup()) return;
-  const c = CHAPITRES[0];
-  histoire.jouer(c.avant, `Commencer (${Math.round(totalDuration(c.seance) / 60)} min)`, () => void lancerChapitre(c));
+  histoire.choisir((c) => { if (ouvert(c)) histoire.jouer(c.avant, `Commencer (${Math.round(totalDuration(c.seance) / 60)} min)`, () => void lancerChapitre(c), c.boss?.nom); });
 };
+$('hc-fermer').onclick = () => $('chapitres-sheet').classList.add('hidden');
 /** Le récit avance avec la séance, et le chapitre se termine tout seul à la fin. */
 every(1000, () => {
   if (!chapitre || !running || mode !== 'route') return;
@@ -4020,10 +4066,15 @@ every(1000, () => {
   chapitre.pas = at.index;
   toast(esc(chapitre.c.recit[at.index]));
 });
-function finChapitre(c: Chapitre) {
+function finChapitre(c: Chapitre, issue?: Duel['issue']) {
+  if (c.boss && issue !== 'gagne') {
+    compterDefaite(c);
+    histoire.jouer(c.boss.perdu, 'Voir ma sortie', undefined, c.boss.nom);
+    return;
+  }
   gagner(c);
   renderProgress(); renderHistoire();
-  histoire.jouer(c.apres, 'Voir ma sortie');
+  histoire.jouer(c.apres, 'Voir ma sortie', undefined, c.boss?.nom);
 }
 document.querySelector<HTMLButtonElement>('.h-quick [data-q="race"]')!.onclick = () => openRace();
 

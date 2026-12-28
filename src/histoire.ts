@@ -3,8 +3,9 @@
 import { $, esc } from './ui';
 import { loadProgress, saveProgress } from './progress';
 import type { Step, Workout } from './workout';
+import type { Boss, Phase } from './boss';
 
-type Image = 'bar' | 'cadre' | 'pinte' | 'go' | 'escalier' | 'garage';
+type Image = 'bar' | 'cadre' | 'pinte' | 'go' | 'escalier' | 'garage' | 'duel' | 'boss' | 'battu';
 interface Plan {
   img: Image;
   /** partie de l'image visible sur un téléphone tenu droit, de 0 (gauche) à 100 (droite) : début et fin du mouvement */
@@ -12,7 +13,7 @@ interface Plan {
   /** la montée des marches filmée ; l'image reste le secours si le film ne peut pas passer */
   film?: boolean;
   /** qui parle ; sans personne, c'est le narrateur */
-  qui?: 'heros' | 'elle';
+  qui?: 'heros' | 'elle' | 'boss';
   texte: string;
   titre?: string;
   liste?: string[];
@@ -27,6 +28,8 @@ export interface Chapitre {
   seance: Workout;
   /** badge gagné : il débloque la tenue du même nom */
   badge: string; gain: string;
+  /** combat de boss : son rôle à chaque bloc, dans le même ordre que `seance.steps`, et les scènes si je perds */
+  boss?: Boss & { phases: Phase[]; perdu: Plan[] };
 }
 
 const s = (label: string, min: number, from: number, to = from): Step => ({ label, durationS: Math.round(min * 60), from, to });
@@ -45,6 +48,22 @@ const UN: [Step, string][] = [
   [s('Au pied de l’escalier', 2.25, 60), 'Au loin, la cathédrale. Tu vois les marches ? Prépare-toi.'],
   [s('L’escalier !', 1.5, 108), 'L’escalier ! Jusqu’en haut, sans t’arrêter !'],
   [s('Les bras en l’air', 2.5, 55, 40), 'Tu y es. Lève les bras, puis redescends tranquillement.'],
+];
+
+const BOSS = 'La Fusée de la Sarre';
+const DEUX: [Step, Phase, string][] = [
+  [s('Le long de la Sarre', 4, 45, 65), 'route', 'Völklingen, les vieux hauts fourneaux. Quelqu’un s’est calé à côté de toi…'],
+  [s('Il t’observe', 2, 72), 'route', 'Il sourit. Il prépare quelque chose.'],
+  [s('Il attaque !', 0.67, 115), 'attaque', 'Il attaque comme un fou ! Tiens sa roue !'],
+  [s('Sa gourde !', 1.83, 55), 'oubli', 'Il fait demi-tour : il a oublié sa gourde. Souffle.'],
+  [s('Il attaque !', 0.67, 115), 'attaque', 'Le revoilà ! Ne le laisse pas partir !'],
+  [s('Sa chambre à air !', 1.83, 55), 'oubli', 'Sa chambre à air est restée sur la table du salon. Souffle.'],
+  [s('Il attaque !', 0.67, 115), 'attaque', 'Encore lui ! Il commence à fatiguer.'],
+  [s('Son compteur !', 1.83, 55), 'oubli', 'Il cherche son compteur dans toutes ses poches. Bois un coup.'],
+  [s('Il attaque !', 0.67, 115), 'attaque', 'Sa dernière attaque avant le sprint ! Accroche-toi !'],
+  [s('Ses barres !', 2.33, 55), 'oubli', 'Plus rien à manger, il a tout laissé dans la voiture. Prépare ton sprint.'],
+  [s('Sprint !', 0.5, 130), 'final', 'Le panneau Saarlouis ! Sprinte, passe avant lui !'],
+  [s('On discute', 3, 55, 40), 'fini', 'C’est fini. Tourne les jambes, il a déjà une excuse.'],
 ];
 
 export const CHAPITRES: Chapitre[] = [{
@@ -66,7 +85,36 @@ export const CHAPITRES: Chapitre[] = [{
   recit: UN.map((x) => x[1]),
   seance: { id: 'histoire-1', name: 'Chapitre 1 · Le réveil de Cuvry', steps: UN.map((x) => x[0]) },
   badge: 'boxeur', gain: 'Boxeur de Cuvry',
+}, {
+  id: 'histoire-2', numero: 2, nom: BOSS, resume: '20 minutes : quatre attaques à tenir, puis le sprint.',
+  parcours: 'h-sarre',
+  avant: [
+    { img: 'duel', vue: [70, 35], texte: 'Völklingen, au bord de la Sarre. Tu roules tranquille. Derrière toi, un bruit de roue…' },
+    { img: 'boss', vue: [55, 62], qui: 'boss', texte: 'Alors, gamin ? Le premier au panneau Saarlouis !' },
+    { img: 'boss', vue: [62, 55], titre: BOSS, texte: 'Boss du sprint. Quand il attaque, appuie pour vider sa jauge. Son point faible : il a toujours oublié quelque chose.' },
+  ],
+  apres: [
+    { img: 'battu', vue: [30, 45], qui: 'boss', texte: 'Bon… Tu m’as eu. Mais j’avais oublié de gonfler mes pneus !' },
+    { img: 'battu', vue: [45, 30], titre: 'Boss battu', texte: 'Tu gagnes le maillot « La Fusée ». Il t’attend dans ton profil. Au loin, une montagne…' },
+  ],
+  recit: DEUX.map((x) => x[2]),
+  seance: { id: 'histoire-2', name: `Chapitre 2 · ${BOSS}`, steps: DEUX.map((x) => x[0]) },
+  badge: 'fusee', gain: 'La Fusée',
+  boss: {
+    nom: BOSS, panneau: 'Saarlouis', kit: { base: '#d3ee14', stripe: '#14171d', pattern: 'band', helmet: '#f3f5f7', frame: '#d0601c' },
+    phases: DEUX.map((x) => x[1]),
+    perdu: [
+      { img: 'boss', vue: [55, 62], qui: 'boss', texte: 'Trop tard, gamin ! Au fait… tu n’aurais pas vu mes clés ?' },
+      { img: 'duel', vue: [35, 60], titre: 'Revanche ?', texte: 'Il a gagné cette fois. La prochaine, il aura les jambes un peu plus lourdes.' },
+    ],
+  },
 }];
+
+const DEFAITES = 'histoire-defaites:';
+export const defaites = (c: Chapitre) => Number(localStorage.getItem(DEFAITES + c.id)) || 0;
+export const compterDefaite = (c: Chapitre) => localStorage.setItem(DEFAITES + c.id, String(defaites(c) + 1));
+/** Un chapitre s'ouvre quand le précédent est réussi. */
+export const ouvert = (c: Chapitre) => c.numero === 1 || CHAPITRES.filter((x) => x.numero < c.numero).every(reussi);
 
 export const reussi = (c: Chapitre) => loadProgress().badges.includes(c.badge);
 /** Le chapitre est gagné quand on en a roulé au moins 90 %. Rend vrai la première fois. */
@@ -87,13 +135,14 @@ function preparerFilm(): HTMLVideoElement | undefined {
   return v;
 }
 export function setupHistoire(nom: () => string) {
+  let boss = '';
   const box = $('histoire');
   let plans: Plan[] = [], i = 0, timer = 0, fin: (() => void) | undefined, bouton = '', film: HTMLVideoElement | undefined;
 
   function montrer() {
     const p = plans[i], dernier = i === plans.length - 1, prenom = nom().trim();
-    const texte = p.texte.replace('{nom}', prenom || 'champion');
-    const qui = p.qui === 'heros' ? prenom || 'Toi' : '';
+    const texte = p.texte.replace('{nom}', prenom || 'champion').replace(/ ([:!?])/g, '\u00a0$1'); // jamais de « ! » seul en début de ligne
+    const qui = p.qui === 'heros' ? prenom || 'Toi' : p.qui === 'boss' ? boss : '';
     clearTimeout(timer);
     // une image déjà à l'écran n'est pas rechargée : le mouvement repart, sans éclair noir
     $('hi-img').innerHTML = `<img src="./histoire/${p.img}.webp" alt="" style="--de:${p.vue[0]}%;--a:${p.vue[1]}%">`;
@@ -130,7 +179,20 @@ export function setupHistoire(nom: () => string) {
 
   /** Joue des scènes. `apres` : appelé par le bouton de la dernière image ; sans lui, il ferme seulement. */
   return {
-    jouer(p: Plan[], texteBouton: string, apres?: () => void) {
+    /** Liste des chapitres : réussis, ouverts ou encore fermés. */
+    choisir(partir: (c: Chapitre) => void) {
+      const l = $('hc-liste');
+      l.replaceChildren(...CHAPITRES.map((c) => {
+        const b = document.createElement('button'), ok = ouvert(c);
+        b.className = 'h-row'; b.disabled = !ok; b.dataset.chapitre = c.id;
+        b.innerHTML = `<span class="hc-num">${reussi(c) ? '✓' : ok ? c.numero : '🔒'}</span><span><b>${esc(c.boss ? `Boss : ${c.nom}` : c.nom)}</b><small>${esc(ok ? c.resume : `Réussis d’abord le chapitre ${c.numero - 1}.`)}</small></span>`;
+        b.onclick = () => { $('chapitres-sheet').classList.add('hidden'); partir(c); };
+        return b;
+      }));
+      $('chapitres-sheet').classList.remove('hidden');
+    },
+    jouer(p: Plan[], texteBouton: string, apres?: () => void, nomBoss = '') {
+      boss = nomBoss;
       plans = p; i = 0; bouton = texteBouton; fin = apres;
       for (const n of new Set(p.map((x) => x.img))) new Image().src = `./histoire/${n}.webp`;
       film = p.some((x) => x.film) ? preparerFilm() : undefined;
