@@ -69,9 +69,9 @@ export async function termine(p: Page) {
 }
 export interface Sortie { name: string; durationS: number; distanceM: number; avgPower: number; sport?: string; samples: { t: number; power?: number; lat?: number; hr?: number; distance: number }[] }
 /** Les sorties enregistrées sur l'appareil. */
-export const sorties = (p: Page) => p.evaluate(() => new Promise<Sortie[]>((ok, ko) => {
-  const r = indexedDB.open('velo-maison', 1);
+export const sorties = (p: Page, profil = '') => p.evaluate((x) => new Promise<Sortie[]>((ok, ko) => {
+  const r = indexedDB.open(`velo-maison${x}`, 1);
   r.onerror = () => ko(r.error);
   r.onupgradeneeded = () => r.result.createObjectStore('rides', { keyPath: 'id', autoIncrement: true });
   r.onsuccess = () => { const q = r.result.transaction('rides').objectStore('rides').getAll(); q.onsuccess = () => { ok(q.result); r.result.close(); }; };
-})) as Promise<Sortie[]>;
+}), profil) as Promise<Sortie[]>;

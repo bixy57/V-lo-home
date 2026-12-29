@@ -670,3 +670,5 @@ body.lean .boss-bar { width: auto; margin-top: 0; padding: 7px 12px; }
   .hi-bas .big { justify-self: center; width: auto; min-width: 280px; }
 }
 @media (prefers-reduced-motion: reduce) { .hi-img img { animation: none; } }
+#qui-sheet { z-index: 75; } #qui-plus { margin-top: 12px; } #qui-nom { width: 11em; text-align: left; }
+#pi-go { margin-top: 12px; }
