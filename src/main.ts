@@ -4,7 +4,7 @@ import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, Bi
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, icuCalendrier, icuFaites, icuActivites, IcuNewEvent } from './devices';
 import { planIcu, lundiDe, plusJours } from './icuplan';
-import { TYPES, PRIO_AIDE, planSaison, semainesFaites, reunir, prochainBut, sertA, alertes, cocher, partFaite, epreuvesIcu, type Acte, type Epreuve, type Prio, type Saison } from './saison';
+import { TYPES, PRIO_AIDE, planSaison, semainesFaites, reunir, prochainBut, sertA, alertes, cocher, partFaite, epreuvesIcu, ressentir, lireTemps, ecrireTemps, hms, vmaDuMoment, type Acte, type Epreuve, type Prio, type Saison } from './saison';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
@@ -2859,6 +2859,7 @@ function cEstMoi(ou: string): boolean {
 const suitIcu = () => loadPlanProgress()?.planId === 'goal' && !!loadGoalPlan()?.icu;
 const SAISON_VIDE: Saison = { epreuves: [], jours: [0, 1, 2, 3, 5, 6], heures: 8, vma: 14, css: 120 };
 /** Tout ce que la personne a fait : sorties de l'appli et, si le compte est relié, activités d'Intervals.icu. */
+let chronoKm = '';
 let actes: Acte[] = [], actesPrets = false, histoLu = 0;
 let icuLu = 0, icuPanne = '', icuEnCours: Promise<void> | null = null;
 interface WeekMeta { title: string }
@@ -3261,6 +3262,19 @@ function planRow(g: GoalPlan | null, prog: PlanProgress, wi: number, i: number, 
     if (g?.saison) { g.weeks[wi].sessions[i].pasFaite = done || undefined; saveGoalPlan(g); }
     renderPlan();
   });
+  // « C'était comment ? » après une séance dure à pied ou dans l'eau : les allures de la suite s'ajustent
+  if (g?.saison && done && gs.dure && (gs.sport === 'run' || gs.sport === 'swim')) {
+    const sport = gs.sport, q = document.createElement('p'), box = document.createElement('div');
+    q.className = 'hint'; box.className = 'feel';
+    q.textContent = gs.avis ? { facile: 'Trop facile : la suite est un peu plus rapide.', bien: 'Bien dosée : on continue comme ça.', dur: 'Trop dure : la suite est un peu moins rapide.' }[gs.avis] : 'C’était comment ?';
+    if (!gs.avis) for (const [label, avis] of [['Trop facile', 'facile'], ['Bien', 'bien'], ['Trop dur', 'dur']] as const) {
+      const b = document.createElement('button');
+      b.className = 'secondary'; b.textContent = label;
+      b.onclick = () => { g.weeks[wi].sessions[i].avis = avis; saveGoalPlan(g); saisonChange(ressentir(lireSaison(), sport, avis)); };
+      box.append(b);
+    }
+    row.append(q, box);
+  }
   if (g && !g.icu && !done && gs.sport !== 'race') { // sur Intervals.icu, c'est là-bas qu'on déplace
     const move = document.createElement('div');
     move.className = 'chips wrap plan-days hidden';
@@ -3330,6 +3344,13 @@ function saisonChange(s: Saison) {
 }
 let saEdit: Epreuve | null = null, saPrio: Prio = 'A';
 const saIn = (id: string) => $<HTMLInputElement>(id);
+/** Temps visé avant une course à pied, temps réalisé après. */
+function champTemps() {
+  const d = saIn('sa-date').value;
+  $('sa-temps-l').classList.toggle('hidden', TYPES[$<HTMLSelectElement>('sa-format').value]?.genre !== 'run');
+  $('sa-temps-t').textContent = d && d < dayKey(new Date()) ? 'Ton temps' : 'Temps visé (facultatif)';
+}
+$('sa-date').onchange = $('sa-format').onchange = champTemps;
 for (const [k, t] of Object.entries(TYPES)) $<HTMLSelectElement>('sa-format').add(new Option(t.label, k));
 function puces(id: string, list: [string, boolean, string, () => void][]) {
   const el = $(id);
@@ -3349,6 +3370,8 @@ function ouvreEpreuve(e: Epreuve | null) {
   saEdit = e; saPrio = e?.prio ?? 'A';
   saIn('sa-nom').value = e?.nom ?? ''; saIn('sa-date').value = e?.date ?? ''; $<HTMLSelectElement>('sa-format').value = e?.format ?? '10K';
   $('sa-del').classList.toggle('hidden', !e);
+  saIn('sa-temps').value = ecrireTemps(e && e.date < dayKey(new Date()) ? e.fait : e?.vise);
+  champTemps();
   $('sa-form').classList.remove('hidden'); $('sa-add').classList.add('hidden');
   renderPrio();
   $('sa-form').scrollIntoView({ block: 'center' });
@@ -3365,9 +3388,14 @@ $('sa-del').onclick = () => {
 $<HTMLFormElement>('sa-form').onsubmit = (ev) => {
   ev.preventDefault();
   const s = lireSaison(), e: Epreuve = { id: saEdit?.id ?? Date.now().toString(36), nom: saIn('sa-nom').value.trim(), date: saIn('sa-date').value, format: $<HTMLSelectElement>('sa-format').value, prio: saPrio };
+  const passee = e.date < dayKey(new Date()), pied = TYPES[e.format].genre === 'run', tps = saIn('sa-temps').value.trim() ? lireTemps(saIn('sa-temps').value) : undefined;
+  if (pied && saIn('sa-temps').value.trim() && !tps) { toast('Écris le temps comme 48:30 ou 1:45:00.'); return; }
+  if (pied) { e.vise = passee ? saEdit?.vise : tps; e.fait = passee ? tps : undefined; }
   if (!e.nom || !e.date) return;
   if (!saEdit && e.date < dayKey(new Date())) { toast('Cette date est déjà passée.'); return; }
   fermeEpreuve();
+  // une course finie donne les nouvelles allures
+  if (passee && pied && tps) { s.chrono = { km: TYPES[e.format].km!, min: tps }; s.adj = { ...s.adj, run: 0 }; toast('Tes allures sont recalées sur cette course.'); }
   saisonChange({ ...s, epreuves: [...s.epreuves.filter((x) => x.id !== e.id), e].sort((a, b) => a.date.localeCompare(b.date)) });
 };
 $('sa-icu').onclick = async () => {
@@ -3380,12 +3408,13 @@ $('sa-icu').onclick = async () => {
 };
 function renderSaison() {
   const s = lireSaison(), auj = dayKey(new Date()), but = prochainBut(s.epreuves), plan = loadPlanProgress()?.planId === 'goal' ? loadGoalPlan() : null, actif = !!plan?.saison;
+  const libre = !actif && actesPrets && but ? planSaison(s, actes, null)?.plan : null, estim = (actif ? plan!.estim : libre?.estim) ?? {};
   $('sa-intro').classList.toggle('hidden', s.epreuves.length > 0);
   $('sa-list').innerHTML = '';
   for (const e of s.epreuves) {
     const li = document.createElement('li'), b = document.createElement('button'), j = Math.round((Date.parse(e.date) - Date.parse(auj)) / 864e5), pour = sertA(e, s.epreuves);
     b.className = `${e.prio}${j < 0 ? ' passee' : ''}`;
-    b.innerHTML = `<em>${e.prio}</em><span><b>${esc(e.nom)}</b><small>${fmtDate(e.date)} · ${TYPES[e.format]?.court ?? ''}${pour ? `<br>Prépare ${esc(pour.nom)}` : ''}</small></span><i>${j < 0 ? 'passée' : j === 0 ? 'aujourd’hui' : `J-${j}`}</i>`;
+    b.innerHTML = `<em>${e.prio}</em><span><b>${esc(e.nom)}</b><small>${fmtDate(e.date)} · ${TYPES[e.format]?.court ?? ''}${pour ? `<br>Prépare ${esc(pour.nom)}` : ''}${e.fait ? `<br>Fait en ${hms(e.fait)}` : j >= 0 && estim[e.id] ? `<br>Attendu : ${hms(estim[e.id] * 0.98)} à ${hms(estim[e.id] * 1.04)}` : ''}</small></span><i>${j < 0 ? 'passée' : j === 0 ? 'aujourd’hui' : `J-${j}`}</i>`;
     b.setAttribute('aria-label', `Modifier ${e.nom}, priorité ${e.prio}`);
     b.onclick = () => ouvreEpreuve(e);
     li.append(b); $('sa-list').append(li);
@@ -3397,7 +3426,7 @@ function renderSaison() {
   // il prépare ses semaines sur Intervals.icu : on lui donne le cap de la semaine, sans toucher à ses séances
   let cap = '';
   if (but && actesPrets && suitIcu()) {
-    const w = planSaison(s, actes, null)?.plan.weeks[0];
+    const w = libre?.weeks[0];
     if (w) cap = `${w.startDate > auj ? 'Semaine prochaine' : 'Cette semaine'} : ${w.phase.toLowerCase()}, cap sur ${w.vers}. ${expliquePhase(w.phase)}`;
   }
   $('sa-cap').textContent = cap; $('sa-cap').classList.toggle('hidden', !cap);
@@ -3410,11 +3439,22 @@ function renderSaison() {
     if (l.length < 3) toast('Il faut au moins trois jours pour préparer une épreuve.'); else saisonChange({ ...s, jours: l });
   }]));
   champ('sa-heures', String(s.heures)); champ('sa-vma', String(s.vma)); champ('sa-css', `${Math.floor(s.css / 60)}:${String(Math.round(s.css % 60)).padStart(2, '0')}`);
-  const al = actif ? alertes(plan!) : [];
+  champ('sa-chrono', ecrireTemps(s.chrono?.min));
+  $<HTMLSelectElement>('sa-chrono-d').value = s.chrono ? String(s.chrono.km) : chronoKm;
+  $('sa-chrono-l').classList.toggle('hidden', !s.chrono && !chronoKm); $('sa-vma-l').classList.toggle('hidden', !!s.chrono);
+  const vma = vmaDuMoment(s);
+  $('sa-allures').textContent = `Footing vers ${pace(vma * 0.68)}/km, seuil ${pace(vma * 0.88)}/km, VMA ${pace(vma)}/km.${s.chrono ? '' : ' Avec le temps d’une vraie course, ce sera bien plus juste qu’avec une VMA.'}`;
+  const al = actif ? alertes(plan!) : libre ? alertes(libre) : [];
   $('sa-alertes').innerHTML = al.length ? `<div class="warn-t">${al.map(esc).join('<br>')}</div>` : '';
 }
 for (const k of ['bike', 'run', 'swim'] as const) saIn(`sa-${k}`).onchange = () => { const s = lireSaison(); saisonChange({ ...s, saisie: { ...s.saisie, [k]: Math.max(0, Number(saIn(`sa-${k}`).value) || 0) || undefined } }); };
 const borneIn = (id: string, a: number, b: number, si: number) => Math.min(b, Math.max(a, Number(saIn(id).value) || si));
+$('sa-chrono-d').onchange = () => { const s = lireSaison(); chronoKm = $<HTMLSelectElement>('sa-chrono-d').value; saIn('sa-chrono').value = ''; saisonChange({ ...s, chrono: undefined }); };
+saIn('sa-chrono').onchange = () => {
+  const s = lireSaison(), km = Number($<HTMLSelectElement>('sa-chrono-d').value), min = lireTemps(saIn('sa-chrono').value);
+  if (!km || !min || min / km < 2.5 || min / km > 12) { toast('Écris le temps comme 48:30 ou 1:45:00.'); return; }
+  saisonChange({ ...s, chrono: { km, min }, adj: { ...s.adj, run: 0 } });
+};
 saIn('sa-heures').onchange = () => { const s = lireSaison(); saisonChange({ ...s, heures: borneIn('sa-heures', 3, 25, s.heures) }); };
 saIn('sa-vma').onchange = () => { const s = lireSaison(); saisonChange({ ...s, vma: borneIn('sa-vma', 8, 25, s.vma) }); };
 saIn('sa-css').onchange = () => { const s = lireSaison(), v = parsePace100(saIn('sa-css').value); saisonChange({ ...s, css: v >= 60 && v <= 240 ? v : s.css }); };
@@ -4046,7 +4086,7 @@ async function renderToday() {
   const k = wkStats(t.w);
   const hard = Math.max(0, ...t.w.steps.filter((st) => st.durationS >= 10).map((st) => Math.max(st.from, st.to)));
   const zi = gs.sport ? -1 : ZONES.findIndex((z) => hard / 100 <= z.max);
-  const zname = gs.sport === 'run' ? 'Course à pied' : gs.sport === 'swim' ? 'Natation' : gs.sport === 'race' ? 'Jour J' : ZONES[zi].name.replace(/^Z\d /, '');
+  const zname = gs.sport === 'run' ? 'Course à pied' : gs.sport === 'swim' ? 'Natation' : gs.sport === 'gym' ? 'Renforcement' : gs.sport === 'race' ? 'Jour J' : ZONES[zi].name.replace(/^Z\d /, '');
   $('ht-dur').textContent = isFtpTest(t.w) ? '≈ 20 min' : fmtMin(k.t / 60);
   $('ht-zone').textContent = zname;
   const noLoad = gs.sport || isFtpTest(t.w); // le test ne dépend pas de la FTP : sa charge n'est pas connue d'avance
@@ -4467,10 +4507,10 @@ function planEvents(weeksAhead = 4): IcuNewEvent[] {
     if (date < today || date > horizon) return;
     if (prog?.planId === plan.id && prog.done.includes(`${wi}-${i}`)) return;
     const gs = w as GoalSession;
-    const type = gs.sport === 'run' ? 'Run' : gs.sport === 'swim' ? 'Swim' : 'Ride';
+    const type = gs.sport === 'run' ? 'Run' : gs.sport === 'swim' ? 'Swim' : gs.sport === 'gym' ? 'WeightTraining' : 'Ride';
     if (gs.sport === 'race') return;
-    out.push({ date, name: w.name.replace(/^[🏃🏊]\s*/u, ''), type, durationS: totalDuration(w), externalId: `${tag}-${wi}-${i}`,
-      description: type === 'Ride' ? `${icuWorkoutText(w.steps)}${gs.note ? `\n\n${gs.note}` : ''}` : gs.note ?? '' });
+    out.push({ date, name: w.name.replace(/^[🏃🏊💪]\s*/u, ''), type, durationS: totalDuration(w), externalId: `${tag}-${wi}-${i}`,
+      description: type === 'Ride' ? `${icuWorkoutText(w.steps)}${gs.note ? `\n\n${gs.note}` : ''}` : [gs.note, gs.icu].filter(Boolean).join('\n\n') });
   }));
   return out;
 }

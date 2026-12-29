@@ -498,7 +498,7 @@ html[data-theme='light'] .search { background: #fff; }
 .plan-week > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 12px 0; } .plan-week > summary b { font: 600 1.2rem/1.15 var(--num); white-space: nowrap; } .plan-week > summary small { text-align: right; }
 .plan-row { border-top: 1px solid var(--line); } .plan-row > summary { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 0; } .plan-row > summary > span { flex: 1; min-width: 0; } .plan-row b { display: block; line-height: 1.25; } .plan-row .effort { font-size: .82rem; }
 .plan-row .day { width: 38px; font-style: normal; font-weight: 600; color: var(--muted); } .plan-row.next .day { color: var(--accent); } .plan-row.done summary, .plan-row.missed summary { opacity: .6; } .plan-row.done b { text-decoration: line-through; }
-.plan-row.run b { color: var(--ok); } .plan-row.swim b { color: var(--accent2); } .plan-row.race b { color: var(--accent); }
+.plan-row.run b { color: var(--ok); } .plan-row.swim b { color: var(--accent2); } .plan-row .feel { margin-bottom: 14px; } .plan-row.race b { color: var(--accent); }
 .plan-row canvas { width: 100%; height: 56px; display: block; margin-bottom: 8px; } .plan-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .plan-acts button { flex: 1 1 auto; } .plan-acts .main { flex-basis: 100%; background: var(--sign); color: var(--on-sign); } .plan-row .plan-days { margin-bottom: 14px; } .plan-row .plan-days.hidden { display: none; }
 #sum-feel:not(:empty) { margin: 14px 0; } #sum-feel h3 { font: 600 1.35rem/1.15 var(--num); margin-bottom: 10px; } .feel { display: flex; gap: 8px; } .feel button { flex: 1; padding: 8px 6px; }
 

@@ -214,8 +214,8 @@ export function fmt(min: number) {
 // ---- Course à pied (triathlon) ----
 /** Allure (min:s /km) à un % de la VMA. */
 export function pace(vmaKmh: number, pct: number) {
-  const sPerKm = 3600 / (vmaKmh * (pct / 100));
-  return `${Math.floor(sPerKm / 60)}:${String(Math.round(sPerKm % 60)).padStart(2, '0')}/km`;
+  const sPerKm = Math.round(3600 / (vmaKmh * (pct / 100)));
+  return `${Math.floor(sPerKm / 60)}:${String(sPerKm % 60).padStart(2, '0')}/km`;
 }
 export type RunKind = 'footing' | 'longue' | 'seuil' | 'vma' | 'allure' | 'enchainement' | 'activation';
 export function runSession(kind: RunKind, id: string, min: number, vma: number, k: number, racePace: number): Workout & { sport: 'run'; note: string } {
@@ -263,7 +263,7 @@ const SWIM_DAYS = [0, 3, 4];
 const DAY = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 export const dayName = (d?: number) => (d === undefined ? '' : DAY[d]);
 
-export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race'; note?: string; /** test FTP placé dans le plan */ test?: boolean; /** course à pied et natation : distance prévue */ km?: number; /** épreuve d'un plan de saison */ prio?: 'A' | 'B' | 'C'; /** décochée à la main : l'historique ne la recoche pas */ pasFaite?: boolean };
+export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race' | 'gym'; note?: string; /** test FTP placé dans le plan */ test?: boolean; /** course à pied et natation : distance prévue */ km?: number; /** épreuve d'un plan de saison */ prio?: 'A' | 'B' | 'C'; /** décochée à la main : l'historique ne la recoche pas */ pasFaite?: boolean; /** séance écrite pour Intervals.icu, avec ses allures */ icu?: string; /** effort dur : on demande comment c'était */ dure?: boolean; avis?: 'facile' | 'bien' | 'dur' };
 export interface GoalWeek {
   phase: string;
   /** plan de saison : épreuve préparée */
@@ -288,6 +288,8 @@ export interface GoalPlan {
   simple?: Choix;
   /** saison à plusieurs épreuves A, B, C (saison.ts) */
   saison?: Saison;
+  /** temps attendus aux épreuves de course à pied, en minutes, par épreuve */
+  estim?: Record<string, number>;
   /** recopié du calendrier Intervals.icu, refait à chaque lecture (icuplan.ts) */
   icu?: boolean;
   /** plan simple : raceDate est le jour de la dernière séance, le reste est vide */

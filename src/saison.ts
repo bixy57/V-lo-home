@@ -1,14 +1,15 @@
 // Plan de saison : plusieurs épreuves classées A, B ou C, et une préparation qui part de ce que la personne a vraiment fait.
 // A : on prépare la saison pour elle, on arrive reposé. B : on s'allège un peu avant. C : elle remplace une séance dure.
 // Règles seulement, sans réseau ni page : tout se teste à part.
-import { build, FORMATS, fmt, pace, runSession, swimSession, swimWeek, type GoalPlan, type GoalSession, type GoalWeek, type Kind } from './goalplan';
+import { build, FORMATS, fmt, pace, runSession, type GoalPlan, type GoalSession, type GoalWeek } from './goalplan';
+import { enchaine, footing, longue as sortieLongue, nage, qualite, renfo, temps, velo, veloLong, vmaDe, type Chrono, type Nage, type Qualite, type Velo } from './seances';
 import { FORMAT_MIN, TRI_VOLUME } from './goalfit';
 import { lundiDe, plusJours, type IcuEvent } from './icuplan';
 import type { PlanProgress } from './workout';
 
 export type Prio = 'A' | 'B' | 'C';
 export type Sport = 'bike' | 'run' | 'swim';
-export interface Epreuve { id: string; nom: string; date: string; format: string; prio: Prio }
+export interface Epreuve { id: string; nom: string; date: string; format: string; prio: Prio; /** temps visé, puis temps réalisé, en minutes (course à pied) */ vise?: number; fait?: number }
 export const PRIO_AIDE: Record<Prio, string> = {
   A: 'Un grand objectif : tout le plan est construit pour lui, avec un vrai repos avant.',
   B: 'Un objectif important : quelques jours plus légers avant, sans casser la préparation.',
@@ -68,6 +69,10 @@ export interface Saison {
   heures: number;
   vma: number;
   css: number; // s/100 m
+  /** course récente : toutes les allures à pied en découlent ; sans elle, on part de la VMA saisie */
+  chrono?: Chrono;
+  /** correction des allures d'après le ressenti, en % (négatif = moins vite) */
+  adj?: { run?: number; swim?: number };
   /** volume d'avant le plan, saisi quand l'historique ne le voit pas */
   saisie?: Partial<Volume>;
   /** premier lundi du plan ; les phases sont comptées à partir de là */
@@ -75,7 +80,10 @@ export interface Saison {
   /** dernière semaine recalculée */
   recale?: string;
 }
-const vRun = (s: Saison) => s.vma * 0.68, vSwim = (s: Saison) => 360 / (s.css + 12); // km/h à allure facile, pauses comprises
+/** VMA du moment : tirée du chrono s'il y en a un, corrigée par le ressenti. */
+export const vmaDuMoment = (s: Saison) => (s.chrono ? vmaDe(s.chrono) : s.vma) * (1 + (s.adj?.run ?? 0) / 100);
+const cssDuMoment = (s: Saison) => s.css * (1 - (s.adj?.swim ?? 0) / 100);
+const vRun = (s: Saison) => vmaDuMoment(s) * 0.68, vSwim = (s: Saison) => 360 / (s.css + 12); // km/h à allure facile, pauses comprises
 
 /**
  * Niveau du moment : moyenne des quatre meilleures semaines sur six, baissée si les dernières sont vides.
@@ -167,38 +175,43 @@ function borne(v: Volume, s: Saison, genre: Type['genre']): Volume {
 
 // ---------- Séances ----------
 interface Projet { x: GoalSession; sport: Sport; min: number; dur: boolean; long: boolean; /** enchaîné : même jour que la sortie longue à vélo */ colle?: boolean }
+const allure = (v: number) => pace(v, 100);
+export const hms = (min: number) => { const x = Math.round(min); return x >= 60 ? `${Math.floor(x / 60)} h ${String(x % 60).padStart(2, '0')}` : `${x} min`; };
 const cinq = (m: number) => Math.round(m / 5) * 5;
 const duree = (x: GoalSession) => x.steps.reduce((t, y) => t + y.durationS, 0) / 60;
 
-type Pied = 'footing' | 'longue' | 'seuil' | 'vma' | 'allure';
-function pied(kind: Pied, id: string, min: number, s: Saison, e: Epreuve, phase: string): GoalSession {
-  const f = pace(s.vma, 68), t = typeDe(e), a = pace(s.vma, t.vma), quoi = `allure ${t.court}`;
-  const mk = (nom: string, note: string): GoalSession => ({ id, name: `🏃 ${nom}`, sport: 'run', note, km: Math.round((min / 60) * vRun(s) * 10) / 10, steps: [{ label: 'Course à pied', durationS: min * 60, from: 0, to: 0 }] });
-  const bloc = (l: number, rec: number, max: number) => { const place = Math.max(l, min - 25), n = Math.min(max, Math.max(1, Math.floor(place / (l + rec)))); return n; };
-  if (kind === 'longue') {
-    const vite = t.genre === 'run' && t.km! > 15 && /Spécifique|Pré/.test(phase) && min >= 80 ? cinq(min * (/Pré/.test(phase) ? 0.35 : 0.25)) : 0;
-    return vite ? mk(`Sortie longue ${fmt(min)}, dont ${vite} min à ${quoi}`, `${min - vite - 10} min faciles à ${f}, puis ${vite} min à ${a}, et 10 min au calme. Bois et mange comme le jour de la course.`)
-      : mk(`Sortie longue ${fmt(min)}`, `Tout facile, autour de ${f} : tu dois pouvoir parler.`);
-  }
-  if (kind === 'seuil') { const l = min >= 60 ? 8 : 6, n = bloc(l, 2, 4); return mk(`Seuil ${n} × ${l} min`, `15 min faciles, ${n} × ${l} min à ${pace(s.vma, 86)} avec 2 min trottinées entre, puis retour au calme jusqu’à ${fmt(min)}.`); }
-  if (kind === 'vma') { const n = bloc(1, 1, 12); return mk(`VMA ${n} × 1 min`, `15 min faciles, ${n} × 1 min à ${pace(s.vma, 100)} avec 1 min trottinée entre, puis retour au calme jusqu’à ${fmt(min)}.`); }
-  if (kind === 'allure') { const l = min >= 60 ? 12 : 8, n = bloc(l, 3, 3); return mk(`${quoi[0].toUpperCase()}${quoi.slice(1)} ${n} × ${l} min`, `15 min faciles, ${n} × ${l} min à ${a} avec 3 min trottinées entre, puis retour au calme jusqu’à ${fmt(min)}.`); }
-  return mk(`Footing ${fmt(min)}`, `Facile, autour de ${f}.`);
+/**
+ * Temps attendu à une course à pied : le chrono (ou la VMA), allongé selon les kilomètres par semaine,
+ * avec un progrès prudent de 0,15 % par semaine d'entraînement, 3 % au plus.
+ */
+function attendu(e: Epreuve, s: Saison, kmSem: number, semaines: number): number {
+  const c = s.chrono ?? { km: 10, min: (10 / (s.vma * 0.88)) * 60 };
+  return temps(c, typeDe(e).km!, kmSem) * (1 - Math.min(0.03, 0.0015 * Math.max(0, semaines)));
 }
-function jourJ(e: Epreuve, id: string, s: Saison): GoalSession {
+interface Cap { v: number; nom: string; km: number }
+/** Allure de course à travailler. Un temps visé trop ambitieux est ramené à 3 % sous ce qui est attendu. */
+function allureDe(e: Epreuve, s: Saison, et: Etat): Cap {
+  const t = typeDe(e), vma = vmaDuMoment(s);
+  if (t.genre === 'bike') return { v: vma * 0.8, nom: '10 km', km: 10 };
+  const att = et.estim[e.id] ?? (t.km! / (vma * (t.vma / 100))) * 60;
+  if (t.genre === 'run') return { v: (t.km! / Math.max(e.vise ?? att, att * 0.97)) * 60, nom: t.court, km: t.km! };
+  return { v: vma * (t.vma / 100), nom: t.court, km: t.km! };
+}
+function jourJ(e: Epreuve, id: string, s: Saison, cap: Cap): GoalSession {
   const t = typeDe(e), f = FORMATS.find((x) => x.id === e.format);
-  const min = (f?.defaultTimeMin ?? 0) + (t.genre === 'bike' ? 0 : (t.km! / (s.vma * (t.vma / 100))) * 60) + (TRI_VOLUME[e.format] ? TRI_VOLUME[e.format].swimRaceKm / vSwim(s) * 60 : 0);
+  const min = (f?.defaultTimeMin ?? 0) + (t.genre === 'bike' ? 0 : (t.km! / cap.v) * 60) + (TRI_VOLUME[e.format] ? TRI_VOLUME[e.format].swimRaceKm / vSwim(s) * 60 : 0);
   const note = { A: 'Ton grand objectif. Tu arrives reposé : pars prudemment, et profite.', B: 'Un objectif important : donne ce que tu as, le plan prévoit la récupération.', C: 'Une course de préparation : fais-la comme une séance dure, sans chercher le record, et note ce qui a marché.' }[e.prio];
-  return { id, name: `🏁 ${e.nom}`, sport: 'race', prio: e.prio, note, steps: [{ label: t.court, durationS: Math.round(min) * 60, from: 0, to: 0 }] };
+  const plan = t.genre === 'run' ? ` Allure conseillée : ${allure(cap.v)}, soit ${hms(min)}. Retiens-toi au premier ${t.km! > 30 ? 'tiers' : 'quart'}.` : '';
+  return { id, name: `🏁 ${e.nom}`, sport: 'race', prio: e.prio, note: note + plan, steps: [{ label: t.court, durationS: Math.round(min) * 60, from: 0, to: 0 }] };
 }
 
-interface Etat { v: Volume; longRun: number; longBike: number; dimancheDur: boolean }
+interface Etat { v: Volume; longRun: number; longBike: number; dimancheDur: boolean; estim: Record<string, number>; /** plus gros total d'heures déjà atteint */ pic: number }
 function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Etat): GoalWeek {
   const t = typeDe(c.but), genre = t.genre, tri = genre === 'tri', monte = /Fond|Spéc|Pré/.test(c.phase), k = c.k;
   const course = c.courses[c.courses.length - 1], rd = course ? jours(c.lundi, course.date) : -1;
   let no = 0;
   const id = () => `s${wi}-${sel}-${no++}`;
-  const liste: Projet[] = [];
+  const liste: Projet[] = [], vma = vmaDuMoment(s), css = cssDuMoment(s), cap = allureDe(c.but, s, et);
   const run = c.apres && typeDe(c.apres).longRun >= 100 ? 0 : v.run; // après un marathon ou un L : une semaine sans courir
   const nb: Volume = { run: run < 3 ? 0 : run < 12 ? 1 : run < 25 ? 2 : run < 42 ? 3 : 4, bike: v.bike < 0.5 ? 0 : v.bike < 1.25 ? 1 : v.bike < 3.25 ? 2 : v.bike < 6 ? 3 : v.bike < 9 ? 4 : 5, swim: v.swim < 0.5 ? 0 : v.swim < 2 ? 1 : v.swim < 4.5 ? 2 : 3 };
   const place = s.jours.length + (tri ? Math.min(3, s.jours.length - 1) : 1) - c.courses.length;
@@ -206,53 +219,65 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
 
   if (c.phase === 'Course') {
     // chaque sport une fois, court et facile, puis on réveille les jambes la veille
-    if (nb.run) liste.push({ x: pied('footing', id(), cinq(Math.min(40, Math.max(25, (run / vRun(s)) * 60 * 0.6))), s, c.but, c.phase), sport: 'run', min: 35, dur: false, long: false });
+    if (nb.run) liste.push({ x: footing(id(), cinq(Math.min(40, Math.max(25, (run / vRun(s)) * 60 * 0.6))), vma, true), sport: 'run', min: 35, dur: false, long: false });
     if (nb.bike) liste.push({ x: build('endurance', id(), cinq(Math.min(60, Math.max(30, v.bike * 30))), 70, 0), sport: 'bike', min: 45, dur: false, long: false });
-    if (nb.swim) liste.push({ x: { ...swimSession('technique', id(), 1, s.css, 0, false), km: 1 }, sport: 'swim', min: 20, dur: false, long: false });
+    if (nb.swim) liste.push({ x: nage('technique', id(), 1, css, 0, wi, false), sport: 'swim', min: 20, dur: false, long: false });
   } else {
     // --- course à pied
     if (nb.run) {
       const tot = (run / vRun(s)) * 60;
       const longue = !c.courses.length && c.phase !== 'Récupération' && nb.run >= 2;
-      const part = nb.run >= 4 ? 0.38 : nb.run === 3 ? 0.45 : 0.6;
+      const part = nb.run < 3 ? 0.6 : cap.km > 30 && genre === 'run' ? 0.5 : nb.run === 3 ? 0.45 : 0.38; // marathon : la sortie longue fait la moitié du volume, comme dans les plans étudiés
       let l = longue ? Math.min(t.longRun, tot * part, monte ? Math.max(45, et.longRun + 12) : et.longRun * 0.7) : 0;
       l = l ? Math.max(30, cinq(l)) : 0;
       if (monte && l) et.longRun = Math.max(et.longRun, l);
       const reste = nb.run - (l ? 1 : 0), autre = reste ? Math.min(c.phase === 'Récupération' ? 45 : 75, Math.max(25, cinq((tot - l) / reste))) : 0;
-      if (l) liste.push({ x: pied('longue', id(), l, s, c.but, c.phase), sport: 'run', min: l, dur: false, long: true });
-      const q: Pied | null = c.courses.length || c.phase === 'Récupération' || c.phase === 'Semaine légère' || autre < 35 ? null
-        : c.phase === 'Affûtage' || /Pré/.test(c.phase) ? 'allure' : c.phase === 'Fondamentale' ? (wi % 2 ? 'vma' : 'seuil') : wi % 2 ? 'allure' : 'seuil';
-      for (let i = 0; i < reste; i++) { const dur = i === 0 && !!q && nb.run >= 2; liste.push({ x: pied(dur ? q! : 'footing', id(), autre, s, c.but, c.phase), sport: 'run', min: autre, dur, long: false }); }
+      // course longue : une sortie sur deux à allure course, puis chaque semaine à l'approche ; sinon facile ou progressive
+      const vise = genre === 'run' && cap.km > 15, sorte = !monte || c.phase === 'Fondamentale' ? (monte && wi % 2 ? 'progressive' : 'facile') : vise && (/Pré/.test(c.phase) || wi % 2 === 0) ? 'allure' : wi % 2 ? 'facile' : 'progressive';
+      if (l) liste.push({ x: sortieLongue(id(), l, vma, sorte, /Pré/.test(c.phase) ? 0.4 : 0.28, cap), sport: 'run', min: l, dur: false, long: true });
+      const loin = cap.km > 15, menuPied: Qualite[] = c.phase === 'Affûtage' ? ['allure'] : c.phase === 'Fondamentale' ? ['cotes', 'seuil', 'trente', 'fartlek']
+        : /Pré/.test(c.phase) ? (loin ? ['allure', 'seuil'] : ['allure', 'vo2']) : loin ? ['seuil', 'vo2', 'allure', 'tempo'] : ['vo2', 'seuil', 'trente', 'allure'];
+      const q = c.courses.length || c.phase === 'Récupération' || c.phase === 'Semaine légère' || autre < 35 || nb.run < 2 ? null : menuPied[wi % menuPied.length];
+      // les footings ne se ressemblent pas : un plus court, un plus long, des lignes droites sur l'un d'eux
+      const poidsF = reste - (q ? 1 : 0) >= 2 ? [0.8, 1.2, 1] : [1];
+      for (let i = 0; i < reste; i++) {
+        const dur = i === 0 && !!q, j = i - (q ? 1 : 0), min = dur ? autre : Math.max(25, cinq(autre * (poidsF[j] ?? 1)));
+        const x = dur ? qualite(q!, id(), min, vma, c.phase === 'Affûtage' ? 0.1 : k, cap) : footing(id(), min, vma, j === 0 && c.phase !== 'Récupération');
+        liste.push({ x, sport: 'run', min, dur, long: false });
+      }
     }
     // --- vélo
     if (nb.bike) {
       const tot = v.bike * 60, f = FORMATS.find((x) => x.id === c.but.format), race = f ? f.sustainablePct - (tri ? 4 : 0) : 75;
       const longue = genre !== 'run' && nb.bike >= 2 && !c.courses.length && c.phase !== 'Récupération';
-      let l = longue ? Math.min(t.longBike, tot * (nb.bike >= 4 ? 0.4 : nb.bike === 3 ? 0.5 : 0.62), monte ? Math.max(75, et.longBike + 20) : et.longBike * 0.7) : 0;
+      let l = longue ? Math.min(t.longBike, tot * (nb.bike >= 4 ? 0.45 : nb.bike === 3 ? 0.55 : 0.65), monte ? Math.max(75, et.longBike + 20) : et.longBike * 0.7) : 0;
       l = l ? Math.max(45, cinq(l)) : 0;
       if (monte && l) et.longBike = Math.max(et.longBike, l);
       const reste = nb.bike - (l ? 1 : 0), autre = reste ? Math.min(120, Math.max(30, cinq((tot - l) / reste))) : 0;
-      if (l) liste.push({ x: build(c.phase === 'Fondamentale' || !monte ? 'endurance' : 'longue', id(), l, race, k), sport: 'bike', min: l, dur: false, long: true });
+      if (l) liste.push({ x: veloLong(id(), l, race, k, monte && c.phase !== 'Fondamentale'), sport: 'bike', min: l, dur: false, long: true });
       const court = !!f && f.defaultTimeMin <= 80;
-      const menu: Kind[] = c.courses.length || c.phase === 'Récupération' ? [] : c.phase === 'Semaine légère' ? ['test'] : c.phase === 'Affûtage' ? (genre === 'run' ? [] : ['allure'])
-        : genre === 'run' ? (c.phase === 'Fondamentale' ? ['sweetspot'] : ['tempo'])
-          : c.phase === 'Fondamentale' ? [(['force', 'tempo', 'sweetspot'] as Kind[])[wi % 3], 'tempo'] : c.phase === 'Spécifique' ? [wi % 2 ? 'seuil' : 'allure', court ? 'vo2' : 'sweetspot'] : ['allure', court ? 'vo2' : 'seuil'];
+      const tourne = (l: (Velo | 'allure')[], plus = 0) => l[(wi + plus) % l.length];
+      const menu: (Velo | 'allure' | 'test')[] = c.courses.length || c.phase === 'Récupération' ? [] : c.phase === 'Semaine légère' ? ['test'] : c.phase === 'Affûtage' ? (genre === 'run' ? [] : ['allure'])
+        : genre === 'run' ? [tourne(['sweetspot', 'force', 'tempo'])]
+          : c.phase === 'Fondamentale' ? [tourne(['force', 'sweetspot', 'trente', 'tempo']), tourne(['tempo', 'force', 'sweetspot'])]
+            : court ? [tourne(['seuil', 'pma', 'dessus', 'trente']), tourne(['allure', 'seuil', 'sweetspot'])] : [tourne(['seuil', 'dessus', 'allure', 'pma']), tourne(['sweetspot', 'allure', 'tempo'])];
       const nq = nb.bike < 2 ? 0 : genre !== 'run' && nb.bike >= 4 ? 2 : 1;
       for (let i = 0; i < reste; i++) {
         const q = i < nq ? menu[i] : undefined;
-        const x: GoalSession = build(q ?? (c.phase === 'Récupération' ? 'recup' : 'endurance'), id(), autre, race, c.phase === 'Affûtage' ? 0.3 : k);
+        const kk = c.phase === 'Affûtage' ? 0.3 : k, x: GoalSession = q && q !== 'allure' && q !== 'test' ? velo(q, id(), autre, kk) : build(q ?? (c.phase === 'Récupération' ? 'recup' : 'endurance'), id(), autre, race, kk);
         liste.push({ x, sport: 'bike', min: duree(x), dur: !!q, long: false });
       }
-      if (tri && l && nb.run && /Spéc|Pré/.test(c.phase)) { const m = 10 + cinq(k * 10); liste.push({ x: { ...runSession('enchainement', id(), m, s.vma, k, t.vma), km: Math.round((m / 60) * vRun(s) * 10) / 10 }, sport: 'run', min: m, dur: false, long: false, colle: true }); }
+      if (tri && l && nb.run && (/Spéc|Pré/.test(c.phase) || (c.phase === 'Fondamentale' && wi % 2 === 0))) { const m = 10 + cinq(k * 10); liste.push({ x: enchaine(id(), m, vma, cap), sport: 'run', min: m, dur: false, long: false, colle: true }); }
     }
     // --- natation
     if (nb.swim) {
-      const phase = c.courses.length ? 'Récupération' : c.phase === 'Fondamentale' ? (k < 0.3 ? 'Fondamentale 1' : 'Fondamentale 3') : c.phase === 'Spécifique' ? 'Spécifique 2' : c.phase === 'Semaine légère' ? 'Récupération' : c.phase;
-      const km = Math.max(0.8, Math.round((v.swim / nb.swim) * 10) / 10);
-      for (const q of swimWeek(phase).slice(0, nb.swim)) {
-        const type = q === 'css' && (liste.filter((p) => p.dur).length >= 3 || !tri) ? 'endurance' : q;
-        const x = swimSession(type, id(), km, s.css, k, c.but.format !== 'S' && k > 0.5 && tri);
-        liste.push({ x: { ...x, km }, sport: 'swim', min: duree(x), dur: type === 'css', long: false });
+      const km = Math.max(0.8, Math.round((v.swim / nb.swim) * 10) / 10), dures = liste.filter((p) => p.dur).length;
+      const css2: Nage = tri && dures < 3 ? 'css' : 'endurance';
+      const menuEau: Nage[] = c.courses.length || c.phase === 'Récupération' ? ['technique', 'endurance', 'technique'] : c.phase === 'Semaine légère' ? [tri ? 'test' : 'technique', 'technique', 'endurance']
+        : c.phase === 'Affûtage' ? [css2, 'technique', 'technique'] : c.phase === 'Fondamentale' ? (nb.swim > 1 ? ['technique', css2, 'endurance'] : [wi % 2 ? css2 : 'technique']) : nb.swim > 1 ? [css2, tri ? 'course' : 'technique', 'technique'] : [wi % 2 && tri ? 'course' : css2];
+      for (const [i, q] of menuEau.slice(0, nb.swim).entries()) {
+        const x = nage(q, id(), km, css, c.phase === 'Affûtage' ? 0 : k, wi + i, tri && c.but.format !== 'S' && k > 0.5 && ['05', '06', '07', '08', '09'].includes(c.lundi.slice(5, 7)));
+        liste.push({ x, sport: 'swim', min: duree(x), dur: q === 'css', long: false });
       }
     }
   }
@@ -287,7 +312,12 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
     ? { x: runSession('activation', id(), 20, s.vma, k, t.vma), sport: 'run', min: 20, dur: false, long: false, j: rd - 1 }
     : { x: build('activation', id(), 30, 90, 0), sport: 'bike', min: 30, dur: false, long: false, j: rd - 1 });
   et.dimancheDur = pose.some((p) => p.j === 6 && gros(p)) || rd === 6;
-  const sessions: GoalSession[] = [...pose.map((p) => ({ ...p.x, day: p.j })), ...c.courses.map((e) => ({ ...jourJ(e, id(), s), day: jours(c.lundi, e.date) }))];
+  const sessions: GoalSession[] = [...pose.map((p) => ({ ...p.x, day: p.j, ...(p.dur ? { dure: true } : {}) })), ...c.courses.map((e) => ({ ...jourJ(e, id(), s, allureDe(e, s, et)), day: jours(c.lundi, e.date) }))];
+  // renforcement : une fois par semaine en construction, un jour de séance dure ou facile, jamais la veille d'une grosse séance ni d'une course
+  if (monte && !c.courses.length) {
+    const cout = (j: number) => (pose.some((p) => p.j === j + 1 && gros(p)) ? 10 : 0) + (pose.some((p) => p.j === j && p.long) ? 10 : 0) + (pose.some((p) => p.j === j) ? 0 : 6) + pose.filter((p) => p.j === j).length;
+    sessions.push({ ...renfo(id(), wi), day: libres.reduce((a, b) => (cout(b) < cout(a) ? b : a)) });
+  }
   sessions.sort((a, b) => a.day! - b.day!);
   return semaine(c, sessions);
 }
@@ -312,13 +342,19 @@ export function planSaison(s0: Saison, actes: Acte[], avant: { plan: GoalPlan; p
   const done = vieux?.prog.done ?? [], n0 = niveau(s, actes, ce < origine ? origine : ce, vieux?.plan, done);
   const futurs = s.epreuves.filter((e) => e.date >= today), tri = futurs.some((e) => typeDe(e).genre === 'tri');
   const base: Volume = { bike: n0.bike, run: n0.run, swim: n0.swim };
-  const et: Etat = { v: { ...base }, longRun: Math.max(40, n0.longRun), longBike: Math.max(60, n0.longBike), dimancheDur: false };
+  const et: Etat = { v: { ...base }, longRun: Math.max(40, n0.longRun), longBike: Math.max(60, n0.longBike), dimancheDur: false, estim: {}, pic: heuresDe(base, s) };
+  for (const e of futurs) if (typeDe(e).genre === 'run') {
+    const sem = jours(ce, e.date) / 7, but = CAP_KM[e.format] ?? 30;
+    et.estim[e.id] = attendu(e, s, Math.max(base.run, Math.min(but, Math.max(8, base.run) * 1.08 ** (sem * 0.6))), sem);
+  }
   const sel = Math.floor(now.getTime() / 1000).toString(36);
   const neuves = cases.slice(de).map((c, i) => {
     if (/Fond|Spéc|Pré/.test(c.phase)) {
-      const but = cible(c, base, tri);
-      for (const k of SPORTS) if (but[k] > 0) et.v[k] = but[k] > et.v[k] ? Math.min(but[k], Math.max(et.v[k] * (i ? HAUSSE[k] : 1), Math.min(DEPART[k], but[k]))) : Math.max(but[k], et.v[k] * 0.85);
+      // après un marathon, les heures libérées par la course vont au vélo : la charge totale, elle, ne dépasse pas ce qui a déjà été tenu
+      const but = cible(c, base, tri), hausse = (k: Sport) => (k === 'bike' && heuresDe(et.v, s) < et.pic * 0.92 ? 1.16 : HAUSSE[k]);
+      for (const k of SPORTS) if (but[k] > 0) et.v[k] = but[k] > et.v[k] ? Math.min(but[k], Math.max(et.v[k] * (i ? hausse(k) : 1), Math.min(DEPART[k], but[k]))) : Math.max(but[k], et.v[k] * 0.85);
       et.v = borne(et.v, s, typeDe(c.but).genre);
+      et.pic = Math.max(et.pic, heuresDe(et.v, s));
     }
     const b = borne(et.v, s, typeDe(c.but).genre);
     return composer(c, de + i, sel, s, { bike: b.bike * c.ratio, run: b.run * c.ratio, swim: b.swim * c.ratio }, et);
@@ -335,10 +371,15 @@ export function planSaison(s0: Saison, actes: Acte[], avant: { plan: GoalPlan; p
     neuves[0].sessions.forEach((x, i) => { if (garde[i]?.fait || (x.sport === 'race' && fini.includes(x.name))) coche.push(`${de}-${i}`); });
   }
   weeks.push(...neuves);
+  // pas de temps annoncé quand les sorties longues restent trop courtes pour l'épreuve : il serait trompeur
+  for (const e of futurs) {
+    const max = Math.max(0, ...weeks.filter((w) => w.startDate < e.date).flatMap((w) => w.sessions).filter((x) => x.sport === 'run').map(duree));
+    if (typeDe(e).longRun >= 100 && max < typeDe(e).longRun * 0.75) delete et.estim[e.id];
+  }
   const grands = futurs.filter((e) => e.prio === 'A');
   return {
     plan: {
-      id: 'goal', name: 'Ma saison', saison: s, weeks, input: { raceDate: s.epreuves.map((e) => e.date).sort().pop()! },
+      id: 'goal', name: 'Ma saison', saison: s, estim: et.estim, weeks, input: { raceDate: s.epreuves.map((e) => e.date).sort().pop()! },
       description: `Préparation de ${(grands.length ? grands : futurs).map((e) => e.nom).join(' et ')}.`,
     },
     prog: { planId: 'goal', startedAt: vieux?.prog.startedAt ?? now.toISOString(), done: coche, adj: vieux?.prog.adj, mot: undefined },
@@ -363,6 +404,7 @@ export function alertes(g: GoalPlan): string[] {
     if (t.genre !== 'bike' && t.longRun >= 100 && max('run') < t.longRun * 0.75) out.push(`${e.nom} : avec ton volume actuel, ta plus longue sortie à pied n’ira qu’à ${fmt(max('run'))}. Vise de finir, pas un temps.`);
     if (t.genre !== 'run' && max(undefined) < t.longBike * 0.7) out.push(`${e.nom} : ta plus longue sortie à vélo n’ira qu’à ${fmt(max(undefined))}. Plus d’heures par semaine aideraient.`);
   }
+  for (const e of eps) { const x = g.estim?.[e.id]; if (x && e.vise && e.vise < x * 0.97) out.push(`${e.nom} : ${hms(e.vise)}, c’est trop rapide pour l’instant. Le plan vise ${hms(x * 0.97)}, et se recalera avec un nouveau chrono.`); }
   eps.forEach((e, i) => {
     const p = eps[i - 1], r = p ? typeDe(p).recup * 7 : 0;
     if (p && r && jours(p.date, e.date) <= r) out.push(`${e.nom} arrive ${jours(p.date, e.date)} jours après ${p.nom} : tu n’auras pas fini de récupérer.`);
@@ -377,7 +419,7 @@ export function cocher(g: GoalPlan, prog: PlanProgress, actes: Acte[]): string[]
     const pris = new Set<Acte>();
     w.sessions.forEach((x, i) => {
       const key = `${wi}-${i}`, jour = plusJours(w.startDate, x.day ?? i);
-      const a = actes.find((y) => !pris.has(y) && y.debut.slice(0, 10) === jour && (x.sport === 'race' ? y.min >= duree(x) * 0.25 : y.sport === (x.sport ?? 'bike') && y.min >= duree(x) * 0.6));
+      const a = actes.find((y) => !pris.has(y) && y.debut.slice(0, 10) === jour && (x.sport === 'race' ? y.min >= duree(x) * 0.25 : (y.sport as string) === (x.sport ?? 'bike') && y.min >= duree(x) * 0.6));
       if (!a) return;
       pris.add(a);
       if (!done.includes(key) && !x.pasFaite) done.push(key);
@@ -403,3 +445,19 @@ export function epreuvesIcu(evs: IcuEvent[]): Epreuve[] {
     return { id: `icu-${e.id}`, nom: e.name?.trim() || 'Course', date: e.start_date_local.slice(0, 10), format, prio: e.category!.slice(-1) as Prio };
   });
 }
+
+/** Ressenti après une séance dure à pied ou dans l'eau : les allures de la suite bougent un peu, trop dur deux fois plus que trop facile. */
+export function ressentir(s: Saison, sport: 'run' | 'swim', avis: 'facile' | 'bien' | 'dur'): Saison {
+  const n = Math.max(-6, Math.min(3, (s.adj?.[sport] ?? 0) + (avis === 'dur' ? -2 : avis === 'facile' ? 1 : 0)));
+  return { ...s, adj: { ...s.adj, [sport]: n } };
+}
+export const DISTANCES: Record<string, number> = { '5': 5, '10': 10, '21.1': 21.1, '42.2': 42.2 };
+/** « 48:30 », « 1:45:00 » ou « 3h45 » → minutes. */
+export function lireTemps(v: string): number | undefined {
+  const h = /^(\d{1,2})\s*h\s*(\d{0,2})$/i.exec(v.trim());
+  if (h) return Number(h[1]) * 60 + Number(h[2] || 0);
+  const p = v.trim().split(':').map(Number);
+  if (p.some((x) => !Number.isFinite(x)) || p.length < 2 || p.length > 3) return undefined;
+  return p.length === 3 ? p[0] * 60 + p[1] + p[2] / 60 : p[0] + p[1] / 60;
+}
+export const ecrireTemps = (min?: number) => { if (!min) return ''; const s = Math.round(min * 60), h = Math.floor(s / 3600), r = `${String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; return h ? `${h}:${r}` : r; };

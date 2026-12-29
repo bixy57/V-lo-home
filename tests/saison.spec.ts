@@ -1,6 +1,7 @@
 // Plan de saison : objectifs A, B, C et historique de la personne.
 import type { Page } from '@playwright/test';
-import { alertes, cocher, epreuvesIcu, niveau, planSaison, reunir, trame, type Acte, type Epreuve, type Prio, type Saison } from '../src/saison';
+import { alertes, cocher, epreuvesIcu, niveau, planSaison, lireTemps, reunir, ressentir, trame, type Acte, type Epreuve, type Prio, type Saison } from '../src/saison';
+import { temps, vmaDe } from '../src/seances';
 import { lundiDe, plusJours } from '../src/icuplan';
 import { expect, page as aller, test } from './outils/appli';
 
@@ -64,7 +65,7 @@ test('chaque semaine, la suite se recale sur ce qui a été fait', () => {
   const hist = passe(LUNDI), a = planSaison(S, hist, null, NOW)!;
   a.prog.done = cocher(a.plan, a.prog, [{ debut: `${plusJours(LUNDI, a.plan.weeks[0].sessions[0].day!)}T08:00`, sport: a.plan.weeks[0].sessions[0].sport as 'run' ?? 'bike', min: 80, km: 10 }]);
   expect(a.prog.done).toEqual(['0-0']);
-  const plus3 = new Date('2027-01-19T09:00:00'), suivi: Acte[] = a.plan.weeks.slice(0, 3).flatMap((w) => w.sessions.map((x): Acte => ({ debut: `${plusJours(w.startDate, x.day!)}T10:00`, sport: x.sport === 'swim' ? 'swim' : x.sport ? 'run' : 'bike', min: duree(x), km: x.km ?? 10 })));
+  const plus3 = new Date('2027-01-19T09:00:00'), suivi: Acte[] = a.plan.weeks.slice(0, 3).flatMap((w) => w.sessions.filter((x) => x.sport !== 'gym').map((x): Acte => ({ debut: `${plusJours(w.startDate, x.day!)}T10:00`, sport: x.sport === 'swim' ? 'swim' : x.sport === 'run' ? 'run' : 'bike', min: duree(x), km: x.km ?? 10 })));
   const tout = planSaison(S, [...hist, ...suivi], a, plus3)!, rien = planSaison(S, hist, a, plus3)!;
   expect(tout.plan.weeks.slice(0, 3)).toEqual(a.plan.weeks.slice(0, 3)); // le passé ne bouge pas
   expect(tout.prog.done).toContain('0-0');
@@ -81,6 +82,50 @@ test('chaque semaine, la suite se recale sur ce qui a été fait', () => {
 test('les courses A, B et C d’Intervals.icu sont reconnues', () => {
   const l = epreuvesIcu([{ id: 1, category: 'RACE_A', name: 'Marathon de printemps', type: 'Run', distance: 42195, start_date_local: '2027-03-21T09:00:00' }, { id: 2, category: 'RACE_B', name: 'Triathlon L du lac', start_date_local: '2027-06-13T08:00:00' }, { id: 3, category: 'RACE_C', name: 'Corrida', type: 'Run', distance: 10000, start_date_local: '2027-01-10T18:00:00' }, { id: 4, category: 'WORKOUT', start_date_local: '2027-01-10T18:00:00' }]);
   expect(l.map((x) => [x.format, x.prio])).toEqual([['MARATHON', 'A'], ['L_70_3', 'B'], ['10K', 'C']]);
+});
+
+test('les allures viennent d’un vrai chrono et restent réalistes', () => {
+  expect(vmaDe({ km: 10, min: 50 })).toBeCloseTo(13.3, 0); // tables de Daniels : VDOT 40
+  expect(vmaDe({ km: 5, min: 20 })).toBeGreaterThan(vmaDe({ km: 5, min: 25 }));
+  // même chrono sur 10 km, moins de kilomètres par semaine : marathon plus lent
+  expect(temps({ km: 10, min: 45 }, 42.2, 30)).toBeGreaterThan(temps({ km: 10, min: 45 }, 42.2, 70) + 8);
+  const vise = (min?: number) => planSaison({ ...S, chrono: { km: 10, min: 46 }, epreuves: EPS.map((x) => (x.nom === 'Marathon' ? { ...x, vise: min } : x)) }, passe(LUNDI), null, NOW)!.plan;
+  const allure = (p: ReturnType<typeof vise>) => p.weeks.flatMap((w) => w.sessions).find((x) => x.name.includes('Allure marathon'))!.note!;
+  expect(vise().estim!.Marathon).toBeGreaterThan(205); expect(vise().estim!.Marathon).toBeLessThan(230);
+  expect(allure(vise(150))).toBe(allure(vise(170))); // 2 h 30 ne fait pas courir à une allure intenable
+  expect(alertes(vise(150)).join()).toContain('trop rapide');
+  expect(allure(vise(240))).not.toBe(allure(vise()));
+  expect(planSaison({ ...S, chrono: { km: 10, min: 46 } }, [], null, NOW)!.plan.estim!.Marathon).toBeUndefined(); // sans kilomètres, pas de promesse
+  expect(ressentir(S, 'run', 'dur').adj!.run).toBe(-2);
+  expect([lireTemps('48:30'), lireTemps('1:45:00'), lireTemps('3h45'), lireTemps('48')]).toEqual([48.5, 105, 225, undefined]);
+});
+
+test('la qualité : volume facile, séances variées, durées justes', () => {
+  const rates: string[] = [];
+  for (const f of [0.4, 1, 1.6]) for (const chrono of [{ km: 10, min: 40 }, { km: 10, min: 62 }]) {
+    const { plan } = planSaison({ ...S, chrono }, passe(LUNDI, f), null, NOW)!, vrai = (ok: boolean, quoi: string) => { if (!ok) rates.push(`niveau ${f}, ${chrono.min} min : ${quoi}`); };
+    let pic = 0;
+    for (const w of plan.weeks) {
+      const pied = w.sessions.filter((x) => x.sport === 'run');
+      for (const x of w.sessions) {
+        vrai(!/:60|NaN|undefined|Infinity/.test(`${x.name} ${x.note ?? ''} ${x.icu ?? ''}`), `texte de ${x.name}`);
+        vrai(Math.abs(duree(x) / 5 - Math.round(duree(x) / 5)) < 0.01 || x.sport === 'race' || !!x.test, `durée de ${x.name} : ${duree(x)}`);
+      }
+      const dures = w.sessions.filter((x) => x.dure);
+      vrai(dures.length <= 4, `${dures.length} séances dures`);
+      const forts = dures.filter((x) => x.sport !== 'swim').map((x) => x.day!).sort();
+      vrai(new Set(forts).size === forts.length, `deux grosses séances le même jour, ${w.startDate}`);
+      const longue = Math.max(0, ...pied.filter((x) => x.name.includes('longue')).map(duree));
+      if (/Fond|Spéc|Pré/.test(w.phase) && longue) { vrai(!pic || longue <= pic + 20, `sortie longue de ${pic} à ${longue} min`); pic = Math.max(pic, longue); }
+    }
+    // entre 70 et 95 % du temps à vélo sous 76 % de la FTP
+    const blocs = plan.weeks.flatMap((w) => w.sessions).filter((x) => !x.sport && !x.test).flatMap((x) => x.steps), som = (l: typeof blocs) => l.reduce((t, x) => t + x.durationS, 0);
+    const doux = som(blocs.filter((x) => Math.max(x.from, x.to) < 76)) / som(blocs);
+    vrai(doux > 0.7 && doux < 0.95, `${Math.round(doux * 100)} % facile à vélo`);
+    const sortes = new Set(plan.weeks.flatMap((w) => w.sessions).filter((x) => x.dure).map((x) => x.name.replace(/[\d×].*/, '')));
+    if (f >= 1) vrai(sortes.size >= 12, `seulement ${sortes.size} sortes de séances dures`);
+  }
+  expect(rates).toEqual([]);
 });
 
 const monPlan = async (p: Page) => { await aller(p, 'workouts'); await p.locator('#page-workouts .switch [data-page="plan"]').click(); };
@@ -117,6 +162,11 @@ test('à l’écran : ses objectifs, son historique, et le plan de chacun à par
   await expect(p.locator('.plan-week[open]').first()).toContainText('Cap sur Marathon d’essai (A)');
   await p.locator('.plan-week').nth(1).locator('> summary').click();
   await p.screenshot({ path: 'test-results/saison-plan.png', fullPage: true });
+  await p.locator('#sa-plus > summary').click();
+  await p.locator('#sa-chrono-d').selectOption('10');
+  await p.locator('#sa-chrono').fill('46:00'); await p.locator('#sa-chrono').blur();
+  await expect(p.locator('#sa-list button.A', { hasText: 'Marathon d’essai' })).toContainText('Attendu : 3 h');
+  await p.screenshot({ path: 'test-results/saison-allures.png', fullPage: true });
   // une date change : le plan suit
   const nb = await p.locator('.plan-week').count();
   await p.locator('#sa-list button', { hasText: 'Tri d’essai' }).click();

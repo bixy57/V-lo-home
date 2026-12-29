@@ -79,7 +79,7 @@ export function icuWorkoutText(steps: { label: string; durationS: number; from: 
   return steps.map((st) => `- ${st.label.replace(/[-\n]/g, ' ')} ${d(st.durationS)} ${st.from === st.to ? `${Math.round(st.from)}%` : `ramp ${Math.round(st.from)}-${Math.round(st.to)}%`}`).join('\n');
 }
 
-export interface IcuNewEvent { date: string; name: string; type: 'Ride' | 'Run' | 'Swim'; description: string; durationS: number; externalId: string }
+export interface IcuNewEvent { date: string; name: string; type: 'Ride' | 'Run' | 'Swim' | 'WeightTraining'; description: string; durationS: number; externalId: string }
 
 /** Ajoute (ou met à jour) des séances prévues dans le calendrier Intervals.icu. */
 export async function icuPushWorkouts(s: IcuSettings, evs: IcuNewEvent[]) {
