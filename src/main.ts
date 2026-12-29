@@ -2,8 +2,9 @@ import './profils'; // en premier : dit à qui sont les réglages lus ensuite
 import './chrome'; // ensuite : passe dans Chrome si besoin, avant que l'adresse soit lue
 import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, BikeData, CalibrationEvent } from './ftms';
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
-import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, icuCalendrier, icuFaites, IcuNewEvent } from './devices';
+import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, icuCalendrier, icuFaites, icuActivites, IcuNewEvent } from './devices';
 import { planIcu, lundiDe, plusJours } from './icuplan';
+import { TYPES, PRIO_AIDE, planSaison, semainesFaites, reunir, prochainBut, sertA, alertes, cocher, partFaite, epreuvesIcu, type Acte, type Epreuve, type Prio, type Saison } from './saison';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
@@ -257,7 +258,7 @@ function showPage(p: Page) {
   film.sync();
   music.sync();
   if (p === 'home') renderToday();
-  if (p === 'plan') { renderPlan(); void lireIcu(); }
+  if (p === 'plan') { renderPlan(); void lireIcu(); void lireHisto(); }
   if (p === 'history') renderHistory();
   if (p === 'group') group.onShow();
   if (p === 'route') { renderRouteCard(); void loadRecents(); }
@@ -1417,6 +1418,7 @@ async function stopRide(quiet = false) {
       ...(sport ? { sport } : {}),
     };
     await saveRide(lastRide);
+    void lireHisto();
     void clearDraft().catch(() => {}); // enregistrée pour de bon
     const versIcu = !!icuCfg.apiKey && localStorage.getItem('icuAuto') === '1', versStrava = stravaLinked() && loadStrava().auto && elapsed >= 60;
     const envoi = (versIcu || versStrava) && cEstMoi(versIcu ? 'Intervals.icu' : 'Strava');
@@ -2855,6 +2857,9 @@ function cEstMoi(ou: string): boolean {
 }
 /** Le plan en cours est-il recopié du calendrier Intervals.icu ? */
 const suitIcu = () => loadPlanProgress()?.planId === 'goal' && !!loadGoalPlan()?.icu;
+const SAISON_VIDE: Saison = { epreuves: [], jours: [0, 1, 2, 3, 5, 6], heures: 8, vma: 14, css: 120 };
+/** Tout ce que la personne a fait : sorties de l'appli et, si le compte est relié, activités d'Intervals.icu. */
+let actes: Acte[] = [], actesPrets = false, histoLu = 0;
 let icuLu = 0, icuPanne = '', icuEnCours: Promise<void> | null = null;
 interface WeekMeta { title: string }
 function planFor(id: string) {
@@ -3168,6 +3173,7 @@ function startPlanSession(key: string, workoutId: string) {
 function recalePlan() {
   const g = loadGoalPlan(), prog = loadPlanProgress();
   if (!g || prog?.planId !== 'goal') return;
+  if (g.saison) { recaleSaison(g, prog); return; }
   const d = decale(g, prog);
   if (!d) return;
   d.prog.mot = `Ton plan t’a attendu ${d.semaines} semaine${d.semaines > 1 ? 's' : ''}. ${d.semaines > 1 ? 'On repart un peu en arrière et un peu moins fort.' : 'On reprend où tu en étais.'}`;
@@ -3180,6 +3186,7 @@ const canSoften = (w: Workout) => !(w as GoalSession).sport && !isFtpTest(w) && 
 
 function renderPlan() {
   recalePlan();
+  renderSaison();
   const prog = loadPlanProgress();
   const plan = planFor(prog?.planId ?? '');
   $('pf-now').classList.toggle('hidden', !plan);
@@ -3200,28 +3207,33 @@ function renderPlan() {
   const total = plan.weeks.flat().length, wNow = g ? semaineDe(g) : n?.week ?? -1;
   $('pf-name').textContent = plan.name;
   $('pf-bar').style.width = `${(prog.done.length / Math.max(1, total)) * 100}%`;
-  $('pf-count').textContent = `${prog.done.length} séance${prog.done.length > 1 ? 's' : ''} faite${prog.done.length > 1 ? 's' : ''} sur ${total}${g && !g.icu ? ` · ${g.simple ? 'fin' : 'épreuve'} le ${jourMois(g.input.raceDate)}` : ''}`;
+  $('pf-count').textContent = `${prog.done.length} séance${prog.done.length > 1 ? 's' : ''} faite${prog.done.length > 1 ? 's' : ''} sur ${total}${g?.saison ? ' cette saison' : g && !g.icu ? ` · ${g.simple ? 'fin' : 'épreuve'} le ${jourMois(g.input.raceDate)}` : ''}`;
   // épreuve à date fixe : le plan ne peut pas attendre, on propose de le refaire
-  const vide = g && !g.simple && !g.icu && wNow >= 0 ? absence(g, prog.done).semaines : 0;
+  const vide = g && !g.simple && !g.icu && !g.saison && wNow >= 0 ? absence(g, prog.done).semaines : 0;
   $('pf-redo').classList.toggle('hidden', !vide);
   const mot = vide ? `${vide > 1 ? `${vide} semaines` : 'Une semaine'} sans séance faite. Tu peux continuer comme prévu, ou refaire le plan à partir d’aujourd’hui.` : prog.mot ?? (prog.adj ? `Efforts ${prog.adj < 0 ? 'baissés' : 'augmentés'} de ${Math.abs(prog.adj)} % d’après ton ressenti.` : '');
   $('pf-mot').textContent = mot;
   $('pf-mot').classList.toggle('hidden', !mot);
   $('plan-next').textContent = n ? '' : g?.icu ? 'Rien d’autre de prévu pour l’instant. Saisis ta semaine sur Intervals.icu, elle arrivera ici.' : 'Plan terminé, bravo ! Tu peux en créer un autre juste en dessous.';
   if (!n && !g?.icu) $<HTMLDetailsElement>('pf-new').open = true;
+  // une saison est longue : on montre la semaine en cours et les quatre suivantes, le reste se déplie
+  const range = (titre: string) => { const d = document.createElement('details'); d.className = 'sa-suite'; d.innerHTML = `<summary>${titre}</summary>`; return d; };
+  const avant = g?.saison && wNow > 0 ? range('Les semaines passées') : null, apres = g?.saison && plan.weeks.length > Math.max(0, wNow) + 5 ? range('La suite de la saison') : null;
+  if (avant) weeks.append(avant);
   plan.weeks.forEach((ids, wi) => {
     const box = document.createElement('details');
     box.className = 'plan-week';
     box.open = wi === wNow || (wNow < 0 && wi === n?.week);
     const phase = g?.weeks[wi].phase ?? '', faits = ids.filter((_, i) => prog.done.includes(`${wi}-${i}`)).length;
     const when = wi === wNow ? 'Cette semaine' : g ? `Semaine du ${jourMois(g.weeks[wi].startDate)}` : `Semaine ${wi + 1}`;
-    box.innerHTML = `<summary><b>${when}</b><small>${esc(phase)}${phase ? ' · ' : ''}${faits}/${ids.length} faites</small></summary>${phase ? `<p class="hint">${expliquePhase(phase)} ${g!.simple ? '' : esc(plan.meta[wi].title.split(' · ').slice(1, -1).join(' · '))}</p>` : ''}`;
+    box.innerHTML = `<summary><b>${when}</b><small>${esc(phase)}${phase ? ' · ' : ''}${faits}/${ids.length} faites</small></summary>${phase ? `<p class="hint">${expliquePhase(phase)} ${g!.weeks[wi].vers ? `Cap sur ${esc(g!.weeks[wi].vers!)}. ` : ''}${g!.simple ? '' : esc(plan.meta[wi].title.split(' · ').slice(1, -1).join(' · '))}</p>` : ''}${g?.saison && wNow >= 0 && wi <= wNow ? `<p class="hint">Fait : ${faitSemaine(g.weeks[wi].startDate)}</p>` : ''}`;
     const order = ids.map((id, i) => ({ id, i, w: findWorkout(id)! })).sort((a, b) => (g ? ((a.w as GoalSession).day ?? 9) - ((b.w as GoalSession).day ?? 9) : 0));
     for (const { id, i, w: base } of order) box.append(planRow(g, prog, wi, i, g ? base : adapte(base, prog.adj), id, n?.week === wi && n.index === i));
     // les dessins ont besoin de la largeur réelle
     box.addEventListener('toggle', () => drawPlanRows(box));
-    weeks.append(box);
+    (avant && wi < wNow ? avant : apres && wi >= Math.max(0, wNow) + 5 ? apres : weeks).append(box);
   });
+  if (apres) weeks.append(apres);
   requestAnimationFrame(() => weeks.querySelectorAll<HTMLElement>('.plan-week[open]').forEach(drawPlanRows));
 }
 const rowWorkout = new WeakMap<HTMLCanvasElement, Workout>();
@@ -3246,6 +3258,7 @@ function planRow(g: GoalPlan | null, prog: PlanProgress, wi: number, i: number, 
   if (!done && canSoften(w)) btn('Version douce', 'ghost', () => startPlanSession(key, `${id}~douce`));
   btn(done ? 'Pas faite' : 'Déjà faite', 'ghost', () => {
     savePlanProgress({ ...prog, done: done ? prog.done.filter((k) => k !== key) : [...prog.done, key] });
+    if (g?.saison) { g.weeks[wi].sessions[i].pasFaite = done || undefined; saveGoalPlan(g); }
     renderPlan();
   });
   if (g && !g.icu && !done && gs.sport !== 'race') { // sur Intervals.icu, c'est là-bas qu'on déplace
@@ -3264,6 +3277,157 @@ function planRow(g: GoalPlan | null, prog: PlanProgress, wi: number, i: number, 
   }
   return row;
 }
+
+// ---- Objectifs A, B, C et plan de saison ----
+function lireSaison(): Saison {
+  try {
+    const l = JSON.parse(localStorage.getItem('goalLevel') ?? '{}') as { vma?: number; css?: string }, css = l.css ? parsePace100(l.css) : 0;
+    return { ...SAISON_VIDE, ...(l.vma ? { vma: l.vma } : {}), ...(css >= 60 && css <= 240 ? { css } : {}), ...JSON.parse(localStorage.getItem('saison') ?? '{}') };
+  } catch { return { ...SAISON_VIDE }; }
+}
+async function lireHisto() {
+  const depuis = plusJours(dayKey(new Date()), -400);
+  const heure = (x: string) => { const d = new Date(x); return `${dayKey(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  let icu: Acte[] = [];
+  try { icu = icuCfg.apiKey ? JSON.parse(localStorage.getItem('histoIcu') ?? '[]') as Acte[] : []; } catch { /* relu juste après */ }
+  // la lecture d'Intervals.icu passe avant tout calcul, sinon le plan repartirait d'un historique incomplet
+  if (icuCfg.apiKey && Date.now() - histoLu > 15 * 60000 && (lireSaison().epreuves.length || currentPage === 'plan')) {
+    histoLu = Date.now();
+    try { icu = await icuActivites(icuCfg, depuis); localStorage.setItem('histoIcu', JSON.stringify(icu)); }
+    catch (e) { histoLu = 0; diag(`✗ Intervals.icu historique : ${(e as Error).message}`); }
+  }
+  const appli = (await listRides().catch(() => [])).map((r): Acte => ({ debut: heure(r.startedAt), sport: r.sport ?? 'bike', min: Math.round(r.durationS / 60), km: Math.round(r.distanceM / 100) / 10 })).filter((x) => x.debut >= depuis);
+  actes = reunir(appli, icu); actesPrets = true;
+  const g = loadGoalPlan(), prog = loadPlanProgress();
+  if (g?.saison && prog?.planId === 'goal') {
+    const done = cocher(g, prog, actes);
+    if (done.length !== prog.done.length) savePlanProgress({ ...prog, done });
+  }
+  if (currentPage === 'plan') renderPlan(); else if (currentPage === 'home' && g?.saison) void renderToday();
+}
+const nb1 = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',');
+function faitSemaine(lundi: string) {
+  const [v] = semainesFaites(actes, plusJours(lundi, 7), 1);
+  return [v.bike ? `${fmtMin(v.bike * 60)} de vélo` : '', v.run ? `${nb1(v.run)} km à pied` : '', v.swim ? `${nb1(v.swim)} km de nage` : ''].filter(Boolean).join(', ') || 'rien d’enregistré';
+}
+/** Au premier passage de chaque semaine, la suite est recalculée sur ce qui a vraiment été fait. Jamais pendant une séance. */
+function recaleSaison(g: GoalPlan, prog: PlanProgress) {
+  if (!actesPrets || running || planSessionKey || g.saison!.recale! >= lundiDe(new Date())) return;
+  const part = partFaite(g, prog.done), r = planSaison(g.saison!, actes, { plan: g, prog });
+  if (!r) return;
+  r.prog.mot = part === null ? undefined : part < 70 ? `Semaine passée faite à ${part} %. La suite repart de ce que tu as vraiment fait, sans rien rattraper.` : 'Bonne semaine. La suite est recalculée sur ce que tu as fait.';
+  saveGoalPlan(r.plan); savePlanProgress(r.prog);
+}
+/** Un objectif ou un réglage a changé : la saison en cours s'adapte tout de suite, ce qui est fait reste coché. */
+function saisonChange(s: Saison) {
+  localStorage.setItem('saison', JSON.stringify(s));
+  const g = loadGoalPlan(), prog = loadPlanProgress();
+  if (g?.saison && prog?.planId === 'goal' && actesPrets && !planSessionKey) {
+    const r = planSaison(s, actes, { plan: g, prog });
+    if (r) { saveGoalPlan(r.plan); savePlanProgress(r.prog); } else toast('Plus aucune épreuve à venir : ajoutes-en une pour continuer.');
+  }
+  renderPlan();
+}
+let saEdit: Epreuve | null = null, saPrio: Prio = 'A';
+const saIn = (id: string) => $<HTMLInputElement>(id);
+for (const [k, t] of Object.entries(TYPES)) $<HTMLSelectElement>('sa-format').add(new Option(t.label, k));
+function puces(id: string, list: [string, boolean, string, () => void][]) {
+  const el = $(id);
+  el.innerHTML = '';
+  for (const [label, on, aria, go] of list) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = `chip-f${on ? ' on' : ''}`; b.textContent = label;
+    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', aria); b.onclick = go;
+    el.append(b);
+  }
+}
+function renderPrio() {
+  puces('sa-prio', (['A', 'B', 'C'] as Prio[]).map((p) => [p, p === saPrio, `Priorité ${p}`, () => { saPrio = p; renderPrio(); }]));
+  $('sa-prio-aide').textContent = PRIO_AIDE[saPrio];
+}
+function ouvreEpreuve(e: Epreuve | null) {
+  saEdit = e; saPrio = e?.prio ?? 'A';
+  saIn('sa-nom').value = e?.nom ?? ''; saIn('sa-date').value = e?.date ?? ''; $<HTMLSelectElement>('sa-format').value = e?.format ?? '10K';
+  $('sa-del').classList.toggle('hidden', !e);
+  $('sa-form').classList.remove('hidden'); $('sa-add').classList.add('hidden');
+  renderPrio();
+  $('sa-form').scrollIntoView({ block: 'center' });
+}
+const fermeEpreuve = () => { $('sa-form').classList.add('hidden'); $('sa-add').classList.remove('hidden'); };
+$('sa-add').onclick = () => ouvreEpreuve(null);
+$('sa-non').onclick = fermeEpreuve;
+$('sa-del').onclick = () => {
+  if (!saEdit || !confirm(`Supprimer ${saEdit.nom} ?`)) return;
+  const s = lireSaison(), id = saEdit.id;
+  fermeEpreuve();
+  saisonChange({ ...s, epreuves: s.epreuves.filter((x) => x.id !== id) });
+};
+$<HTMLFormElement>('sa-form').onsubmit = (ev) => {
+  ev.preventDefault();
+  const s = lireSaison(), e: Epreuve = { id: saEdit?.id ?? Date.now().toString(36), nom: saIn('sa-nom').value.trim(), date: saIn('sa-date').value, format: $<HTMLSelectElement>('sa-format').value, prio: saPrio };
+  if (!e.nom || !e.date) return;
+  if (!saEdit && e.date < dayKey(new Date())) { toast('Cette date est déjà passée.'); return; }
+  fermeEpreuve();
+  saisonChange({ ...s, epreuves: [...s.epreuves.filter((x) => x.id !== e.id), e].sort((a, b) => a.date.localeCompare(b.date)) });
+};
+$('sa-icu').onclick = async () => {
+  try {
+    const auj = dayKey(new Date()), lues = epreuvesIcu(await icuCalendrier(icuCfg, auj, plusJours(auj, 365))), s = lireSaison();
+    const neuves = lues.filter((e) => !s.epreuves.some((x) => x.id === e.id || x.date === e.date));
+    toast(neuves.length ? `${neuves.length} course${neuves.length > 1 ? 's' : ''} ajoutée${neuves.length > 1 ? 's' : ''}. Vérifie leur format.` : lues.length ? 'Tes courses d’Intervals.icu sont déjà là.' : 'Aucune course A, B ou C dans ton calendrier Intervals.icu.');
+    if (neuves.length) saisonChange({ ...s, epreuves: [...s.epreuves, ...neuves].sort((a, b) => a.date.localeCompare(b.date)) });
+  } catch (e) { toast(`Intervals.icu : ${(e as Error).message}`, true); }
+};
+function renderSaison() {
+  const s = lireSaison(), auj = dayKey(new Date()), but = prochainBut(s.epreuves), plan = loadPlanProgress()?.planId === 'goal' ? loadGoalPlan() : null, actif = !!plan?.saison;
+  $('sa-intro').classList.toggle('hidden', s.epreuves.length > 0);
+  $('sa-list').innerHTML = '';
+  for (const e of s.epreuves) {
+    const li = document.createElement('li'), b = document.createElement('button'), j = Math.round((Date.parse(e.date) - Date.parse(auj)) / 864e5), pour = sertA(e, s.epreuves);
+    b.className = `${e.prio}${j < 0 ? ' passee' : ''}`;
+    b.innerHTML = `<em>${e.prio}</em><span><b>${esc(e.nom)}</b><small>${fmtDate(e.date)} · ${TYPES[e.format]?.court ?? ''}${pour ? `<br>Prépare ${esc(pour.nom)}` : ''}</small></span><i>${j < 0 ? 'passée' : j === 0 ? 'aujourd’hui' : `J-${j}`}</i>`;
+    b.setAttribute('aria-label', `Modifier ${e.nom}, priorité ${e.prio}`);
+    b.onclick = () => ouvreEpreuve(e);
+    li.append(b); $('sa-list').append(li);
+  }
+  $('sa-icu').classList.toggle('hidden', !icuCfg.apiKey);
+  $('sa-reg').classList.toggle('hidden', !but);
+  $('sa-go').classList.toggle('hidden', actif);
+  $('sa-go').textContent = suitIcu() ? 'Remplacer mon calendrier par ce plan' : 'Créer mon plan de saison';
+  // il prépare ses semaines sur Intervals.icu : on lui donne le cap de la semaine, sans toucher à ses séances
+  let cap = '';
+  if (but && actesPrets && suitIcu()) {
+    const w = planSaison(s, actes, null)?.plan.weeks[0];
+    if (w) cap = `${w.startDate > auj ? 'Semaine prochaine' : 'Cette semaine'} : ${w.phase.toLowerCase()}, cap sur ${w.vers}. ${expliquePhase(w.phase)}`;
+  }
+  $('sa-cap').textContent = cap; $('sa-cap').classList.toggle('hidden', !cap);
+  $('sa-vol').innerHTML = semainesFaites(actes, lundiDe(new Date())).map((w) => `<tr><td>${jourMois(w.lundi)}</td><td>${w.bike ? fmtMin(w.bike * 60) : '–'}</td><td>${w.run ? `${nb1(w.run)} km` : '–'}</td><td>${w.swim ? `${nb1(w.swim)} km` : '–'}</td></tr>`).join('');
+  $('sa-src').textContent = icuCfg.apiKey ? 'Lu sur Intervals.icu et dans l’appli. Le plan part de là, et se recalcule chaque semaine.' : 'L’appli ne voit que ce que tu fais avec elle. Relie Intervals.icu, juste en dessous, pour compter aussi tes sorties dehors et la piscine.';
+  const champ = (id: string, v: string) => { if (document.activeElement !== saIn(id)) saIn(id).value = v; };
+  for (const k of ['bike', 'run', 'swim'] as const) champ(`sa-${k}`, s.saisie?.[k] ? String(s.saisie[k]) : '');
+  puces('sa-jours', ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((d, i) => [d, s.jours.includes(i), dayName(i), () => {
+    const l = s.jours.includes(i) ? s.jours.filter((x) => x !== i) : [...s.jours, i].sort((a, b) => a - b);
+    if (l.length < 3) toast('Il faut au moins trois jours pour préparer une épreuve.'); else saisonChange({ ...s, jours: l });
+  }]));
+  champ('sa-heures', String(s.heures)); champ('sa-vma', String(s.vma)); champ('sa-css', `${Math.floor(s.css / 60)}:${String(Math.round(s.css % 60)).padStart(2, '0')}`);
+  const al = actif ? alertes(plan!) : [];
+  $('sa-alertes').innerHTML = al.length ? `<div class="warn-t">${al.map(esc).join('<br>')}</div>` : '';
+}
+for (const k of ['bike', 'run', 'swim'] as const) saIn(`sa-${k}`).onchange = () => { const s = lireSaison(); saisonChange({ ...s, saisie: { ...s.saisie, [k]: Math.max(0, Number(saIn(`sa-${k}`).value) || 0) || undefined } }); };
+const borneIn = (id: string, a: number, b: number, si: number) => Math.min(b, Math.max(a, Number(saIn(id).value) || si));
+saIn('sa-heures').onchange = () => { const s = lireSaison(); saisonChange({ ...s, heures: borneIn('sa-heures', 3, 25, s.heures) }); };
+saIn('sa-vma').onchange = () => { const s = lireSaison(); saisonChange({ ...s, vma: borneIn('sa-vma', 8, 25, s.vma) }); };
+saIn('sa-css').onchange = () => { const s = lireSaison(), v = parsePace100(saIn('sa-css').value); saisonChange({ ...s, css: v >= 60 && v <= 240 ? v : s.css }); };
+$('sa-go').onclick = async () => {
+  if (loadPlanProgress() && !confirm('Remplacer ton plan en cours ?')) return;
+  if (!actesPrets) await lireHisto();
+  const r = planSaison(lireSaison(), actes, null);
+  if (!r) { toast('Ajoute d’abord un objectif à venir.'); return; }
+  r.prog.done = cocher(r.plan, r.prog, actes);
+  saveGoalPlan(r.plan); savePlanProgress(r.prog);
+  renderPlan();
+  window.scrollTo(0, 0);
+};
 
 // ---- Créer un plan en quatre questions ----
 const pf: { but: But; jours: number[]; minutes: number; semaines: number } = { but: 'forme', jours: [1, 3, 5], minutes: 45, semaines: 8 };
@@ -3438,7 +3602,7 @@ icuId.value = icuCfg.athleteId; icuKey.value = icuCfg.apiKey; icuAuto.checked = 
 const icuMsg = (t: string) => { $('icu-msg').textContent = t; };
 function renderIcuTile() { $('tile-icu').textContent = icuCfg.apiKey ? `Configuré · ${icuCfg.athleteId || 'athlète'}` : 'Configurer'; }
 renderIcuTile();
-icuId.onchange = icuKey.onchange = () => { icuCfg.athleteId = icuId.value.trim(); icuCfg.apiKey = icuKey.value.trim(); saveIcu(icuCfg); localStorage.setItem(PROPRIO, prenom()); renderIcuTile(); renderPi(); void lireIcu(true); };
+icuId.onchange = icuKey.onchange = () => { icuCfg.athleteId = icuId.value.trim(); icuCfg.apiKey = icuKey.value.trim(); saveIcu(icuCfg); localStorage.setItem(PROPRIO, prenom()); localStorage.removeItem('histoIcu'); histoLu = 0; renderIcuTile(); renderPi(); void lireIcu(true); void lireHisto(); };
 icuAuto.onchange = () => localStorage.setItem('icuAuto', icuAuto.checked ? '1' : '0');
 $('btn-icu').onclick = () => { const d = $<HTMLDetailsElement>('icu-panel'); d.open = !d.open; if (d.open) d.scrollIntoView({ behavior: 'smooth' }); };
 $('icu-ftp').onclick = async () => {
@@ -3907,10 +4071,11 @@ async function renderToday() {
   const prog = loadPlanProgress();
   $('h-goal').classList.toggle('hidden', !g || !!g.icu || prog?.planId !== 'goal');
   if (g) {
-    const days = Math.ceil((new Date(g.input.raceDate + 'T12:00:00').getTime() - Date.now()) / 864e5);
+    const cap = g.saison && prochainBut(g.saison.epreuves), quand = cap ? cap.date : g.input.raceDate;
+    const days = Math.round((Date.parse(quand) - Date.parse(dayKey(new Date()))) / 864e5);
     $('h-goal-days').textContent = String(Math.max(0, days));
-    $('h-goal-kicker').textContent = g.simple ? 'Mon plan' : 'Objectif';
-    $('h-goal-name').textContent = `${g.name} · ${new Date(g.input.raceDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}`;
+    $('h-goal-kicker').textContent = g.simple ? 'Mon plan' : cap ? `Objectif ${cap.prio}` : 'Objectif';
+    $('h-goal-name').textContent = `${cap?.nom ?? g.name} · ${new Date(quand + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}`;
     const ch = g.feasibility?.outlook?.chance;
     $<HTMLElement>('h-goal-bar').style.width = `${ch ?? Math.round(((prog?.done.length ?? 0) / Math.max(1, g.weeks.flatMap((w) => w.sessions).length)) * 100)}%`;
     $('h-goal-chance').textContent = ch !== undefined ? `${ch} % de chances (au calcul du plan)` : `${prog?.done.length ?? 0} séances faites`;
@@ -4277,6 +4442,8 @@ $('pi-go').onclick = () => {
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void lireIcu(); });
 void lireIcu();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void lireHisto(); });
+void lireHisto();
 
 // ===================== Plan → calendrier Intervals.icu =====================
 function planEvents(weeksAhead = 4): IcuNewEvent[] {

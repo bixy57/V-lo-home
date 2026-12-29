@@ -483,6 +483,41 @@
         <button id="pf-redo" class="secondary wide hidden">Refaire le plan à partir d’aujourd’hui</button>
         <p id="plan-next" class="plan-next"></p>
       </section>
+      <section id="sa" class="panel">
+        <h3 id="sa-t">Mes objectifs</h3>
+        <p id="sa-intro" class="hint">Ajoute tes courses et classe-les : A pour les grands objectifs, B pour les importants, C pour les courses de préparation. Le plan se construit autour, à partir de ce que tu as vraiment fait.</p>
+        <ul id="sa-list" class="sa-list"></ul>
+        <p id="sa-cap" class="pf-mot hidden"></p>
+        <form id="sa-form" class="goal-form hidden">
+          <label class="col">Nom <input id="sa-nom" type="text" maxlength="60" placeholder="Marathon de…" required /></label>
+          <label class="col">Épreuve <select id="sa-format"></select></label>
+          <label>Date <input id="sa-date" type="date" required /></label>
+          <div id="sa-prio" class="chips wrap plan-days sa-prio"></div>
+          <p id="sa-prio-aide" class="hint"></p>
+          <button id="sa-ok" class="big">Enregistrer</button>
+          <div class="feel"><button id="sa-non" type="button" class="ghost">Annuler</button><button id="sa-del" type="button" class="ghost">Supprimer</button></div>
+        </form>
+        <div class="feel"><button id="sa-add" class="secondary">Ajouter un objectif</button><button id="sa-icu" class="secondary hidden">Lire mes courses sur Intervals.icu</button></div>
+        <div id="sa-reg" class="goal-form hidden">
+          <details id="sa-histo"><summary>Mon entraînement récent</summary>
+            <p id="sa-src" class="hint"></p>
+            <table class="sa-vol"><thead><tr><th>Semaine du</th><th>Vélo</th><th>À pied</th><th>Nage</th></tr></thead><tbody id="sa-vol"></tbody></table>
+            <p class="hint">Il manque des choses ? Indique ce que tu fais d’habitude par semaine. Laisse vide sinon.</p>
+            <label>Vélo <input id="sa-bike" type="number" min="0" max="30" step="0.5" /> h</label>
+            <label>Course à pied <input id="sa-run" type="number" min="0" max="150" step="1" /> km</label>
+            <label>Natation <input id="sa-swim" type="number" min="0" max="40" step="0.5" /> km</label>
+          </details>
+          <details id="sa-plus"><summary>Mes jours et mes allures</summary>
+            <h4>Les jours où tu peux t’entraîner</h4>
+            <div id="sa-jours" class="chips wrap plan-days"></div>
+            <label>Au plus <input id="sa-heures" type="number" min="3" max="25" step="0.5" /> h par semaine, tous sports</label>
+            <label>VMA <input id="sa-vma" type="number" min="8" max="25" step="0.5" /> km/h</label>
+            <label>Allure seuil en natation <input id="sa-css" type="text" inputmode="decimal" style="width:80px" /> /100 m</label>
+          </details>
+          <button id="sa-go" class="big"></button>
+        </div>
+        <div id="sa-alertes"></div>
+      </section>
       <section id="pi" class="panel">
         <p id="pi-txt"></p>
         <button id="pi-go" class="secondary wide"></button>

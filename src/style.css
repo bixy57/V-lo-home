@@ -502,6 +502,14 @@ html[data-theme='light'] .search { background: #fff; }
 .plan-row canvas { width: 100%; height: 56px; display: block; margin-bottom: 8px; } .plan-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .plan-acts button { flex: 1 1 auto; } .plan-acts .main { flex-basis: 100%; background: var(--sign); color: var(--on-sign); } .plan-row .plan-days { margin-bottom: 14px; } .plan-row .plan-days.hidden { display: none; }
 #sum-feel:not(:empty) { margin: 14px 0; } #sum-feel h3 { font: 600 1.35rem/1.15 var(--num); margin-bottom: 10px; } .feel { display: flex; gap: 8px; } .feel button { flex: 1; padding: 8px 6px; }
 
+/* objectifs de la saison */
+.sa-list { list-style: none; margin: 0 0 12px; padding: 0; } .sa-list button { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; text-align: left; color: var(--text); font-weight: 400; } .sa-list li:first-child button { border-top: 0; }
+.sa-list em { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 700 1.1rem/1 var(--num); background: var(--card2); } .sa-list .A em { background: var(--sign); color: var(--on-sign); } .sa-list .B em { box-shadow: inset 0 0 0 2px var(--sign); } .sa-list .passee { opacity: .55; }
+.sa-list span { flex: 1; min-width: 0; } .sa-list b, .sa-list small { display: block; line-height: 1.3; } .sa-list small { color: var(--muted); } .sa-list i { flex: none; font: 600 1.1rem/1 var(--num); }
+.sa-prio { grid-template-columns: repeat(3, 1fr); } #sa-reg details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; } #sa-reg summary { font-size: 1.1rem; } #sa-go { margin-top: 14px; }
+.sa-vol { width: 100%; border-collapse: collapse; margin: 6px 0 10px; } .sa-vol th { text-align: left; font-weight: 500; color: var(--muted); } .sa-vol td { padding: 6px 0; border-top: 1px solid var(--line); }
+.sa-suite { margin: 4px 0 14px; } .sa-suite > summary { cursor: pointer; padding: 12px 4px; font-weight: 600; min-height: 44px; }
+
 /* ---- Progrès, bilans, profil ---- */
 .hi-chart { width: 100%; height: 150px; display: block; margin-top: 10px; } .hi-chart.small { height: 110px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .88rem; color: var(--muted); margin-top: 6px; } .legend span::before { content: ''; display: inline-block; width: 12px; height: 4px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: middle; }
