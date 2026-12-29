@@ -2,6 +2,7 @@
 // Périodisation à la Friel, comme TriCoach : Fondamentale → Spécifique → Pré-compétition → Affûtage,
 // avec une semaine allégée toutes les 4 semaines. Tout est calculé par des règles explicites.
 import type { Step, Workout } from './workout';
+import type { Saison } from './saison';
 import { endurance, testFtp, type Choix } from './planfacile';
 import { Level, Outlook, outlook, WeightPlan, weightAt, TRI_VOLUME, FORMAT_MIN, fmtPace100, Since, sinceOf, restartWeeks } from './goalfit';
 
@@ -154,9 +155,9 @@ function fit(n: number, len: number, rec: number, min: number) {
   return { n, len };
 }
 
-type Kind = 'endurance' | 'longue' | 'tempo' | 'sweetspot' | 'seuil' | 'vo2' | 'force' | 'sprints' | 'allure' | 'simulation' | 'activation' | 'recup' | 'test';
+export type Kind = 'endurance' | 'longue' | 'tempo' | 'sweetspot' | 'seuil' | 'vo2' | 'force' | 'sprints' | 'allure' | 'simulation' | 'activation' | 'recup' | 'test';
 
-function build(kind: Kind, id: string, min: number, racePct: number, level: number): Workout {
+export function build(kind: Kind, id: string, min: number, racePct: number, level: number): Workout {
   // level : 0 → 1 selon l'avancée dans la phase, pour faire progresser les blocs
   const k = Math.min(1, Math.max(0, level));
   const race = Math.round(racePct);
@@ -205,7 +206,7 @@ function build(kind: Kind, id: string, min: number, racePct: number, level: numb
   }
 }
 
-function fmt(min: number) {
+export function fmt(min: number) {
   const h = Math.floor(min / 60), m = Math.round(min % 60);
   return h ? `${h} h${m ? String(m).padStart(2, '0') : ''}` : `${m} min`;
 }
@@ -213,11 +214,11 @@ function fmt(min: number) {
 // ---- Course à pied (triathlon) ----
 /** Allure (min:s /km) à un % de la VMA. */
 export function pace(vmaKmh: number, pct: number) {
-  const sPerKm = 3600 / (vmaKmh * (pct / 100));
-  return `${Math.floor(sPerKm / 60)}:${String(Math.round(sPerKm % 60)).padStart(2, '0')}/km`;
+  const sPerKm = Math.round(3600 / (vmaKmh * (pct / 100)));
+  return `${Math.floor(sPerKm / 60)}:${String(sPerKm % 60).padStart(2, '0')}/km`;
 }
-type RunKind = 'footing' | 'longue' | 'seuil' | 'vma' | 'allure' | 'enchainement' | 'activation';
-function runSession(kind: RunKind, id: string, min: number, vma: number, k: number, racePace: number): Workout & { sport: 'run'; note: string } {
+export type RunKind = 'footing' | 'longue' | 'seuil' | 'vma' | 'allure' | 'enchainement' | 'activation';
+export function runSession(kind: RunKind, id: string, min: number, vma: number, k: number, racePace: number): Workout & { sport: 'run'; note: string } {
   const e = pace(vma, 68), sl = pace(vma, 86), v = pace(vma, 100), r = pace(vma, racePace);
   const mk = (name: string, note: string, m = min) => ({ id, name: `🏃 ${name}`, sport: 'run' as const, note, steps: [s('Course à pied (dehors)', m, 0)] });
   switch (kind) {
@@ -233,7 +234,7 @@ function runSession(kind: RunKind, id: string, min: number, vma: number, k: numb
 
 // ---- Natation (triathlon) ----
 type SwimKind = 'technique' | 'endurance' | 'css' | 'eaulibre' | 'activation';
-function swimSession(kind: SwimKind, id: string, km: number, css: number, k: number, openWater: boolean): GoalSession {
+export function swimSession(kind: SwimKind, id: string, km: number, css: number, k: number, openWater: boolean): GoalSession {
   const easy = fmtPace100(css + 10), th = fmtPace100(css), fast = fmtPace100(css - 5);
   const m = Math.round((km * 10 * (css + 12)) / 60 / 5) * 5; // durée ≈ distance à allure facile + pauses
   const mk = (name: string, note: string, min = Math.max(20, m)) => ({ id, name: `🏊 ${name}`, sport: 'swim' as const, note, steps: [s('Natation (piscine)', min, 0)] });
@@ -246,7 +247,7 @@ function swimSession(kind: SwimKind, id: string, km: number, css: number, k: num
     case 'activation': return mk('Activation 20 min', `600 à 800 m souples avec 4 × 25 m vite. La veille ou l’avant-veille de la course.`, 20);
   }
 }
-function swimWeek(phase: string): SwimKind[] {
+export function swimWeek(phase: string): SwimKind[] {
   switch (phase) {
     case 'Fondamentale 1': case 'Fondamentale 2': return ['technique', 'endurance', 'technique'];
     case 'Fondamentale 3': return ['technique', 'css', 'endurance'];
@@ -262,9 +263,11 @@ const SWIM_DAYS = [0, 3, 4];
 const DAY = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 export const dayName = (d?: number) => (d === undefined ? '' : DAY[d]);
 
-export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race'; note?: string; /** test FTP placé dans le plan */ test?: boolean };
+export type GoalSession = Workout & { day?: number; sport?: 'run' | 'swim' | 'race' | 'gym'; note?: string; /** test FTP placé dans le plan */ test?: boolean; /** course à pied et natation : distance prévue */ km?: number; /** épreuve d'un plan de saison */ prio?: 'A' | 'B' | 'C'; /** décochée à la main : l'historique ne la recoche pas */ pasFaite?: boolean; /** séance écrite pour Intervals.icu, avec ses allures */ icu?: string; /** effort dur : on demande comment c'était */ dure?: boolean; avis?: 'facile' | 'bien' | 'dur' };
 export interface GoalWeek {
   phase: string;
+  /** plan de saison : épreuve préparée */
+  vers?: string;
   hours: number;
   /** minutes de course à pied prévues (triathlon) */
   runMin?: number;
@@ -283,6 +286,10 @@ export interface GoalPlan {
   description: string;
   /** plan en quatre questions ; absent = plan sur épreuve, dont la date ne bouge pas */
   simple?: Choix;
+  /** saison à plusieurs épreuves A, B, C (saison.ts) */
+  saison?: Saison;
+  /** temps attendus aux épreuves de course à pied, en minutes, par épreuve */
+  estim?: Record<string, number>;
   /** recopié du calendrier Intervals.icu, refait à chaque lecture (icuplan.ts) */
   icu?: boolean;
   /** plan simple : raceDate est le jour de la dernière séance, le reste est vide */

@@ -1,5 +1,6 @@
 // Journal de diagnostic et synchro Intervals.icu.
 import { blocs, estVelo, type IcuEvent } from './icuplan';
+import { sportIcu, type Acte } from './saison';
 
 // ---------------- Journal de diagnostic ----------------
 export const diagLog: { t: number; msg: string }[] = [];
@@ -47,6 +48,15 @@ export const icuCalendrier = (s: IcuSettings, de: string, a: string) =>
 export const icuFaites = async (s: IcuSettings, de: string, a: string) =>
   (await icu<{ paired_event_id?: number }[]>(s, `/activities?oldest=${de}&newest=${a}T23:59:59&fields=id,paired_event_id`)).flatMap((x) => (x.paired_event_id ? [x.paired_event_id] : []));
 
+/** Activités faites depuis le jour `de`, tous sports : l'historique sur lequel le plan de saison s'appuie. */
+export async function icuActivites(s: IcuSettings, de: string): Promise<Acte[]> {
+  const a = new Date().toLocaleDateString('sv-SE');
+  return (await icu<{ start_date_local?: string; type?: string; moving_time?: number; distance?: number }[]>(s, `/activities?oldest=${de}&newest=${a}T23:59:59&fields=id,start_date_local,type,moving_time,distance`)).flatMap((x) => {
+    const sport = sportIcu(x.type);
+    return sport && x.start_date_local && x.moving_time ? [{ debut: x.start_date_local.slice(0, 16), sport, min: Math.round(x.moving_time / 60), km: Math.round((x.distance ?? 0) / 100) / 10 }] : [];
+  });
+}
+
 /** Séances vélo prévues (aujourd'hui + 13 jours), converties en blocs % FTP. */
 export async function icuPlanned(s: IcuSettings, ftp: number): Promise<IcuPlanned[]> {
   const day = (k: number) => new Date(Date.now() + k * 864e5).toLocaleDateString('sv-SE');
@@ -69,7 +79,7 @@ export function icuWorkoutText(steps: { label: string; durationS: number; from: 
   return steps.map((st) => `- ${st.label.replace(/[-\n]/g, ' ')} ${d(st.durationS)} ${st.from === st.to ? `${Math.round(st.from)}%` : `ramp ${Math.round(st.from)}-${Math.round(st.to)}%`}`).join('\n');
 }
 
-export interface IcuNewEvent { date: string; name: string; type: 'Ride' | 'Run' | 'Swim'; description: string; durationS: number; externalId: string }
+export interface IcuNewEvent { date: string; name: string; type: 'Ride' | 'Run' | 'Swim' | 'WeightTraining'; description: string; durationS: number; externalId: string }
 
 /** Ajoute (ou met à jour) des séances prévues dans le calendrier Intervals.icu. */
 export async function icuPushWorkouts(s: IcuSettings, evs: IcuNewEvent[]) {

@@ -45,7 +45,7 @@ function monte(id: string, name: string, min: number, core: Step[]): Workout {
   return { id, name, steps: [s('Échauffement', chaud(min), 45, 70), ...core, ...endurance(rest), s('Retour au calme', calme(min), 60, 40)] };
 }
 
-type Dur = 'allures' | 'tempo' | 'sweetspot' | 'seuil' | 'pma' | 'trente' | 'force' | 'col';
+export type Dur = 'allures' | 'tempo' | 'sweetspot' | 'seuil' | 'pma' | 'trente' | 'force' | 'col';
 // effort (% FTP), longueur d'un bloc au début et à la fin du plan, récupération, minutes d'effort au début et à la fin
 const DURS: Record<Dur, { nom: string; bloc: string; pct: number; len: [number, number]; rec: number; total: [number, number] }> = {
   allures: { nom: 'Changements d’allure', bloc: 'Un peu plus fort', pct: 78, len: [3, 6], rec: 3, total: [9, 24] },
@@ -57,7 +57,7 @@ const DURS: Record<Dur, { nom: string; bloc: string; pct: number; len: [number, 
   force: { nom: 'Force', bloc: 'Force (60 tours)', pct: 84, len: [4, 6], rec: 3, total: [12, 30] },
   col: { nom: 'Comme dans un col', bloc: 'Montée (70 tours)', pct: 88, len: [8, 20], rec: 4, total: [16, 45] },
 };
-function dur(kind: Dur, id: string, min: number, k: number): Workout {
+export function dur(kind: Dur, id: string, min: number, k: number): Workout {
   const d = DURS[kind], place = min - chaud(min) - calme(min);
   const mix = ([a, b]: [number, number]) => a + (b - a) * k;
   let len = d.len[0] < 1 ? d.len[0] : Math.round(mix(d.len));

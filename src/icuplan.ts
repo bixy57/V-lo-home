@@ -13,7 +13,7 @@ export interface IcuDocStep {
 }
 export interface IcuEvent {
   id: number; start_date_local: string; name?: string; category?: string; type?: string; description?: string;
-  moving_time?: number; icu_training_load?: number; workout_doc?: { ftp?: number; steps?: IcuDocStep[] };
+  moving_time?: number; distance?: number; icu_training_load?: number; workout_doc?: { ftp?: number; steps?: IcuDocStep[] };
 }
 
 /** Bloc sans puissance prévue (cardio, « libre ») : on le roule en endurance, sans raccourcir la séance. */
