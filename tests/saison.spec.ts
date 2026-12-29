@@ -61,6 +61,21 @@ test('le plan part de l’historique : qui court plus commence plus haut', () =>
   expect(reunir([a, { ...a, sport: 'run' }], [{ ...a, debut: '2026-12-20T10:02' }])).toHaveLength(2);
 });
 
+test('gros volume et sortie longue courte : le plan ne fait pas baisser le kilométrage', () => {
+  // 55 km par semaine en cinq sorties, la plus longue de 18 km
+  const hist = Array.from({ length: 6 }, (_, w) => ([[1, 62, 11], [2, 57, 10], [3, 50, 9], [5, 40, 7], [6, 104, 18]] as const).map(([j, min, km]): Acte => ({ debut: `${plusJours(LUNDI, -7 * (w + 1) + j)}T10:00`, sport: 'run', min, km }))).flat();
+  for (const [jours, heures] of [[[0, 1, 2, 3, 5, 6], 8], [[0, 1, 2, 3, 5, 6], 10], [[1, 3, 4, 5, 6], 8]] as const) {
+    const w = planSaison({ ...S, jours: [...jours], heures }, hist, null, NOW)!.plan.weeks.slice(0, 9), km = (i: number) => w[i].sessions.reduce((t, x) => t + (x.sport === 'run' ? x.km ?? 0 : 0), 0);
+    const longues = w.map((x) => Math.max(0, ...x.sessions.filter((y) => y.name.includes('longue') && y.sport === 'run').map(duree)));
+    for (const i of [2, 4, 5, 6, 8]) expect(km(i), `semaine ${i}, ${jours.length} jours`).toBeGreaterThan(52);
+    expect(Math.max(...[2, 4, 5, 6, 8].map(km))).toBeLessThan(72);
+    // à côté : deux fois 45 min de vélo, pas de natation
+    for (const i of [2, 4, 5, 6, 8]) { expect(w[i].sessions.filter((x) => !x.sport).map(duree)).toEqual([45, 45]); expect(w[i].swimKm).toBeUndefined(); }
+    expect(Math.max(...longues)).toBeGreaterThanOrEqual(150);
+    expect(longues[2]).toBeLessThanOrEqual(130); // on allonge petit à petit
+  }
+});
+
 test('chaque semaine, la suite se recale sur ce qui a été fait', () => {
   const hist = passe(LUNDI), a = planSaison(S, hist, null, NOW)!;
   a.prog.done = cocher(a.plan, a.prog, [{ debut: `${plusJours(LUNDI, a.plan.weeks[0].sessions[0].day!)}T08:00`, sport: a.plan.weeks[0].sessions[0].sport as 'run' ?? 'bike', min: 80, km: 10 }]);

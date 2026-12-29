@@ -75,6 +75,8 @@ export interface Saison {
   adj?: { run?: number; swim?: number };
   /** volume d'avant le plan, saisi quand l'historique ne le voit pas */
   saisie?: Partial<Volume>;
+  /** avant une course à pied : ce qu'on garde à côté */
+  appoint?: { velo: number; min: number; nage?: boolean };
   /** premier lundi du plan ; les phases sont comptées à partir de là */
   origine?: string;
   /** dernière semaine recalculée */
@@ -152,12 +154,14 @@ export function trame(epreuves: Epreuve[], origine: string): Case[] {
 }
 
 // ---------- Volumes ----------
+/** À côté de la course à pied, par défaut : deux séances de vélo de 45 min, sans natation. */
+export const appointDe = (s: Saison) => s.appoint ?? { velo: 2, min: 45, nage: false };
 const HAUSSE: Volume = { bike: 1.08, run: 1.08, swim: 1.1 }, DEPART: Volume = { bike: 1.5, run: 8, swim: 1 };
-function cible(c: Case, base: Volume, tri: boolean): Volume {
+function cible(c: Case, base: Volume, tri: boolean, s: Saison): Volume {
   const t = typeDe(c.but), f = c.but.format;
-  if (t.genre === 'tri') return { bike: Math.max(FORMAT_MIN[f].bikeH * 1.2, base.bike), run: Math.max(TRI_VOLUME[f].runKm, Math.min(base.run, TRI_VOLUME[f].runKm * 1.4)), swim: Math.max(TRI_VOLUME[f].swimKm, base.swim) };
-  // course à pied : le vélo et la nage s'entretiennent, surtout si un triathlon suit
-  if (t.genre === 'run') return { run: Math.max(CAP_KM[f] ?? 30, base.run), bike: Math.max(tri ? 2.5 : 1.5, base.bike), swim: Math.max(tri ? 1.5 : 0, base.swim) };
+  // triathlon : la course à pied ne prend pas plus d'un gros tiers des heures, le vélo a besoin du reste
+  if (t.genre === 'tri') return { bike: Math.max(FORMAT_MIN[f].bikeH * 1.2, base.bike), run: Math.min(Math.max(12, s.heures * 0.36 * vRun(s)), Math.max(TRI_VOLUME[f].runKm, Math.min(base.run, TRI_VOLUME[f].runKm * 1.4))), swim: Math.max(TRI_VOLUME[f].swimKm, base.swim) };
+  if (t.genre === 'run') return { run: Math.max(CAP_KM[f] ?? 30, f === 'MARATHON' ? Math.min(70, base.run * 1.15) : 0, base.run), bike: (appointDe(s).velo * appointDe(s).min) / 60, swim: appointDe(s).nage ? Math.max(tri ? 1.5 : 0, base.swim) : 0 };
   return { bike: Math.max(FORMAT_MIN[f].bikeH, base.bike), run: Math.max(tri ? 12 : 0, Math.min(base.run, 25)), swim: Math.max(tri ? 1.5 : 0, base.swim * 0.7) };
 }
 const heuresDe = (v: Volume, s: Saison) => v.bike + v.run / vRun(s) + v.swim / vSwim(s);
@@ -213,8 +217,17 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
   const id = () => `s${wi}-${sel}-${no++}`;
   const liste: Projet[] = [], vma = vmaDuMoment(s), css = cssDuMoment(s), cap = allureDe(c.but, s, et);
   const run = c.apres && typeDe(c.apres).longRun >= 100 ? 0 : v.run; // après un marathon ou un L : une semaine sans courir
-  const nb: Volume = { run: run < 3 ? 0 : run < 12 ? 1 : run < 25 ? 2 : run < 42 ? 3 : 4, bike: v.bike < 0.5 ? 0 : v.bike < 1.25 ? 1 : v.bike < 3.25 ? 2 : v.bike < 6 ? 3 : v.bike < 9 ? 4 : 5, swim: v.swim < 0.5 ? 0 : v.swim < 2 ? 1 : v.swim < 4.5 ? 2 : 3 };
-  const place = s.jours.length + (tri ? Math.min(3, s.jours.length - 1) : 1) - c.courses.length;
+  const nb: Volume = { run: run < 3 ? 0 : run < 12 ? 1 : run < 25 ? 2 : run < 42 ? 3 : run < 50 ? 4 : run < 68 ? 5 : 6, bike: v.bike < 0.5 ? 0 : v.bike < 1.25 ? 1 : v.bike < 3.25 ? 2 : v.bike < 6 ? 3 : v.bike < 9 ? 4 : 5, swim: v.swim < 0.5 ? 0 : v.swim < 2 ? 1 : v.swim < 4.5 ? 2 : 3 };
+  // semaine allégée d'un gros coureur : on raccourcit les sorties, on n'en supprime pas
+  if (genre === 'run' && nb.run === 3 && run >= 30 && !monte) nb.run = 4;
+  const ap = appointDe(s);
+  if (genre === 'run') {
+    nb.run = Math.min(nb.run, s.jours.length);
+    nb.bike = c.phase === 'Course' ? Math.min(1, ap.velo) : ap.velo;
+    if (!ap.nage) nb.swim = 0;
+  }
+  if (tri && c.phase === 'Récupération') nb.swim = Math.max(1, nb.swim); // l'eau d'abord : elle ménage les jambes
+  const place = s.jours.length + (genre === 'run' && ap.velo > 1 ? Math.min(2, s.jours.length - 1) : tri ? Math.min(3, s.jours.length - 1) : 1) - c.courses.length;
   while (nb.run + nb.bike + nb.swim > place) { const plus = SPORTS.reduce((a, b) => (nb[b] - (b === (genre === 'run' ? 'run' : 'bike') ? 0.5 : 0) > nb[a] - (a === (genre === 'run' ? 'run' : 'bike') ? 0.5 : 0) ? b : a)); nb[plus]--; }
 
   if (c.phase === 'Course') {
@@ -227,7 +240,7 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
     if (nb.run) {
       const tot = (run / vRun(s)) * 60;
       const longue = !c.courses.length && c.phase !== 'Récupération' && nb.run >= 2;
-      const part = nb.run < 3 ? 0.6 : cap.km > 30 && genre === 'run' ? 0.5 : nb.run === 3 ? 0.45 : 0.38; // marathon : la sortie longue fait la moitié du volume, comme dans les plans étudiés
+      const part = nb.run < 3 ? 0.6 : cap.km > 30 && genre === 'run' ? (nb.run >= 5 ? 0.45 : 0.5) : nb.run === 3 ? 0.45 : 0.38; // marathon : la sortie longue fait la moitié du volume, comme dans les plans étudiés
       let l = longue ? Math.min(t.longRun, tot * part, monte ? Math.max(45, et.longRun + 12) : et.longRun * 0.7) : 0;
       l = l ? Math.max(30, cinq(l)) : 0;
       if (monte && l) et.longRun = Math.max(et.longRun, l);
@@ -239,16 +252,16 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
         : /Pré/.test(c.phase) ? (loin ? ['allure', 'seuil'] : ['allure', 'vo2']) : loin ? ['seuil', 'vo2', 'allure', 'tempo'] : ['vo2', 'seuil', 'trente', 'allure'];
       const q = c.courses.length || c.phase === 'Récupération' || c.phase === 'Semaine légère' || autre < 35 || nb.run < 2 ? null : menuPied[wi % menuPied.length];
       // les footings ne se ressemblent pas : un plus court, un plus long, des lignes droites sur l'un d'eux
-      const poidsF = reste - (q ? 1 : 0) >= 2 ? [0.8, 1.2, 1] : [1];
+      const poidsF = reste - (q ? 1 : 0) >= 2 ? [0.8, 1.2, 1, 0.8, 1] : [1];
       for (let i = 0; i < reste; i++) {
-        const dur = i === 0 && !!q, j = i - (q ? 1 : 0), min = dur ? autre : Math.max(25, cinq(autre * (poidsF[j] ?? 1)));
+        const dur = i === 0 && !!q, j = i - (q ? 1 : 0), min = dur ? autre : Math.min(75, Math.max(25, cinq(autre * (poidsF[j] ?? 1))));
         const x = dur ? qualite(q!, id(), min, vma, c.phase === 'Affûtage' ? 0.1 : k, cap) : footing(id(), min, vma, j === 0 && c.phase !== 'Récupération');
         liste.push({ x, sport: 'run', min, dur, long: false });
       }
     }
     // --- vélo
     if (nb.bike) {
-      const tot = v.bike * 60, f = FORMATS.find((x) => x.id === c.but.format), race = f ? f.sustainablePct - (tri ? 4 : 0) : 75;
+      const tot = genre === 'run' ? nb.bike * ap.min * (c.phase === 'Affûtage' ? Math.max(0.6, c.ratio) : 1) : v.bike * 60, f = FORMATS.find((x) => x.id === c.but.format), race = f ? f.sustainablePct - (tri ? 4 : 0) : 75;
       const longue = genre !== 'run' && nb.bike >= 2 && !c.courses.length && c.phase !== 'Récupération';
       let l = longue ? Math.min(t.longBike, tot * (nb.bike >= 4 ? 0.45 : nb.bike === 3 ? 0.55 : 0.65), monte ? Math.max(75, et.longBike + 20) : et.longBike * 0.7) : 0;
       l = l ? Math.max(45, cinq(l)) : 0;
@@ -258,13 +271,15 @@ function composer(c: Case, wi: number, sel: string, s: Saison, v: Volume, et: Et
       const court = !!f && f.defaultTimeMin <= 80;
       const tourne = (l: (Velo | 'allure')[], plus = 0) => l[(wi + plus) % l.length];
       const menu: (Velo | 'allure' | 'test')[] = c.courses.length || c.phase === 'Récupération' ? [] : c.phase === 'Semaine légère' ? ['test'] : c.phase === 'Affûtage' ? (genre === 'run' ? [] : ['allure'])
-        : genre === 'run' ? [tourne(['sweetspot', 'force', 'tempo'])]
+        : genre === 'run' ? (c.phase === 'Fondamentale' ? [tourne(['sweetspot', 'force', 'tempo'])] : []) // ensuite, les jambes vont à la course
           : c.phase === 'Fondamentale' ? [tourne(['force', 'sweetspot', 'trente', 'tempo']), tourne(['tempo', 'force', 'sweetspot'])]
             : court ? [tourne(['seuil', 'pma', 'dessus', 'trente']), tourne(['allure', 'seuil', 'sweetspot'])] : [tourne(['seuil', 'dessus', 'allure', 'pma']), tourne(['sweetspot', 'allure', 'tempo'])];
       const nq = nb.bike < 2 ? 0 : genre !== 'run' && nb.bike >= 4 ? 2 : 1;
       for (let i = 0; i < reste; i++) {
         const q = i < nq ? menu[i] : undefined;
         const kk = c.phase === 'Affûtage' ? 0.3 : k, x: GoalSession = q && q !== 'allure' && q !== 'test' ? velo(q, id(), autre, kk) : build(q ?? (c.phase === 'Récupération' ? 'recup' : 'endurance'), id(), autre, race, kk);
+        const ecart = autre * 60 - duree(x) * 60, fin = x.steps[x.steps.length - 1];
+        if (!x.test && Math.abs(ecart) <= 240 && fin.durationS + ecart >= 180) x.steps[x.steps.length - 1] = { ...fin, durationS: fin.durationS + ecart }; // compte rond
         liste.push({ x, sport: 'bike', min: duree(x), dur: !!q, long: false });
       }
       if (tri && l && nb.run && (/Spéc|Pré/.test(c.phase) || (c.phase === 'Fondamentale' && wi % 2 === 0))) { const m = 10 + cinq(k * 10); liste.push({ x: enchaine(id(), m, vma, cap), sport: 'run', min: m, dur: false, long: false, colle: true }); }
@@ -351,8 +366,8 @@ export function planSaison(s0: Saison, actes: Acte[], avant: { plan: GoalPlan; p
   const neuves = cases.slice(de).map((c, i) => {
     if (/Fond|Spéc|Pré/.test(c.phase)) {
       // après un marathon, les heures libérées par la course vont au vélo : la charge totale, elle, ne dépasse pas ce qui a déjà été tenu
-      const but = cible(c, base, tri), hausse = (k: Sport) => (k === 'bike' && heuresDe(et.v, s) < et.pic * 0.92 ? 1.16 : HAUSSE[k]);
-      for (const k of SPORTS) if (but[k] > 0) et.v[k] = but[k] > et.v[k] ? Math.min(but[k], Math.max(et.v[k] * (i ? hausse(k) : 1), Math.min(DEPART[k], but[k]))) : Math.max(but[k], et.v[k] * 0.85);
+      const but = cible(c, base, tri, s), hausse = (k: Sport) => (k === 'bike' && heuresDe(et.v, s) < et.pic * 0.92 ? 1.3 : HAUSSE[k]);
+      for (const k of SPORTS) if (but[k] > 0) et.v[k] = but[k] > et.v[k] ? Math.min(but[k], Math.max(et.v[k] * (i ? hausse(k) : 1), Math.min(DEPART[k], but[k]))) : Math.max(but[k], et.v[k] * (k === 'run' && typeDe(c.but).genre === 'tri' ? 0.6 : 0.85)); // vers un triathlon, les kilomètres en trop laissent vite la place au vélo
       et.v = borne(et.v, s, typeDe(c.but).genre);
       et.pic = Math.max(et.pic, heuresDe(et.v, s));
     }

@@ -4,7 +4,7 @@ import { Trainer, HeartRateStrap, SimulatedTrainer, PowerMeter, SteadyDevice, Bi
 import { Treadmill, ManualBelt, runKcal, pace } from './treadmill';
 import { diag, diagLog, loadIcu, saveIcu, icuFtp, icuPlanned, icuUpload, icuFitness, icuWorkoutText, icuPushWorkouts, icuCalendrier, icuFaites, icuActivites, IcuNewEvent } from './devices';
 import { planIcu, lundiDe, plusJours } from './icuplan';
-import { TYPES, PRIO_AIDE, planSaison, semainesFaites, reunir, prochainBut, sertA, alertes, cocher, partFaite, epreuvesIcu, ressentir, lireTemps, ecrireTemps, hms, vmaDuMoment, type Acte, type Epreuve, type Prio, type Saison } from './saison';
+import { TYPES, PRIO_AIDE, planSaison, semainesFaites, reunir, prochainBut, sertA, alertes, appointDe, cocher, partFaite, epreuvesIcu, ressentir, lireTemps, ecrireTemps, hms, vmaDuMoment, type Acte, type Epreuve, type Prio, type Saison } from './saison';
 import { loadStrava, saveStrava, stravaLinked, stravaForget, stravaConnect, stravaReturn, stravaUpload, stravaSent, stravaQueued, markSent, queueRide, unqueue, StravaError, STRAVA_APPS, STRAVA_UPLOAD } from './strava';
 import { loadPhys, savePhys, loadWind, saveWind, loadTrainerMode, loadClimbDelay, rhoAt, windAt, windLabel, TrainerMode, WindNow } from './env';
 import { LiveWeather, LiveSky, Weather1, ROAD_WIND, easeSky, liveWind, weatherLabel } from './weather';
@@ -3438,6 +3438,9 @@ function renderSaison() {
     const l = s.jours.includes(i) ? s.jours.filter((x) => x !== i) : [...s.jours, i].sort((a, b) => a - b);
     if (l.length < 3) toast('Il faut au moins trois jours pour préparer une épreuve.'); else saisonChange({ ...s, jours: l });
   }]));
+  const ap = appointDe(s);
+  $<HTMLSelectElement>('sa-ap-velo').value = String(ap.velo); $<HTMLSelectElement>('sa-ap-min').value = String(ap.min); saIn('sa-ap-nage').checked = !!ap.nage;
+  $('sa-ap-min-l').classList.toggle('hidden', !ap.velo);
   champ('sa-heures', String(s.heures)); champ('sa-vma', String(s.vma)); champ('sa-css', `${Math.floor(s.css / 60)}:${String(Math.round(s.css % 60)).padStart(2, '0')}`);
   champ('sa-chrono', ecrireTemps(s.chrono?.min));
   $<HTMLSelectElement>('sa-chrono-d').value = s.chrono ? String(s.chrono.km) : chronoKm;
@@ -3455,6 +3458,7 @@ saIn('sa-chrono').onchange = () => {
   if (!km || !min || min / km < 2.5 || min / km > 12) { toast('Écris le temps comme 48:30 ou 1:45:00.'); return; }
   saisonChange({ ...s, chrono: { km, min }, adj: { ...s.adj, run: 0 } });
 };
+for (const id of ['sa-ap-velo', 'sa-ap-min', 'sa-ap-nage']) $(id).onchange = () => saisonChange({ ...lireSaison(), appoint: { velo: Number($<HTMLSelectElement>('sa-ap-velo').value), min: Number($<HTMLSelectElement>('sa-ap-min').value), nage: saIn('sa-ap-nage').checked } });
 saIn('sa-heures').onchange = () => { const s = lireSaison(); saisonChange({ ...s, heures: borneIn('sa-heures', 3, 25, s.heures) }); };
 saIn('sa-vma').onchange = () => { const s = lireSaison(); saisonChange({ ...s, vma: borneIn('sa-vma', 8, 25, s.vma) }); };
 saIn('sa-css').onchange = () => { const s = lireSaison(), v = parsePace100(saIn('sa-css').value); saisonChange({ ...s, css: v >= 60 && v <= 240 ? v : s.css }); };
