@@ -1,5 +1,5 @@
 // Parcours : GPX, « Mes parcours », bibliothèque, course contre le peloton.
-import { expect, mode, nombre, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
+import { bt, expect, mode, nombre, page as aller, sorties, surLaRoute, termine, test } from './outils/appli';
 
 const gpx = (nom: string, n = 80) => `<?xml version="1.0"?><gpx><trk><name>${nom}</name><trkseg>${Array.from({ length: n }, (_, i) =>
   `<trkpt lat="${(49.05 + i * 0.0002).toFixed(5)}" lon="6.15"><ele>${200 + i * 0.4}</ele></trkpt>`).join('')}</trkseg></trk></gpx>`;
@@ -38,6 +38,53 @@ test('trace GPX : importée, gardée après rechargement, roulée jusqu’au bou
   await aller(p, 'route');
   await p.locator('.my-del').click();
   await expect(p.locator('#my-routes')).toBeHidden();
+});
+
+test('T900C : la pente du tapis suit la route par paliers, sans toucher à la vitesse', async ({ telephone }) => {
+  test.slow(); // le tapis monte et accélère en temps réel
+  const p = await telephone({ adresse: '?mesure' });
+  type B = { kmh: number; pente: number; ordres: number[][] };
+  const tapis = () => p.evaluate(() => { const b = (window as unknown as { __bt: B }).__bt; return { kmh: b.kmh, pente: b.pente }; });
+  const pente = async () => (await tapis()).pente;
+  const avance = (n: number) => p.evaluate((x) => (window as unknown as { __velo: Velo }).__velo.warp(x), n);
+  // une bosse : 890 m à 3 %, puis 870 m de descente
+  const bosse = gpx('Bosse').replace(/<ele>([\d.]+)/g, (_, e) => { const i = (Number(e) - 200) / 0.4; return `<ele>${(200 + (i < 40 ? i : 80 - i) * 0.667).toFixed(2)}`; });
+  await p.locator('#ride-back').click();
+  await bt(p, { prochain: 'domyos' });
+  await p.locator('#open-devices').click();
+  await p.locator('#btn-belt').click();
+  await p.locator('#belt-find').click();
+  await expect(p.locator('#belt-state')).toContainText('DOMYOS-FAUX est connecté');
+  await p.locator('#belt-close').click();
+  await aller(p, 'route');
+  await p.locator('#gpx').setInputFiles(fichier('bosse.gpx', bosse));
+  await expect(p.locator('#my-list')).toContainText('Bosse');
+  await p.locator('#ride-route').click();
+  await p.locator('#btn-start').click();
+  await p.locator('#belt-go').click();
+  await expect.poll(async () => (await tapis()).kmh).toBe(1);
+  await bt(p, { touche: 0x0f });
+  await expect.poll(async () => (await tapis()).kmh, { timeout: 25_000 }).toBe(10);
+  await expect.poll(pente, { timeout: 25_000 }).toBeGreaterThanOrEqual(2.5);
+  await avance(400); // de l'autre côté de la bosse
+  await expect.poll(pente, { timeout: 25_000 }).toBe(0);
+  const consignes = await p.evaluate(() => (window as unknown as { __bt: B }).__bt.ordres.filter((o) => o[1] === 0xad && o[4] !== 0xff).map((o) => [(o[4] * 256 + o[5]) / 10, (o[13] * 256 + o[14]) / 10]));
+  consignes.forEach(([v, i], n) => {
+    if (!n) return;
+    const [v0, i0] = consignes[n - 1];
+    expect(Math.abs(i - i0)).toBeLessThanOrEqual(0.5);
+    if (i !== i0) expect(v).toBe(v0);
+  });
+  // la main passe avant la route
+  await bt(p, { touche: 0x0c });
+  await expect.poll(pente).toBe(0.5);
+  await p.waitForTimeout(5000);
+  expect(await pente()).toBe(0.5);
+  // STOP : plus aucune consigne ne part
+  await bt(p, { touche: 0x07 });
+  await expect.poll(async () => (await tapis()).kmh, { timeout: 2000 }).toBe(0);
+  await p.waitForTimeout(3000);
+  expect((await tapis()).kmh).toBe(0);
 });
 
 test('un nom de parcours reçu ne peut pas glisser de code dans la page', async ({ telephone }) => {
