@@ -38,6 +38,8 @@ export interface TvTick {
   p?: number; c?: number; hr?: number; g: number; wkg?: number; climb: number;
   /** ligne du bas : consigne ERG, bloc de séance, sortie de groupe… */
   line?: string; big?: string;
+  /** vent et aspiration, qui changent la vitesse à watts égaux */
+  air?: string;
   pos?: string; others: TvRider[];
   /** compte à rebours du départ (s) */
   cd?: number;

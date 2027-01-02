@@ -367,6 +367,8 @@ body.lean .meters > div, body.lean .power-row > div, body.lean .stats > div { gr
 body.lean .stats .speed { grid-column: 1; } body.lean .power-row .side { grid-column: 2; } body.lean .power-row .main { grid-column: 3; padding: 0 4px; } body.lean .power-row .side:last-child { grid-column: 4; } body.lean .stats .grade { grid-column: 5; }
 body.lean .meters b { font: 600 2rem/1 var(--num); font-variant-numeric: tabular-nums; } body.lean .meters .main b { font-size: 4rem; font-weight: 700; line-height: .86; }
 body.lean .stats .grade i { font-size: .6em; }
+/* ailleurs, le vent et « Dans la roue » ont déjà leur place */
+body:not(.lean) .air { display: none; } body.lean .meters > .air { grid-column: 1 / -1; grid-row: 3; padding-top: 6px; font-size: .9rem; line-height: 1.2; } body.lean .meters > .air.hidden { display: none; }
 @media (max-width: 380px) { body.lean .meters b { font-size: 1.75rem; } body.lean .meters .main b { font-size: 3.6rem; } }
 /* en course : la place seulement ; sans classement, rien */
 body.lean .race-board { width: auto; justify-self: start; margin-top: 0; padding: 4px 10px; } body.lean .race-pos { padding: 0; }

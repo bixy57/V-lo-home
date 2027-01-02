@@ -267,6 +267,23 @@ test('ceinture cardio : le cœur s’affiche et s’enregistre', async ({ page: 
   await expect.poll(async () => (await sorties(p))[0]?.samples.at(-1)?.hr).toBe(141);
 });
 
+test('ceinture cardio coupée : la valeur s’efface au lieu de rester figée, puis revient', async ({ page: p }) => {
+  await connecte(p);
+  await bt(p, { prochain: 'cardio', bpm: 141, watts: 150, cadence: 85, kmh: 27 });
+  await p.locator('#open-devices').click();
+  await p.locator('#btn-hr').click();
+  await p.locator('#close-devices').click();
+  await libre(p);
+  await expect(p.locator('#m-hr')).toHaveText('141');
+  await p.evaluate(() => { const d = (window as unknown as { __bt: { dernier: { coupe(): void; injoignable: boolean } } }).__bt.dernier; d.injoignable = true; d.coupe(); });
+  await expect(p.locator('#m-hr')).toHaveText('--');
+  await p.waitForTimeout(1500);
+  await p.evaluate(() => { const b = (window as unknown as { __bt: { bpm: number; dernier: { injoignable: boolean } } }).__bt; b.bpm = 128; b.dernier.injoignable = false; });
+  await expect(p.locator('#m-hr')).toHaveText('128', { timeout: 25_000 });
+  await termine(p);
+  await expect.poll(async () => (await sorties(p))[0]?.samples.some((x) => x.hr === undefined)).toBe(true);
+});
+
 test('tapis : la vitesse de la bande fait avancer, la sortie compte comme une course', async ({ page: p }) => {
   await bt(p, { prochain: 'tapis' });
   await p.locator('#open-devices').click();

@@ -87,6 +87,20 @@ test('T900C : la pente du tapis suit la route par paliers, sans toucher à la vi
   expect((await tapis()).kmh).toBe(0);
 });
 
+test('dans un peloton, l’aspiration et le vent se lisent sous la vitesse', async ({ telephone }) => {
+  const p = await telephone({ adresse: '?mesure', memoire: { botCount: '19', wind: JSON.stringify({ kmh: 15, fromDeg: 180, headingDeg: 0, gust: 0, veer: 0 }) } });
+  await p.locator('#sim-start').click();
+  await p.locator('#ride-back').click();
+  await aller(p, 'route');
+  await p.locator('#gpx').setInputFiles([fichier('a.gpx', gpx('Boucle d’essai', 400))]);
+  await expect(p.locator('#my-list')).toContainText('Boucle d’essai');
+  await p.locator('#ride-route').click();
+  await p.locator('#btn-start').click();
+  await p.evaluate(() => { const v = (window as unknown as { __velo: Velo }).__velo; v.power(160); v.warp(90); });
+  await expect(p.locator('#air')).toBeVisible();
+  await expect(p.locator('#air')).toHaveText(/^Vent 15 km\/h de dos · Aspiration −\d+ %$/);
+});
+
 test('un nom de parcours reçu ne peut pas glisser de code dans la page', async ({ telephone }) => {
   const p = await telephone({ adresse: '?mesure' });
   await p.locator('#sim-start').click();

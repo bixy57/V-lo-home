@@ -113,7 +113,7 @@ test('sortie prévue : créée, retrouvée par son code, supprimée par son cré
 test('télé : le code la relie au téléphone, les compteurs suivent', async ({ telephone }) => {
   const tv = await telephone({ adresse: 'tv.html', contexte: { viewport: { width: 1280, height: 720 } } });
   await expect(tv.locator('#code')).toHaveText(/^[A-Z0-9]{5}$/);
-  const p = await telephone();
+  const p = await telephone({ memoire: { wind: JSON.stringify({ kmh: 20, fromDeg: 180, headingDeg: 0, gust: 0, veer: 0 }) } });
   await connecte(p);
   await p.locator('#open-tv').click();
   await p.locator('#tv-code').fill((await tv.locator('#code').textContent())!);
@@ -126,4 +126,6 @@ test('télé : le code la relie au téléphone, les compteurs suivent', async ({
   await expect(tv.locator('#p')).toHaveText('222');
   await expect(tv.locator('#c')).toHaveText('91');
   await expect.poll(() => nombre(tv, 'v')).toBeGreaterThan(5);
+  await expect(tv.locator('#air')).toHaveText('Vent 20 km/h de dos');
+  await expect(p.locator('#hud-wind')).toBeVisible(); // le téléphone relié garde ses compteurs complets
 });
