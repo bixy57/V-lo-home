@@ -305,14 +305,14 @@ function simCadence() {
 let dataAt = 0, pmAt = 0;
 function onData(d: BikeData) {
   dataAt = Date.now();
-  if (hrStrap?.connected) delete d.heartRate; // la ceinture est plus juste que les poignées
+  if (hrStrap?.connected || !d.heartRate) delete d.heartRate; // la ceinture est plus juste que les poignées ; 0 = pas de mesure
+  else hrAt = performance.now();
   if (powerMeter?.connected) { delete d.powerW; if (pmCadence) delete d.cadenceRpm; }
   if (isSim() && !gearUsed()) d.cadenceRpm = simCadence();
   if (d.powerW !== undefined && !isSim()) d.powerW = corrected(d.powerW);
   Object.assign(live, d);
   if (d.powerW !== undefined) pushPower(d.powerW);
   if (calibrating) $('calib-speed').textContent = d.speedKmh !== undefined ? d.speedKmh.toFixed(1).replace('.', ',') : '--';
-  if (d.heartRate && !hrStrap?.connected) live.heartRate = d.heartRate;
   render();
 }
 
@@ -486,9 +486,18 @@ $('btn-pm').onclick = async () => {
   }
 };
 
+/** Ceinture coupée ou muette : on efface le cardio, sinon la dernière valeur resterait figée jusqu'à la fin. */
+let hrAt = 0;
+function forgetStaleHr() {
+  if (live.heartRate === undefined || performance.now() - hrAt < 8000) return;
+  live.heartRate = undefined;
+  diag('✗ Cardio : plus de mesure, valeur effacée');
+  render();
+}
+every(1000, forgetStaleHr);
 async function connectHr(): Promise<string | undefined> {
   try {
-    const h = new HeartRateStrap((bpm) => { live.heartRate = bpm; render(); });
+    const h = new HeartRateStrap((bpm) => { live.heartRate = bpm; hrAt = performance.now(); render(); });
     h.onLink = () => setStatus();
     await h.connect();
     hrStrap?.replacedBy(h);
@@ -914,6 +923,12 @@ function renderDraft() {
   const eff = Math.min(0.5, draft + powerUps.extraDraft);
   $('draft-badge').classList.toggle('hidden', mode !== 'route' || eff < 0.02);
   $('draft-pct').textContent = `−${Math.round(eff * 100)} %`;
+}
+/** Ce qui change ma vitesse à watts égaux : vent et aspiration. Rien sur un tapis, où la bande décide. */
+function airText() {
+  if (!running || belt()) return '';
+  const eff = mode === 'route' ? Math.min(0.5, draft + powerUps.extraDraft) : 0, kmh = Math.round(windNow.kmh / (hereAir ? ROAD_WIND : 1));
+  return [kmh >= 1 ? `Vent ${kmh} km/h ${windLabel(windNow)}` : '', eff >= 0.02 ? `Aspiration −${Math.round(eff * 100)} %` : ''].filter(Boolean).join(' · ');
 }
 
 // ---- Segments ----
@@ -1730,6 +1745,9 @@ function render() {
     $('hud-wind-arrow').style.transform = `rotate(${Math.round(Math.atan2(windNow.cross, windNow.head) * 180 / Math.PI) + 180}deg)`;
     $('hud-wind-txt').textContent = `${Math.round(windNow.kmh / (hereAir ? ROAD_WIND : 1))} km/h ${windLabel(windNow)}`;
   } else $('hud-wind').classList.add('hidden');
+  const air = airText();
+  $('air').textContent = air;
+  $('air').classList.toggle('hidden', !air);
   const showProfile = mode === 'route' && !!route;
   $('grade-bar').classList.toggle('hidden', showProfile);
   $('hud-profile').classList.toggle('hidden', !showProfile);
@@ -4770,7 +4788,7 @@ function renderTv() {
       run: running, t: elapsed, d: mode === 'route' ? routeD : distance, dist: distance, v: running ? virtSpeed * 3.6 : 0,
       p: p3, c: live.cadenceRpm !== undefined ? Math.round(live.cadenceRpm) : undefined, hr: live.heartRate,
       g: currentGrade(), wkg: p3 !== undefined ? +(p3 / profile.weightKg).toFixed(1) : undefined, climb: Math.round(st.climb),
-      ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
+      air: airText() || undefined, ...tvLines(), pos: $('race-board').classList.contains('hidden') ? undefined : $('race-pos').querySelector('b')?.textContent ?? undefined,
       others: other().filter((o) => Math.abs(o.d - (mode === 'route' ? routeD : distance)) < 900).slice(0, 20).map((o) => ({ id: o.id, name: o.name, d: Math.round(o.d * 10) / 10, speed: o.speed, lane: o.lane, kit: o.kit })),
       cd: race?.state === 'grid' ? raceCd : group.countdown(),
       fly: demoOn() ? flight : undefined,

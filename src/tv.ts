@@ -106,6 +106,7 @@ function applyTick(k: TvTick) {
   el('hr').textContent = String(k.hr ?? '--'); el('c').textContent = String(k.c ?? '--');
   el('v').textContent = num(k.v); el('dist').textContent = num(k.dist / 1000, k.dist < 10000 ? 2 : 1); el('t').textContent = clock(k.t);
   el('g').textContent = `${num(k.g)} %`; el('climb').textContent = String(k.climb);
+  el('air').textContent = k.air ?? ''; el('air').hidden = !k.air;
   el('line').textContent = k.line ?? ''; el('big').textContent = k.big ?? '';
   const all = [...k.others.map((o) => ({ n: o.name, d: o.d, c: o.kit?.base ?? '#7cc4ff', me: false })), { n: setup?.name || 'Toi', d: k.d, c: setup?.kit.base ?? '#ffc914', me: true }].sort((a, b) => b.d - a.d);
   el('race').hidden = all.length < 2;
