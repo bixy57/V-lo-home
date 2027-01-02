@@ -7,7 +7,7 @@ export function fauxBluetooth() {
   const vue = (o: number[]) => new DataView(new Uint8Array(o).buffer);
   const u16 = (n: number) => [n & 0xff, (n >> 8) & 0xff];
   const bt = {
-    prochain: 'velo', watts: 0, cadence: 0, kmh: 0, bpm: 0, touche: 0, muet: false, refus: false,
+    prochain: 'velo', watts: 0, cadence: 0, kmh: 0, pente: 0, bpm: 0, touche: 0, muet: false, refus: false,
     /** commandes reçues par le home trainer */
     ordres: [] as number[][],
     dernier: undefined as undefined | { coupe(): void; injoignable: boolean },
@@ -36,11 +36,11 @@ export function fauxBluetooth() {
     } else if (sorte === 'domyos') {
       const dit = new Carac(), ecoute = new Carac(undefined, (o) => {
         bt.ordres.push(o);
-        if (o[0] === 0xf0 && o[1] === 0xad && o[4] !== 0xff) bt.kmh = Math.max(0, (o[4] * 256 + o[5]) / 10);
+        if (o[0] === 0xf0 && o[1] === 0xad && o[4] !== 0xff) { bt.kmh = Math.max(0, (o[4] * 256 + o[5]) / 10); bt.pente = (o[13] * 256 + o[14]) / 10; }
         if (o[0] === 0xf0 && o[1] === 0xc8 && o[2] === 0) bt.kmh = 0;
         // réponse du T900C : 26 octets, en deux morceaux
         const r = new Array<number>(26).fill(0);
-        r[0] = 0xf0; r[1] = 0xbc; r[2] = 1000 >> 8; r[3] = 1000 & 0xff; r[7] = Math.round(bt.kmh * 10); r[22] = bt.touche;
+        r[0] = 0xf0; r[1] = 0xbc; r[2] = (1000 + bt.pente * 10) >> 8; r[3] = (1000 + bt.pente * 10) & 0xff; r[7] = Math.round(bt.kmh * 10); r[22] = bt.touche;
         bt.touche = 0;
         setTimeout(() => { dit.emet(vue(r.slice(0, 20))); dit.emet(vue(r.slice(20))); }, 5);
       });

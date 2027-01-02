@@ -379,6 +379,7 @@ function onBelt() {
 async function connectBelt(all: boolean) {
   const t = new Treadmill(onData, all);
   t.display = () => ({ seconds: elapsed, meters: distance, hr: live.heartRate });
+  t.follows = beltSlopeOn();
   t.onNote = (m) => toast(m);
   return plug(t, 'Tapis');
 }
@@ -395,7 +396,7 @@ let beltWhy = '';
 function renderBeltSheet() {
   const b = trainer?.connected ? belt() : undefined, hasBt = 'bluetooth' in navigator;
   const real = b instanceof Treadmill ? b : undefined;
-  $('belt-state').textContent = beltWhy || (real ? `${real.name} est connecté.${real.drives ? ' Les touches de la console marchent toujours : START, STOP, vitesse et pente.' : ' Règle la vitesse sur le tapis.'}`
+  $('belt-state').textContent = beltWhy || (real ? `${real.name} est connecté.${real.drives ? ' Les touches de la console marchent toujours : START, STOP, vitesse et pente. Pendant la course, le tapis monte et redescend avec la route ; la vitesse, elle, ne change que si tu la changes.' : ' Règle la vitesse sur le tapis.'}`
     : b ? 'Pendant la course, règle avec moins et plus la vitesse affichée par ton tapis.'
     : hasBt ? 'Allume le tapis et ferme son appli, puis choisis-le dans la liste qui s’ouvre.' : 'Ce navigateur ne sait pas se connecter en Bluetooth. Ouvre l’appli dans Chrome, ou règle la vitesse à la main.');
   $('belt-state').classList.toggle('warnbox', !!beltWhy);
@@ -430,6 +431,28 @@ $('belt-off').onclick = () => {
 $('belt-close').onclick = closeBelt;
 $('belt-sheet').onclick = (e) => { if (e.target === $('belt-sheet')) closeBelt(); };
 $('btn-belt').onclick = () => { $('devices').classList.add('hidden'); openBelt(); };
+// ---- Pente du tapis : celle de la route, à sa vraie valeur (la « difficulté » ne concerne que le home trainer) ----
+const BELT_SLOPE = 'beltSlope';
+const beltSlopeOn = () => localStorage.getItem(BELT_SLOPE) !== '0';
+function beltSlope() {
+  const b = trainer instanceof Treadmill && trainer.connected && trainer.drives ? trainer : undefined;
+  $('btn-slope').classList.toggle('hidden', !b);
+  if (!b) return;
+  $('btn-slope').querySelector('em')!.textContent = b.follows ? 'Suit la route' : 'À la main';
+  if (!startedAt) { b.flatten(); return; }
+  if (!running) return;
+  // un peu en avance : le moteur met quelques secondes à lever le tapis
+  if (mode === 'route' && route) b.follow(positionAt(route, Math.min(route.lengthM, routeD + virtSpeed * 3)).grade);
+  else if (mode === 'free') b.follow(freeGrade());
+}
+every(1000, beltSlope);
+$('btn-slope').onclick = () => {
+  if (!(trainer instanceof Treadmill)) return;
+  trainer.follows = !trainer.follows;
+  localStorage.setItem(BELT_SLOPE, trainer.follows ? '1' : '0');
+  toast(trainer.follows ? 'Le tapis monte et redescend avec la route.' : 'La pente du tapis ne bouge plus : règle-la sur la console.');
+  beltSlope();
+};
 $('belt-go').onclick = () => { if (trainer instanceof Treadmill) { if (trainer.moving) trainer.stopBelt(); else trainer.startBelt(); } };
 
 function pushPower(w: number) {
@@ -991,7 +1014,7 @@ void xpForLevel;
 let lastSent = '';
 function applyResistance() {
   const ht = trainer;
-  if (!ht?.connected || calibrating || ht instanceof Treadmill || ht instanceof ManualBelt) return; // la bande ne suit jamais le parcours
+  if (!ht?.connected || calibrating || ht instanceof Treadmill || ht instanceof ManualBelt) return; // la vitesse de la bande ne suit jamais le parcours ; sa pente, voir beltSlope
   const base = smoothGrade(mode === 'route' ? routeGrade() : mode === 'free' ? feltGrade(freeGrade()) : mode === 'ftp' ? ftpSlope : slope);
   const rawTarget = currentErgTarget() ?? freeErgTarget();
   const target = rawTarget === undefined ? undefined : trainerTarget(antiSpiral(rawTarget));
@@ -1183,6 +1206,7 @@ $('btn-start').onclick = async (e) => {
     joinD = routeD;
     virtSpeed = 0;
     sport = undefined;
+    if (trainer instanceof Treadmill) trainer.follows = beltSlopeOn();
     energyKj = 0;
     virtEle = 200; laps = [0]; lapStep = -1;
     resetStats();
@@ -2787,7 +2811,7 @@ function renderEffort() {
   const b = trainer?.connected ? belt() : undefined, real = b instanceof Treadmill ? b : undefined;
   $('belt-go').classList.toggle('hidden', !real?.drives);
   if (real) $('belt-go').textContent = real.moving ? 'Arrêter le tapis' : 'Lancer le tapis';
-  $('se-l').textContent = b ? 'km/h sur le tapis' : 'effort simulé';
+  $('se-l').textContent = real?.drives ? `km/h · tapis à ${real.incline.toFixed(1).replace('.', ',')} %` : b ? 'km/h sur le tapis' : 'effort simulé';
   if (b) {
     $('sim-effort').classList.toggle('hidden', !!real && !real.drives);
     $('se-v').textContent = b.aim.toFixed(1).replace('.', ',');

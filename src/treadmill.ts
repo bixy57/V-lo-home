@@ -5,7 +5,7 @@
 // - tapis au standard FTMS et capteurs de foulée : lecture seule, la console garde la main.
 // - tout autre tapis : ManualBelt, la vitesse est recopiée à la main.
 // Règle de sécurité : la bande ne démarre et n'accélère que sur un geste (console ou bouton), jamais à cause du
-// parcours, du groupe ou d'une reconnexion.
+// parcours, du groupe ou d'une reconnexion. Seule la pente suit la route, par paliers, et sans toucher à la vitesse.
 import { every } from './background';
 import { diag } from './devices';
 import { DataListener, SteadyDevice, pause, within } from './ftms';
@@ -21,6 +21,8 @@ export const BELT_MIN = 1, BELT_MAX = 22;
 const RAMP = 0.5, RAMP_MS = 1000;
 /** Sans mesure depuis ce délai (ms), aucune consigne de vitesse n'est envoyée à l'aveugle. */
 const SILENT_MS = 3000;
+/** La pente suit la route par paliers de 0,5 %, un toutes les 2 s : le temps que le moteur suive, et sans surprise. */
+const SLOPE_STEP = 0.5, SLOPE_MS = 2000, SLOPE_MAX = 10;
 const round1 = (v: number) => Math.round(v * 10) / 10;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -115,7 +117,7 @@ export class Treadmill extends SteadyDevice {
 
   protected async open(server: BluetoothRemoteGATTServer) {
     await pause(600); // laisse Android finir la découverte des services
-    this.queue = []; this.half = undefined; this.goal = undefined; this.starting = 0;
+    this.queue = []; this.half = undefined; this.goal = undefined; this.starting = 0; this.raised = undefined;
     const service = (id: BluetoothServiceUUID) => server.getPrimaryService(id).catch(() => undefined);
     const uart = await service(DOMYOS_SERVICE), ftms = uart ? undefined : await service(FTMS), rsc = uart || ftms ? undefined : await service(RSC);
     if (uart) {
@@ -152,6 +154,7 @@ export class Treadmill extends SteadyDevice {
     if (incline !== undefined && incline <= 15) this.incline = incline;
     if (kmh === undefined) return;
     this.speedKmh = kmh; this.at = Date.now();
+    if (Math.abs(kmh - this.steady.kmh) > 0.25) this.steady = { kmh, at: Date.now() };
     if (!this.moving) this.stopping = 0;
     else if (kmh >= BELT_MIN) this.starting = 0;
     this.onData({ speedKmh: kmh, ...more });
@@ -252,7 +255,7 @@ export class Treadmill extends SteadyDevice {
   stopBelt() {
     if (!this.drives || (this.stopping && Date.now() - this.stopping < 1500)) return;
     diag('Tapis : arrêt demandé');
-    this.goal = undefined; this.starting = 0; this.last.at = 0;
+    this.goal = undefined; this.starting = 0; this.last.at = 0; this.last.kmh = 0;
     this.stopping = Date.now(); this.stopFrom = this.speedKmh;
     this.sendStop();
   }
@@ -274,10 +277,35 @@ export class Treadmill extends SteadyDevice {
     this.command(kmh, this.slope);
     if (Math.abs(kmh - this.goal) < 0.05) this.goal = undefined;
   }
+  /** Vitesse à renvoyer avec une pente : la dernière consigne si la bande la tient, sinon la vitesse mesurée. */
+  private get held() { return this.recent || Math.abs(this.last.kmh - this.speedKmh) <= 0.3 ? this.last.kmh || this.speedKmh : this.speedKmh; }
+  /** Pente demandée sur la console : la main passe avant la route. */
   private setIncline(pct: number) {
     if (!this.connected || this.stopping || this.silent) return;
-    this.command(this.recent ? this.last.kmh : this.speedKmh, clamp(Math.round(pct * 2) / 2, 0, 10));
+    if (this.follows) { this.follows = false; this.onNote?.('Pente réglée à la main. Pour suivre à nouveau la route : menu « … », Pente du tapis.'); }
+    this.raised = undefined;
+    this.command(this.held, clamp(Math.round(pct * 2) / 2, 0, SLOPE_MAX));
   }
+
+  // ---------- Pente de la route ----------
+  /** la pente du tapis suit la route */
+  follows = true;
+  /** pente demandée par la route, à remettre à plat en fin de sortie */
+  private raised?: number;
+  private steady = { kmh: 0, at: 0 };
+  /** À appeler chaque seconde avec la pente voulue (%). Un tapis ne descend pas : au mieux, il revient à plat. */
+  follow(pct: number) {
+    const now = Date.now();
+    if (!this.follows || !this.drives || !this.connected || !this.moving || this.stopping || this.starting || this.silent) return;
+    // une bande qui change de vitesse (accélération en cours, clé retirée) ne reçoit rien d'autre
+    if (this.goal !== undefined || now - this.steady.at < SLOPE_MS || now - this.last.at < SLOPE_MS) return;
+    const from = this.recent ? this.last.incline : Math.round(this.incline * 2) / 2, want = clamp(pct, 0, SLOPE_MAX);
+    if (Math.abs(want - from) < 0.4) return; // pas d'aller-retour pour un rien
+    this.raised = clamp(from + Math.sign(want - from) * SLOPE_STEP, 0, SLOPE_MAX);
+    this.command(this.held, this.raised);
+  }
+  /** Fin de sortie : ce que la route a relevé revient à plat. */
+  flatten() { if (this.raised) this.follow(0); }
   private command(kmh: number, incline: number) {
     this.last = { kmh, incline, at: Date.now() };
     this.send(speedFrame(kmh, incline));
